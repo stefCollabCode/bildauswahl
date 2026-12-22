@@ -85,8 +85,23 @@ enum PhotoReview {
         do { (data,reply)=try await transport.data(for:req) }
         catch { if provider == .local && !Task.isCancelled { throw ReviewError("LM Studio antwortet nicht. Prüfe den lokalen Server, das geladene Bildmodell und die Modell-ID in den Einstellungen.") }; throw error }
         let status=(reply as? HTTPURLResponse)?.statusCode ?? 0
-        guard status==200 else { throw ReviewError("\(provider.rawValue) meldet HTTP \(status). Prüfe Modell, Zugang und verfügbares Kontingent.") }
+        guard status==200 else { throw ReviewError(failure(status,data,provider:provider)) }
         return try decode(data,provider:provider)
+    }
+    /// Übersetzt häufige Fehler und zeigt sonst die Begründung des Anbieters.
+    static func failure(_ status:Int,_ data:Data,provider:Provider) -> String {
+        let json=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any]
+        let details=json?["error"] as? [String:Any]
+        let reason=(details?["message"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+        let name=provider.rawValue
+        if provider != .local {
+            if reason.localizedCaseInsensitiveContains("credit balance") || details?["code"] as? String == "insufficient_quota" {
+                return "Dein \(name)-Konto hat kein verfügbares API-Guthaben. Lade beim Anbieter Guthaben auf und starte die Bewertung noch einmal."
+            }
+            if status==401 { return "\(name) hat den API-Schlüssel abgelehnt. Prüfe ihn in den Einstellungen." }
+        }
+        guard !reason.isEmpty else { return "\(name) meldet HTTP \(status). Prüfe Modell, Zugang und verfügbares Kontingent." }
+        return "\(name) meldet Fehler \(status):\n\n"+String(reason.prefix(500))
     }
     static func decode(_ data:Data,provider:Provider) throws -> Verdict {
         let json=(try JSONSerialization.jsonObject(with:data)) as? [String:Any]
