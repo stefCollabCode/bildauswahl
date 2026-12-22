@@ -5,6 +5,32 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Bildauswahl.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/Bildauswahl.iconset" build
+# Manchen Command Line Tools fehlt für das neueste SDK das SwiftUI-Makro-Plugin.
+# Dann das neueste installierte SDK nehmen, mit dem SwiftUI funktioniert.
+# Ein von außen gesetztes SDKROOT hat Vorrang.
+cat > "$stage/probe.swift" <<'SWIFT'
+import SwiftUI
+struct Probe: View {
+    @State private var on = false
+    var body: some View { Toggle("", isOn: $on) }
+}
+SWIFT
+sdk_works() {
+  xcrun swiftc -typecheck -parse-as-library -module-cache-path "$stage/modules" -target arm64-apple-macos14.0 "$stage/probe.swift" >/dev/null 2>&1
+}
+if [[ -z "${SDKROOT:-}" ]] && ! sdk_works; then
+  found=""
+  while IFS= read -r sdk; do
+    export SDKROOT="$sdk"
+    if sdk_works; then found="$sdk"; break; fi
+  done < <(find /Library/Developer/CommandLineTools/SDKs -maxdepth 1 -type d -name 'MacOSX*.sdk' 2>/dev/null | sort -rV)
+  if [[ -z "$found" ]]; then
+    echo "Kein installiertes macOS-SDK kann SwiftUI übersetzen. Bitte die Command Line Tools aktualisieren oder Xcode installieren." >&2
+    exit 1
+  fi
+  echo "Verwende SDK: $found"
+fi
+
 cp Info.plist "$app/Contents/Info.plist"
 xcrun swift Icon.swift "$stage/icon.png"
 for size in 16 32 128 256 512; do
