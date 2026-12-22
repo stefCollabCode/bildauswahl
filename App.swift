@@ -91,10 +91,11 @@ struct Workspace: View {
     @State private var pending: Provider?
     @State private var scope="Auswahl"
     @State private var requested = [URL]()
-    private var confirming: Bool { pending != nil || bookPanel || variantPanel }
+    private var confirming: Bool { pending != nil || bookPanel || variantPanel || photosPanel }
     @State private var variants=[URL]()
     @State private var bookPanel=false
     @State private var variantPanel=false
+    @State private var photosPanel=false
     @State private var exporting = false
     @State private var queued:SheetCommand?
     @State private var help = false
@@ -245,6 +246,7 @@ struct Workspace: View {
         case .left,.right,.up,.down:
             if let u { navigate(cmd == .left ? .leftArrow : cmd == .right ? .rightArrow : cmd == .up ? .upArrow : .downArrow,u) }
         case .folder: choose()
+        case .photosApp: photosPanel=true
         case .manual: setLocal(false)
         case .vision: setLocal(true)
         case .lm: begin(.local)
@@ -383,6 +385,7 @@ struct Workspace: View {
     var browserControls: some View {
         HStack(spacing:8) {
             Button(action:choose) { Image(systemName:"folder") }.help("Bildordner öffnen · ⌘O").keyboardShortcut("o")
+            Button { photosPanel=true } label:{ Image(systemName:"photo.on.rectangle.angled") }.help("Album oder einzelne Bilder aus der Fotos-App importieren · ⇧⌘O").accessibilityLabel("Aus Fotos-App importieren").keyboardShortcut("o",modifiers:[.command,.shift])
             Picker("Ansicht",selection:Binding(get:{ selection },set:showSelection)) {
                 Text("Alle (\(library.visibleCount))").tag(false)
                 Text("Auswahl (\(library.picks.count))").tag(true)
@@ -471,7 +474,7 @@ struct Workspace: View {
         .onChange(of:detail) { _,u in if u==nil,let cursor { reader.scrollTo(cursor) } }
         }.overlay {
             if library.folder == nil {
-                WelcomeView(choose:choose)
+                WelcomeView(choose:choose,photos:{ photosPanel=true })
             } else if items.isEmpty {
                 ContentUnavailableView {
                     Label(selection ? "Deine Fotobuchauswahl" : "Bildordner öffnen",systemImage:selection ? "book.closed":"camera.viewfinder")
@@ -581,6 +584,13 @@ struct Workspace: View {
     }
     var body:some View {
         workspace
+        .sheet(isPresented:$photosPanel,onDismiss:{focused=true}) {
+            PhotosImportPanel(done:{ result in
+                photosPanel=false
+                UserDefaults.standard.set(result.folder.path,forKey:"lastImageFolder"); open(result.folder)
+                if result.failed>0 { library.error="\(result.failed) von \(result.total) Bildern konnten nicht kopiert werden. Du kannst den Import noch einmal versuchen.\n\n"+(result.reason ?? "") }
+            },close:{ photosPanel=false })
+        }
         .sheet(isPresented:$bookPanel,onDismiss:{focused=true}) { BookEditor(library:library) }
         .sheet(isPresented:$variantPanel,onDismiss:{focused=true}) {
             VariantPanel(library:library,photos:library.allowed(variants),accept:{ u in

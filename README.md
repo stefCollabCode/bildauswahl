@@ -19,6 +19,7 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 | Taste | Wirkung |
 |---|---|
 | ⌘O | Bildordner öffnen |
+| ⇧⌘O | Album oder einzelne Bilder aus der Fotos-App importieren |
 | Pfeiltasten, Leertaste | Navigieren, Großansicht |
 | P | Bild auswählen und weiter |
 | X | Auswahl am aktuellen Bild umschalten |
@@ -28,6 +29,12 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 | M, C | Für den Vergleich markieren, Vergleich öffnen |
 | E | Ausgewählte Originale in einen neuen Ordner kopieren |
 | ⌘K | Alle Befehle |
+
+## Bilder aus der Fotos-App
+
+Der Import kopiert die Bilder eines Albums nach `Bilder/Bildauswahl/<Albumname>` und öffnet den Ordner. Den Zielordner kannst du im Import-Fenster ändern. Bearbeitete Fotos kommen in der bearbeiteten Fassung, Videos werden übersprungen. Die Mediathek wird nur gelesen. Ein erneuter Import desselben Albums holt nur neue und geänderte Bilder, Kopien von inzwischen entfernten Bildern bleiben im Ordner.
+
+Statt eines Albums kannst du auch einzelne Bilder aus der ganzen Mediathek wählen. Sie sammeln sich im Ordner `Einzelne Bilder`, weitere Bilder kommen einfach dazu. Hast du einen eigenen Zielordner festgelegt, landen alle Bilder direkt darin, ohne Unterordner.
 
 ## KI und Datenschutz
 

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct WelcomeView: View {
     let choose: () -> Void
+    let photos: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @State private var visible = 0
     @State private var ring = 0.0
@@ -54,9 +55,10 @@ struct WelcomeView: View {
         VStack(spacing:12) {
             contactMark
             Text("Bildauswahl").font(.title.bold())
-            Text("Öffne einen Bildordner. Mit den Pfeiltasten sichtest du deine Fotos, mit P wählst du aus und gehst weiter.")
+            Text("Öffne einen Bildordner oder hole Bilder aus der Fotos-App. Mit den Pfeiltasten sichtest du deine Fotos, mit P wählst du aus und gehst weiter.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth:350)
             Button("Bildordner öffnen …",action:choose).buttonStyle(.borderedProminent)
+            Button("Aus Fotos-App …",action:photos)
         }.padding().task(id:reducedMotion) {
             if reducedMotion { visible=6;ring=1;return }
             visible=0;ring=0

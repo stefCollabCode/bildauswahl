@@ -43,7 +43,7 @@ fi
 
 if [[ -n "$identity" ]]; then
   echo "Signiere mit Developer ID: $identity"
-  codesign --force --options runtime --timestamp --sign "$identity" "$app"
+  codesign --force --options runtime --timestamp --entitlements packaging/Bildauswahl.entitlements --sign "$identity" "$app"
   codesign --verify --strict --verbose=2 "$app"
 else
   echo "Keine Developer ID gesetzt: App bleibt ad hoc signiert."

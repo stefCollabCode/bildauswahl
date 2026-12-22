@@ -7,7 +7,7 @@ enum SheetCommand:String, CaseIterable, Identifiable {
     case allPhotos="1", pickedPhotos="2", selection="s", protect="l", rank="k", name="n"
     case manual="⌘0", vision="⌘1", lm="⌘2", openAI="⌘3", claude="⌘4"
     case book="j", markVariant="m", compareVariants="c"
-    case export="e", finder="f", folder="⌘O"
+    case export="e", finder="f", folder="⌘O", photosApp="⇧⌘O"
     var id:Self { self }
     var key:String { self == .preview ? "␣" : rawValue.uppercased() }
     var title:String {
@@ -46,6 +46,7 @@ enum SheetCommand:String, CaseIterable, Identifiable {
         case .export: return "Auswahl in neuen Ordner exportieren"
         case .finder: return "Auswahlordner im Finder öffnen"
         case .folder: return "Bildordner öffnen"
+        case .photosApp: return "Album oder Bilder aus der Fotos-App importieren"
         }
     }
 }
