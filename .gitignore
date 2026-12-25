@@ -6,4 +6,5 @@
 *.jpg
 *.heic
 build/
+dist/
 .vercel/

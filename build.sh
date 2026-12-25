@@ -32,6 +32,7 @@ if [[ -z "${SDKROOT:-}" ]] && ! sdk_works; then
 fi
 
 cp Info.plist "$app/Contents/Info.plist"
+cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 xcrun swift Icon.swift "$stage/icon.png"
 for size in 16 32 128 256 512; do
   for scale in 1 2; do
