@@ -15,7 +15,7 @@ enum Knob: String, Codable, CaseIterable, Sendable {
     case temperature, tint
     case definition, noise, sharpen
     case vignette, vignetteRadius, vignetteSoftness
-    case straighten, vertical, horizontal
+    case straighten, vertical = "pitch", horizontal = "yaw"
 
     var title: String {
         switch self {
@@ -47,6 +47,7 @@ enum Knob: String, Codable, CaseIterable, Sendable {
         switch self {
         case .bwGrain, .definition, .noise, .sharpen, .vignetteRadius, .vignetteSoftness: return 0...1
         case .straighten: return -45...45
+        case .vertical, .horizontal: return -30...30
         default: return -1...1
         }
     }
@@ -115,6 +116,24 @@ struct PhotoEdit: Codable, Equatable, Sendable {
         result.quarter = quarter; result.flipped = flipped; result.crop = crop
         for knob in [Knob.straighten, .vertical, .horizontal] { result[knob] = self[knob] }
         return result
+    }
+}
+
+extension PhotoEdit {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        values = try c.decode([String: Double].self, forKey: .values)
+        enhance = try c.decode(Bool.self, forKey: .enhance)
+        blackWhite = try c.decode(Bool.self, forKey: .blackWhite)
+        look = try c.decode(Look.self, forKey: .look)
+        quarter = try c.decode(Int.self, forKey: .quarter)
+        flipped = try c.decode(Bool.self, forKey: .flipped)
+        crop = try c.decode(CGRect.self, forKey: .crop)
+        // Bis Dezember 2026 gingen die Regler von -1 bis 1 und kippten andersherum. Umrechnung für 4:3-Bilder.
+        for (old, knob, size) in [("vertical", Knob.vertical, 0.4636), ("horizontal", Knob.horizontal, 0.6181)] {
+            guard let v = values.removeValue(forKey: old) else { continue }
+            self[knob] = -atan(0.3*v/(1 + 0.3*abs(v))/size) * 180/Double.pi
+        }
     }
 }
 
@@ -213,6 +232,30 @@ enum Darkroom {
         }
     }
 
+    /// Ecken des Bildes (oben links, oben rechts, unten rechts, unten links, von der Mitte aus gemessen) nach dem Kippen.
+    /// Wie in der Fotos-App: Die Kamera dreht sich um den Winkel, Blickwinkel wie bei 28 mm Kleinbild, die Bildmitte bleibt stehen.
+    static func tilted(_ w: Double, _ h: Double, pitch: Double, yaw: Double, turn: Double) -> [CGPoint] {
+        let d = hypot(w, h) * 28/hypot(36, 24)
+        func turned(_ x: Double, _ y: Double) -> CGPoint {
+            let y1 = y*cos(pitch) - d*sin(pitch), z1 = y*sin(pitch) + d*cos(pitch)
+            let x2 = x*cos(yaw) + z1*sin(yaw), z2 = z1*cos(yaw) - x*sin(yaw)
+            return CGPoint(x: d*x2/z2, y: d*y1/z2)
+        }
+        let middle = turned(0, 0)
+        return [(-w/2, h/2), (w/2, h/2), (w/2, -h/2), (-w/2, -h/2)].map { x, y in
+            let p = turned(x, y), dx = p.x - middle.x, dy = p.y - middle.y
+            return CGPoint(x: dx*cos(turn) - dy*sin(turn), y: dx*sin(turn) + dy*cos(turn))
+        }
+    }
+    /// Nötige Vergrößerung, damit das gekippte Bild den ganzen Rahmen füllt.
+    private static func fill(_ q: [CGPoint], _ w: Double, _ h: Double) -> Double {
+        (0..<4).map { n -> Double in
+            let a = q[n], b = q[(n + 1) % 4]
+            let nx = a.y - b.y, ny = b.x - a.x
+            return (abs(nx)*w/2 + abs(ny)*h/2) / abs(nx*a.x + ny*a.y)
+        }.max() ?? 1
+    }
+
     static func geometry(_ input: CIImage, _ e: PhotoEdit) -> CIImage {
         var i = atOrigin(input)
         switch e.quarter % 4 {
@@ -224,18 +267,18 @@ enum Darkroom {
         if e.flipped { i = i.transformed(by: CGAffineTransform(scaleX: -1, y: 1)) }
         i = atOrigin(i)
         let frame = i.extent, w = frame.width, h = frame.height
-        if e[.straighten] != 0 {
-            let angle = -e[.straighten] * .pi/180, c = abs(cos(angle)), s = abs(sin(angle))
+        let turn = -e[.straighten] * .pi/180, pitch = e[.vertical] * .pi/180, yaw = e[.horizontal] * .pi/180
+        if pitch != 0 || yaw != 0 {
+            let q = tilted(w, h, pitch: pitch, yaw: yaw, turn: turn)
+            // Eine Spur größer, damit am Rand keine halb durchsichtigen Bildpunkte bleiben.
+            let zoom = fill(q, w, h) * (1 + 2/min(w, h))
+            func corner(_ n: Int) -> CIVector { CIVector(x: w/2 + q[n].x*zoom, y: h/2 + q[n].y*zoom) }
+            i = filter("CIPerspectiveTransform", i, ["inputTopLeft": corner(0), "inputTopRight": corner(1), "inputBottomRight": corner(2), "inputBottomLeft": corner(3)]).cropped(to: frame)
+        } else if turn != 0 {
+            let c = abs(cos(turn)), s = abs(sin(turn))
             // So weit vergrößern, dass keine leeren Ecken entstehen.
             let zoom = max(c + s*h/w, c + s*w/h)
-            i = i.clampedToExtent().transformed(by: CGAffineTransform(translationX: w/2, y: h/2).rotated(by: angle).scaledBy(x: zoom, y: zoom).translatedBy(x: -w/2, y: -h/2)).cropped(to: frame)
-        }
-        let v = e[.vertical]*0.3, k = e[.horizontal]*0.3
-        if v != 0 || k != 0 {
-            // Eine Seite wird nach außen gezogen, das Bild füllt den Rahmen dadurch immer.
-            let top = max(v, 0)*w, bottom = max(-v, 0)*w, left = max(k, 0)*h, right = max(-k, 0)*h
-            i = filter("CIPerspectiveTransform", i, ["inputTopLeft": CIVector(x: -top, y: h + left), "inputTopRight": CIVector(x: w + top, y: h + right),
-                                                     "inputBottomLeft": CIVector(x: -bottom, y: -left), "inputBottomRight": CIVector(x: w + bottom, y: -right)]).cropped(to: frame)
+            i = i.clampedToExtent().transformed(by: CGAffineTransform(translationX: w/2, y: h/2).rotated(by: turn).scaledBy(x: zoom, y: zoom).translatedBy(x: -w/2, y: -h/2)).cropped(to: frame)
         }
         if e.crop != PhotoEdit.full {
             let c = CGRect(x: e.crop.minX*w, y: (1 - e.crop.maxY)*h, width: e.crop.width*w, height: e.crop.height*h)

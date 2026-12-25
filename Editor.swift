@@ -205,7 +205,7 @@ private struct KnobRow: View {
             HStack {
                 Text(knob.title)
                 Spacer()
-                Text(knob == .straighten ? String(format: "%.1f°", locale: .current, value) : String(format: "%.2f", locale: .current, value))
+                Text(abs(knob.range.upperBound) > 1 ? String(format: "%.1f°", locale: .current, value) : String(format: "%.2f", locale: .current, value))
                     .monospacedDigit().foregroundStyle(.secondary)
             }.contentShape(Rectangle()).onTapGesture(count: 2) { session.edit[knob] = knob.standard }
                 .help("Doppelklick setzt den Regler zurück")
