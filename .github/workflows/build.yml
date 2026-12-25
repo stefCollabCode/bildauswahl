@@ -1,7 +1,9 @@
 name: Build
 
-# Checks that the app still builds and packs on a clean Mac and that no secrets
-# slipped in. The built app is attached to the run for 7 days.
+# Every push and pull request is checked for secrets that slipped in.
+# Building and packing the app on a clean Mac runs only when started by hand
+# (Actions > Build > Run workflow), because GitHub often had no free Mac and the
+# run then failed without building. The built app is attached for 7 days.
 on:
   pull_request:
   push:
@@ -38,6 +40,7 @@ jobs:
 
   app:
     name: App bauen
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
