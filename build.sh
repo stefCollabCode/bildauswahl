@@ -43,7 +43,7 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$stage/Bildauswahl.iconset" -o "$app/Contents/Resources/Bildauswahl.icns"
 for arch in arm64 x86_64; do
-  xcrun swiftc -O -module-cache-path "$stage/modules" -target "$arch-apple-macos14.0" App.swift Analysis.swift BookReview.swift Commands.swift Dates.swift Editor.swift Edits.swift Interface.swift Library.swift PhotoImport.swift PhotoPeriod.swift Providers.swift Review.swift Welcome.swift -o "$stage/$arch"
+  xcrun swiftc -O -module-cache-path "$stage/modules" -target "$arch-apple-macos14.0" App.swift Analysis.swift BookReview.swift Commands.swift Dates.swift Editor.swift Edits.swift Interface.swift Library.swift Loading.swift PhotoImport.swift PhotoPeriod.swift Providers.swift Review.swift Welcome.swift -o "$stage/$arch"
 done
 lipo -create "$stage/arm64" "$stage/x86_64" -output "$app/Contents/MacOS/Bildauswahl"
 codesign --force --sign - "$app"

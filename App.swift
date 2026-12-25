@@ -27,25 +27,27 @@ struct Photograph: View {
                 if let bitmap {
                     let sideways = turns % 2 != 0
                     let scale = min(geo.size.width / CGFloat(sideways ? bitmap.height : bitmap.width), geo.size.height / CGFloat(sideways ? bitmap.width : bitmap.height)) * zoom
-                    ScrollView([.vertical, .horizontal], showsIndicators: zoom > 1) {
-                    Image(decorative: bitmap, scale: 1)
+                    let picture = Image(decorative: bitmap, scale: 1)
                         .resizable()
                         .overlay {
-                            Canvas { context, size in
-                                func draw(_ segments: [Seg], _ color: Color) {
-                                    var path = Path()
-                                    for seg in segments { path.move(to: seg.a); path.addLine(to: seg.b) }
-                                    context.stroke(path, with: .color(color), lineWidth: 1.3)
+                            // Nur zeichnen, wenn Hilfslinien an sind. Eine Zeichenfläche je Bild kostet viel Grafikspeicher.
+                            if guide != .off {
+                                Canvas { context, size in
+                                    func draw(_ segments: [Seg], _ color: Color) {
+                                        var path = Path()
+                                        for seg in segments { path.move(to: seg.a); path.addLine(to: seg.b) }
+                                        context.stroke(path, with: .color(color), lineWidth: 1.3)
+                                    }
+                                    if guide == .diag || guide == .both { draw(harmonicLines(size.width,size.height), .white.opacity(0.82)) }
+                                    if guide == .gold || guide == .both { draw(goldenLines(size.width,size.height), .yellow) }
                                 }
-                                if guide == .diag || guide == .both { draw(harmonicLines(size.width,size.height), .white.opacity(0.82)) }
-                                if guide == .gold || guide == .both { draw(goldenLines(size.width,size.height), .yellow) }
                             }
                         }
                         .frame(width: CGFloat(bitmap.width)*scale, height: CGFloat(bitmap.height)*scale)
                         .rotationEffect(.degrees(Double(turns)*90))
                         .frame(width:max(geo.size.width,CGFloat(sideways ? bitmap.height : bitmap.width)*scale),height:max(geo.size.height,CGFloat(sideways ? bitmap.width : bitmap.height)*scale))
-                    }.scrollDisabled(zoom == 1)
-                } else if failed { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary) }
+                    if zoom > 1 { ScrollView([.vertical, .horizontal]) { picture } } else { picture }
+                } else { Image(systemName: failed ? "photo.badge.exclamationmark" : "photo").foregroundStyle(failed ? .secondary : .tertiary).accessibilityLabel(failed ? "Bild nicht lesbar" : "Bild wird geladen") }
             }
         }.task(id: "\(url.path)|\(pixels)|\(edits[url].key)") {
             let edit=edits[url], mark=edit.key
@@ -53,7 +55,7 @@ struct Photograph: View {
             if let cached=PreviewMemory.images.object(forKey:key) { bitmap=cached; failed=false; return }
             bitmap = pixels>800 ? PreviewMemory.images.object(forKey:PreviewMemory.key(url,800,mark)) : nil
             failed = false
-            let value = await Task.detached(priority: .utility) { preview(url,pixels: pixels).flatMap { Darkroom.render($0,edit) } }.value
+            let value = await Loading.run(url,big:pixels>800) { preview(url,pixels: pixels).flatMap { Darkroom.render($0,edit) } }
             if let value { PreviewMemory.images.setObject(value,forKey:key,cost:value.bytesPerRow*value.height) }; if !Task.isCancelled { if let value { bitmap=value }; failed = bitmap == nil }
         }
     }
@@ -385,11 +387,11 @@ struct Workspace: View {
     func handle(_ key: KeyPress) -> KeyPress.Result {
         if editor.active { return editKey(key) }
         if key.modifiers.contains(.option), !key.modifiers.contains(.command), manualSequence, detail==nil, !confirming, !help, let u=target {
-            if key.key == .leftArrow { move(u,-1);pinCursor(u);return .handled }
-            if key.key == .rightArrow { move(u,1);pinCursor(u);return .handled }
+            if key.key == .leftArrow { later { move(u,-1);pinCursor(u) };return .handled }
+            if key.key == .rightArrow { later { move(u,1);pinCursor(u) };return .handled }
         }
         if key.modifiers.intersection([.command,.control,.option,.shift]) == .command, key.characters.lowercased()=="a", !confirming, !help {
-            run(.pickAll);return .handled
+            later { run(.pickAll) };return .handled
         }
         guard key.modifiers.intersection([.command,.control,.option]).isEmpty, !confirming, !help else { return .ignored }
         let cmd:SheetCommand?
@@ -405,7 +407,7 @@ struct Workspace: View {
             if key.characters=="?" { openCommands();return .handled }
             cmd=SheetCommand(rawValue:key.characters=="=" ? "+" : key.characters.lowercased())
         }
-        guard let cmd, enabled(cmd) else { return .ignored };run(cmd);return .handled
+        guard let cmd, enabled(cmd) else { return .ignored };later { run(cmd) };return .handled
     }
     // MARK: Bearbeiten
     func startEditing(_ u:URL) {
@@ -426,17 +428,19 @@ struct Workspace: View {
         store(Dictionary(uniqueKeysWithValues:Set(photos).map { ($0,edits[$0].pasting(copied)) }))
         refocus()
     }
+    /// Tasten kommen an, während die Oberfläche noch zeichnet. Änderungen folgen deshalb direkt danach, sonst können sie verloren gehen.
+    func later(_ action:@escaping @MainActor ()->Void) { DispatchQueue.main.async { action() } }
     func editKey(_ key:KeyPress) -> KeyPress.Result {
         guard key.modifiers.intersection([.command,.control,.option]).isEmpty, !editor.asking else { return .ignored }
         switch key.key {
-        case .return: finishEditing()
-        case .escape: leaveEditor()
+        case .return: later(finishEditing)
+        case .escape: later(leaveEditor)
         default:
             switch key.characters.lowercased() {
-            case "a": editor.tab = .adjust
-            case "f": editor.tab = .filters
-            case "c": editor.tab = .crop
-            case "m": editor.showOriginal.toggle()
+            case "a": later { editor.tab = .adjust }
+            case "f": later { editor.tab = .filters }
+            case "c": later { editor.tab = .crop }
+            case "m": later { editor.showOriginal.toggle() }
             default: return .ignored
             }
         }

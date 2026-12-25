@@ -71,8 +71,8 @@ struct PhotoFactsView: View {
             }
         }.font(.callout).task(id: url) {
             let url = url
-            let value = await Task.detached(priority: .utility) { PhotoFacts.read(url) }.value
-            if !Task.isCancelled { facts = value }
+            let value = await Loading.run(url) { PhotoFacts.read(url) }
+            if !Task.isCancelled, let value { facts = value }
         }
     }
 }

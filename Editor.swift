@@ -79,7 +79,7 @@ enum CropMath {
         saved = EditStore.shared[next]; edit = saved
         tab = .adjust; ratio = .free; url = next
         Task {
-            let loaded = await Task.detached(priority: .userInitiated) { preview(next, pixels: 2600) }.value
+            let loaded = await Loading.run(next, big: true) { preview(next, pixels: 2600) }
             guard url == next else { return }
             base = loaded; failed = loaded == nil; portrait = loaded.map { $0.height > $0.width } ?? false
             if edit.quarter % 2 != 0 { portrait.toggle() }
