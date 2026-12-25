@@ -132,6 +132,10 @@ struct AppMenus: Commands {
             Divider()
             item(.discard); item(.restore)
             Divider()
+            item(.edit)
+            item(.copyEdits, plain: true).keyboardShortcut("c", modifiers: [.command, .shift])
+            item(.pasteEdits, plain: true).keyboardShortcut("v", modifiers: [.command, .shift])
+            Divider()
             item(.rotate); item(.compare); item(.protect)
         }
         CommandMenu("Bewerten") {

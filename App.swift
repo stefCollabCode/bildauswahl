@@ -4,9 +4,9 @@ private enum PreviewMemory {
     static let images: NSCache<NSString, CGImage> = {
         let c=NSCache<NSString,CGImage>(); c.totalCostLimit=128*1024*1024; return c
     }()
-    static func key(_ url:URL,_ pixels:Int)->NSString {
+    static func key(_ url:URL,_ pixels:Int,_ edit:String="")->NSString {
         let v=try? url.resourceValues(forKeys:[.contentModificationDateKey,.fileSizeKey])
-        return "\(url.path)|\(v?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(v?.fileSize ?? -1)|\(pixels)" as NSString
+        return "\(url.path)|\(v?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(v?.fileSize ?? -1)|\(pixels)|\(edit)" as NSString
     }
 }
 enum Guide: String, CaseIterable { case off = "Aus", gold = "Goldener Schnitt", diag = "Diagonalen", both = "Beides" }
@@ -17,6 +17,7 @@ struct Photograph: View {
     let turns: Int
     var zoom: Double = 1
     var backdrop = Color(nsColor:.underPageBackgroundColor)
+    @ObservedObject private var edits = EditStore.shared
     @State private var bitmap: CGImage?
     @State private var failed = false
     var body: some View {
@@ -46,12 +47,13 @@ struct Photograph: View {
                     }.scrollDisabled(zoom == 1)
                 } else if failed { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary) }
             }
-        }.task(id: "\(url.path)|\(pixels)") {
-            let key=PreviewMemory.key(url,pixels)
+        }.task(id: "\(url.path)|\(pixels)|\(edits[url].key)") {
+            let edit=edits[url], mark=edit.key
+            let key=PreviewMemory.key(url,pixels,mark)
             if let cached=PreviewMemory.images.object(forKey:key) { bitmap=cached; failed=false; return }
-            bitmap = pixels>800 ? PreviewMemory.images.object(forKey:PreviewMemory.key(url,800)) : nil
+            bitmap = pixels>800 ? PreviewMemory.images.object(forKey:PreviewMemory.key(url,800,mark)) : nil
             failed = false
-            let value = await Task.detached(priority: .utility) { preview(url,pixels: pixels) }.value
+            let value = await Task.detached(priority: .utility) { preview(url,pixels: pixels).flatMap { Darkroom.render($0,edit) } }.value
             if let value { PreviewMemory.images.setObject(value,forKey:key,cost:value.bytesPerRow*value.height) }; if !Task.isCancelled { if let value { bitmap=value }; failed = bitmap == nil }
         }
     }
@@ -75,6 +77,8 @@ struct Workspace: View {
     @StateObject private var library = Library()
     @StateObject private var reviews = Reviews()
     @StateObject private var dates = CaptureDates()
+    @StateObject private var editor = EditSession()
+    @ObservedObject private var edits = EditStore.shared
     @State private var datePanel = false
     @StateObject private var sources = Sources()
     @AppStorage("tileWidth") private var tileWidth = 205.0
@@ -97,7 +101,7 @@ struct Workspace: View {
     @State private var pending: Provider?
     @State private var scope="Auswahl"
     @State private var requested = [URL]()
-    private var confirming: Bool { pending != nil || bookPanel || variantPanel || photosPanel || datePanel }
+    private var confirming: Bool { pending != nil || bookPanel || variantPanel || photosPanel || datePanel || editor.active }
     @State private var variants=[URL]()
     @State private var bookPanel=false
     @State private var variantPanel=false
@@ -143,6 +147,7 @@ struct Workspace: View {
     func score(_ u: URL) -> Int? { order == .ai ? reviews.values[u]?.score : library.scores[u.lastPathComponent] }
     func open(_ url: URL) {
         variants=[]; comparing=false; reviews.load([]); ordered=[]; cursor=nil; detail=nil; hovered=nil; section = .all; rotations=[:]; order = .local
+        do { try edits.load(url) } catch { library.error="Die gespeicherten Bearbeitungen dieses Ordners sind nicht lesbar. Neue Bearbeitungen werden deshalb nicht gespeichert.\n\n"+error.localizedDescription }
         online=false; library.open(url); order=library.useVision ? .local : .name
         sources.add(url)
         refocus()
@@ -171,6 +176,7 @@ struct Workspace: View {
     func export() {
         guard !exporting, !library.picks.isEmpty, let source=library.folder else { return }
         let photos=library.picks, best=library.best, bookID=library.bookID
+        let changes=Dictionary(uniqueKeysWithValues:Set(photos).filter(edits.isEdited).map { ($0,edits[$0]) })
         let remembered=UserDefaults.standard.string(forKey:"exportParent").flatMap { FileManager.default.fileExists(atPath:$0) ? URL(fileURLWithPath:$0,isDirectory:true) : nil }
         let parent=remembered ?? source
         let panel=NSSavePanel()
@@ -189,7 +195,7 @@ struct Workspace: View {
             do {
                 // Vorhandene Ordner werden nie ersetzt, der neue bekommt dann eine Nummer.
                 let destination=Self.freeURL(chosen)
-                try await Task.detached { try copySelection(photos,to:destination,best:best) }.value
+                try await Task.detached { try copySelection(photos,to:destination,best:best,edits:changes) }.value
                 library.rememberExport(destination,from:source,bookID:bookID)
                 NSWorkspace.shared.open(destination)
             } catch { library.error=error.localizedDescription }
@@ -288,7 +294,9 @@ struct Workspace: View {
         case .book: return library.folder != nil
         case .markVariant: return editable && target.map { !library.protectedNames.contains($0.lastPathComponent) } ?? false
         case .compareVariants: return library.allowed(variants).count >= 2
-        case .pick,.pickNext,.best,.discard,.protect: return editable
+        case .pick,.pickNext,.best,.discard,.protect,.edit: return editable
+        case .copyEdits: return target.map(edits.isEdited) ?? false
+        case .pasteEdits: return editable && edits.clipboard != nil
         case .preview,.rotate,.left,.right,.up,.down: return target != nil
         case .pickAll: return section != .rejected && ordered.contains { library.pickPositions[$0] == nil }
         case .pickNone: return !library.picks.isEmpty
@@ -343,6 +351,9 @@ struct Workspace: View {
         case .compare: if let u { inspect(u); comparing.toggle() }
         case .protect: if let u { toggleProtection(u) }
         case .best: if let u { library.bestShot(u) }
+        case .edit: if let u { startEditing(u) }
+        case .copyEdits: if let u { edits.clipboard=edits[u] }
+        case .pasteEdits: if let u { pasteEdits([u]) }
         case .pickAll: pickAll()
         case .pickDates: dates.load(library.files); datePanel=true
         case .dateOrder: selectOrder(.date)
@@ -372,6 +383,7 @@ struct Workspace: View {
         pinCursor(target); help=true
     }
     func handle(_ key: KeyPress) -> KeyPress.Result {
+        if editor.active { return editKey(key) }
         if key.modifiers.contains(.option), !key.modifiers.contains(.command), manualSequence, detail==nil, !confirming, !help, let u=target {
             if key.key == .leftArrow { move(u,-1);pinCursor(u);return .handled }
             if key.key == .rightArrow { move(u,1);pinCursor(u);return .handled }
@@ -383,6 +395,7 @@ struct Workspace: View {
         let cmd:SheetCommand?
         switch key.key {
         case .space: cmd = .preview
+        case .return: cmd = .edit
         case .escape: guard detail != nil else { return .ignored }; inspect(nil);return .handled
         case .rightArrow: cmd = .right
         case .leftArrow: cmd = .left
@@ -393,6 +406,41 @@ struct Workspace: View {
             cmd=SheetCommand(rawValue:key.characters=="=" ? "+" : key.characters.lowercased())
         }
         guard let cmd, enabled(cmd) else { return .ignored };run(cmd);return .handled
+    }
+    // MARK: Bearbeiten
+    func startEditing(_ u:URL) {
+        inspect(u); editor.start(u)
+    }
+    @discardableResult func store(_ changes:[URL:PhotoEdit]) -> Bool {
+        do { try edits.set(changes); return true }
+        catch { library.error="Die Bearbeitung konnte nicht gespeichert werden.\n\n"+error.localizedDescription; return false }
+    }
+    func finishEditing() {
+        guard let u=editor.url else { return }
+        if editor.changed, !store([u:editor.edit]) { return }
+        editor.close(); refocus()
+    }
+    func leaveEditor() { if editor.changed { editor.asking=true } else { editor.close(); refocus() } }
+    func pasteEdits(_ photos:[URL]) {
+        guard let copied=edits.clipboard else { return }
+        store(Dictionary(uniqueKeysWithValues:Set(photos).map { ($0,edits[$0].pasting(copied)) }))
+        refocus()
+    }
+    func editKey(_ key:KeyPress) -> KeyPress.Result {
+        guard key.modifiers.intersection([.command,.control,.option]).isEmpty, !editor.asking else { return .ignored }
+        switch key.key {
+        case .return: finishEditing()
+        case .escape: leaveEditor()
+        default:
+            switch key.characters.lowercased() {
+            case "a": editor.tab = .adjust
+            case "f": editor.tab = .filters
+            case "c": editor.tab = .crop
+            case "m": editor.showOriginal.toggle()
+            default: return .ignored
+            }
+        }
+        return .handled
     }
     func setLocal(_ vision: Bool) {
         guard let folder=library.folder else { return }
@@ -523,7 +571,26 @@ struct Workspace: View {
             SettingsLink { Text("Schlüssel und Modelle …") }
         } label:{ Label("Bewerten",systemImage:"sparkles") }.help("Bilder mit KI bewerten").disabled(library.folder==nil || reviews.running)
     }
+    @ToolbarContentBuilder var editorItems: some ToolbarContent {
+        ToolbarItem(placement:.navigation) {
+            Slider(value:$editor.zoom,in:1...4) { Text("Zoom") }.labelsHidden().frame(width:90).help("Vergrößern").disabled(editor.tab == .crop)
+        }
+        ToolbarItem(placement:.principal) {
+            Picker("Bearbeiten",selection:$editor.tab) { ForEach(EditTab.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).labelsHidden()
+        }
+        ToolbarItemGroup(placement:.primaryAction) {
+            Button("Zurück zum Original") { editor.resetFrame(); editor.edit=PhotoEdit() }
+                .disabled(editor.edit.isNeutral).help("Alle Bearbeitungen dieses Bildes entfernen")
+            Toggle(isOn:$editor.showOriginal) { Label("Original zeigen",systemImage:"square.split.2x1") }.help("Original zum Vergleich zeigen · M")
+            Toggle(isOn:$editor.edit.enhance) { Label("Automatisch verbessern",systemImage:"wand.and.stars") }.help("Automatisch verbessern")
+            Button { editor.rotate() } label:{ Label("Drehen",systemImage:"rotate.left") }.help("Nach links drehen")
+        }
+        ToolbarItem(placement:.confirmationAction) { Button("Fertig",action:finishEditing).help("Sichern und schließen · ↩") }
+    }
     @ToolbarContentBuilder var toolbarItems: some ToolbarContent {
+        if editor.active { editorItems } else { browseItems }
+    }
+    @ToolbarContentBuilder var browseItems: some ToolbarContent {
         if let u=detail {
             ToolbarItem(placement:.navigation) {
                 Button { inspect(nil) } label:{ Label("Zurück zur Übersicht",systemImage:"chevron.left") }.help("Zurück zur Übersicht · Esc")
@@ -531,6 +598,7 @@ struct Workspace: View {
             ToolbarItemGroup(placement:.primaryAction) {
                 Button { step(-1) } label:{ Label("Voriges Bild",systemImage:"arrow.left") }.disabled(items.first==u).help("Voriges Bild · ←")
                 Button { step(1) } label:{ Label("Nächstes Bild",systemImage:"arrow.right") }.disabled(items.last==u).help("Nächstes Bild · →")
+                Button("Bearbeiten") { run(.edit) }.disabled(!enabled(.edit)).help("Bild bearbeiten · ↩")
             }
         }
         ToolbarItemGroup(placement:.primaryAction) { pickMenu; sortMenu; viewMenu; rateMenu }
@@ -573,6 +641,7 @@ struct Workspace: View {
                 if library.best==u { Image(systemName:"star.fill").foregroundStyle(.yellow).accessibilityLabel("Best Shot") }
                 if variants.contains(u) { Image(systemName:"square.stack.fill").foregroundStyle(.secondary).accessibilityLabel("Zum Vergleich markiert") }
                 if library.protectedNames.contains(u.lastPathComponent) { Image(systemName:"lock.fill").foregroundStyle(.secondary).accessibilityLabel("Ohne KI") }
+                if edits.isEdited(u) { Image(systemName:"slider.horizontal.3").foregroundStyle(.secondary).accessibilityLabel("Bearbeitet") }
                 Text(u.deletingPathExtension().lastPathComponent).lineLimit(1).truncationMode(.middle).accessibilityValue(active ? "Markiert" : "")
                 if let s=score(u), order == .local || order == .ai, !manualSequence { Text("\(s)").monospacedDigit().foregroundStyle(.secondary) }
             }.font(.callout)
@@ -600,6 +669,12 @@ struct Workspace: View {
             Button(variants.contains(u) ? "Vergleichsmarke lösen" : "Für Vergleich markieren") { pinCursor(u);run(.markVariant) }.disabled(library.protectedNames.contains(u.lastPathComponent))
             Button(library.protectedNames.contains(u.lastPathComponent) ? "KI-Sperre aufheben" : "Für KI sperren") { toggleProtection(u) }
             Button("Ansicht drehen") { rotate(u) }
+            Divider()
+            Button("Bearbeiten") { startEditing(u) }
+            Button("Änderungen kopieren") { edits.clipboard=edits[u] }.disabled(!edits.isEdited(u))
+            Button("Änderungen einsetzen") { pasteEdits([u]) }.disabled(edits.clipboard==nil)
+            if selection { Button("Änderungen in die ganze Auswahl einsetzen") { pasteEdits(library.picks) }.disabled(edits.clipboard==nil) }
+            Button("Zurück zum Original") { store([u:PhotoEdit()]) }.disabled(!edits.isEdited(u))
             Divider()
             Button("Aussortieren") { discard(u) }
         }
@@ -718,6 +793,7 @@ struct Workspace: View {
                             infoButton(library.pickPositions[u] != nil ? "Aus Auswahl entfernen" : "Auswählen",library.pickPositions[u] != nil ? "checkmark.circle.fill" : "checkmark.circle",.pick,u)
                             infoButton(library.best==u ? "Best Shot aufheben" : "Best Shot",library.best==u ? "star.fill" : "star",.best,u)
                             if library.best != nil && library.best != u { infoButton("Mit Best Shot vergleichen","rectangle.split.2x1",.compare,u) }
+                            infoButton("Bearbeiten","slider.horizontal.3",.edit,u)
                             infoButton(variants.contains(u) ? "Vergleichsmarke lösen" : "Für Vergleich markieren","square.stack",.markVariant,u)
                             infoButton(locked ? "KI-Sperre aufheben" : "Für KI sperren",locked ? "lock.fill" : "lock.open",.protect,u)
                             infoButton("Aussortieren","eye.slash",.discard,u)
@@ -779,22 +855,23 @@ struct Workspace: View {
             ZStack {
                 grid.opacity(detail==nil ? 1 : 0).allowsHitTesting(detail==nil).accessibilityHidden(detail != nil)
                 if let u=detail { viewer(u).background(Color(nsColor:.windowBackgroundColor)) }
+                if editor.active { EditorView(session:editor).background(Color(nsColor:.windowBackgroundColor)) }
             }
-            if library.folder != nil { Divider(); statusBar }
+            if library.folder != nil, !editor.active { Divider(); statusBar }
         }.frame(minWidth:380,minHeight:320).focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(phases:.down,action:handle)
         .onCommand(#selector(NSResponder.selectAll(_:))) { if !confirming, !help { run(.pickAll) } }
         .navigationTitle(library.folder == nil ? "Bildauswahl" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
         .navigationSubtitle(library.folder.map { $0.lastPathComponent+" · "+(items.count==1 ? "1 Bild" : "\(items.count) Bilder") } ?? "")
         .toolbar { toolbarItems }
-        .inspector(isPresented:Binding(get:{ showInfo && library.folder != nil },set:{ if library.folder != nil { showInfo=$0 } })) {
+        .inspector(isPresented:Binding(get:{ showInfo && library.folder != nil && !editor.active },set:{ if library.folder != nil, !editor.active { showInfo=$0 } })) {
             infoPanel.inspectorColumnWidth(min:220,ideal:250,max:360)
         }
     }
     var workspace: some View {
         let t=target
         let available=confirming || help ? [] : Set(SheetCommand.allCases.filter { enabled($0,t) })
-        return NavigationSplitView { sidebar } detail:{ content }
+        return NavigationSplitView { sidebar.disabled(editor.active) } detail:{ content }
         .focusedSceneValue(\.windowActions,WindowActions(enabled:available,run:{ run($0) },search:openCommands))
         .onChange(of:library.files) { _,files in if order == .date { dates.load(files) }; if online { reviews.load(library.allowed(files)) }; sortFiles() }
         .onChange(of:library.scores) { _,_ in sortFiles() }
@@ -815,6 +892,12 @@ struct Workspace: View {
             },close:{ photosPanel=false })
         }
         .sheet(isPresented:$bookPanel,onDismiss:{focused=true}) { BookEditor(library:library) }
+        .confirmationDialog("Änderungen an diesem Bild sichern?",isPresented:$editor.asking) {
+            Button("Sichern",action:finishEditing)
+            Button("Verwerfen",role:.destructive) { editor.close(); refocus() }
+            Button("Weiter bearbeiten",role:.cancel) { refocus() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)) { _ in finishEditing() }
         .sheet(isPresented:$datePanel,onDismiss:{focused=true}) {
             DatePanel(dates:dates,photos:library.visibleFiles,picked:{ library.pickPositions[$0] != nil },accept:{ add($0); datePanel=false },close:{ datePanel=false })
         }

@@ -35,15 +35,17 @@ func ranks(_ values: [String: Entry]) -> [String: Int] {
     }
 }
 
-func copySelection(_ items: [URL], to target: URL, best: URL? = nil) throws {
+func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL: PhotoEdit] = [:]) throws {
     let fm = FileManager.default
     let stage = target.deletingLastPathComponent().appendingPathComponent(".bildauswahl-" + UUID().uuidString)
     try fm.createDirectory(at: stage, withIntermediateDirectories: false)
     defer { try? fm.removeItem(at: stage) }
     var manifest = best == nil ? "Position\tDateiname\n" : "Position\tDateiname\tBest Shot\n"
     for (i, u) in items.enumerated() {
-        let name = String(format: "%04d – ", i + 1) + u.lastPathComponent
-        try fm.copyItem(at: u, to: stage.appendingPathComponent(name))
+        let number = String(format: "%04d – ", i + 1)
+        if let edit = edits[u], !edit.isNeutral {
+            try autoreleasepool { try writeEdited(u, edit, to: stage.appendingPathComponent(number + editedType(u).name)) }
+        } else { try fm.copyItem(at: u, to: stage.appendingPathComponent(number + u.lastPathComponent)) }
         manifest += "\(i+1)\t\(u.lastPathComponent.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " "))"
         if best != nil { manifest += u == best ? "\tBest Shot" : "\t" }
         manifest += "\n"

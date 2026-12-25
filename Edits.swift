@@ -1,0 +1,334 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import ImageIO
+import SwiftUI
+import UniformTypeIdentifiers
+
+// Bildbearbeitung ohne Fenster: Einstellungen, Berechnung, Speichern und Export.
+// Die Originaldatei wird nie verändert. Gespeichert werden nur die Einstellungen.
+
+/// Alle Regler. Die Namen und ihre Reihenfolge folgen der Fotos-App.
+enum Knob: String, Codable, CaseIterable, Sendable {
+    case brilliance, exposure, highlights, shadows, brightness, contrast, blackPoint
+    case saturation, vibrance, cast
+    case bwIntensity, bwNeutrals, bwTone, bwGrain
+    case temperature, tint
+    case definition, noise, sharpen
+    case vignette, vignetteRadius, vignetteSoftness
+    case straighten, vertical, horizontal
+
+    var title: String {
+        switch self {
+        case .brilliance: return "Brillanz"
+        case .exposure: return "Belichtung"
+        case .highlights: return "Glanzlichter"
+        case .shadows: return "Schatten"
+        case .brightness: return "Helligkeit"
+        case .contrast: return "Kontrast"
+        case .blackPoint: return "Schwarzpunkt"
+        case .saturation: return "Sättigung"
+        case .vibrance: return "Lebendigkeit"
+        case .cast: return "Farbstich"
+        case .bwIntensity, .sharpen: return "Intensität"
+        case .bwNeutrals: return "Neutralgrau"
+        case .bwTone: return "Ton"
+        case .bwGrain: return "Körnung"
+        case .temperature: return "Temperatur"
+        case .tint: return "Farbton"
+        case .definition, .noise, .vignette: return "Stärke"
+        case .vignetteRadius: return "Radius"
+        case .vignetteSoftness: return "Weichheit"
+        case .straighten: return "Begradigen"
+        case .vertical: return "Vertikal"
+        case .horizontal: return "Horizontal"
+        }
+    }
+    var range: ClosedRange<Double> {
+        switch self {
+        case .bwGrain, .definition, .noise, .sharpen, .vignetteRadius, .vignetteSoftness: return 0...1
+        case .straighten: return -45...45
+        default: return -1...1
+        }
+    }
+    var standard: Double { self == .vignetteRadius || self == .vignetteSoftness ? 0.5 : 0 }
+}
+
+enum Look: String, Codable, CaseIterable, Sendable {
+    case none, vivid, vividWarm, vividCool, dramatic, dramaticWarm, dramaticCool, mono, silver, noir
+    var title: String {
+        switch self {
+        case .none: return "Original"
+        case .vivid: return "Strahlend"
+        case .vividWarm: return "Strahlend warm"
+        case .vividCool: return "Strahlend kalt"
+        case .dramatic: return "Dramatisch"
+        case .dramaticWarm: return "Dramatisch warm"
+        case .dramaticCool: return "Dramatisch kalt"
+        case .mono: return "S/W hell"
+        case .silver: return "Silbertöne"
+        case .noir: return "S/W dunkel"
+        }
+    }
+}
+
+struct PhotoEdit: Codable, Equatable, Sendable {
+    static let full = CGRect(x: 0, y: 0, width: 1, height: 1)
+    private var values = [String: Double]()
+    var enhance = false
+    var blackWhite = false
+    var look = Look.none
+    /// Vierteldrehungen gegen den Uhrzeigersinn, danach wird gespiegelt.
+    var quarter = 0
+    var flipped = false
+    /// Anteil des gedrehten Bildes, Ursprung oben links.
+    var crop = PhotoEdit.full
+
+    subscript(_ knob: Knob) -> Double {
+        get { values[knob.rawValue] ?? knob.standard }
+        set {
+            let value = min(max(newValue, knob.range.lowerBound), knob.range.upperBound)
+            values[knob.rawValue] = abs(value - knob.standard) < 0.0005 ? nil : value
+        }
+    }
+    var isNeutral: Bool { self == PhotoEdit() }
+    var key: String {
+        guard !isNeutral else { return "" }
+        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+        return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+
+    mutating func rotateLeft() {
+        // Gespiegelte Bilder drehen sich innerlich andersherum, damit es sichtbar immer nach links geht.
+        quarter = (quarter + (flipped ? 3 : 1)) % 4
+        crop = CGRect(x: crop.minY, y: 1 - crop.maxX, width: crop.height, height: crop.width)
+        let v = self[.vertical], h = self[.horizontal]
+        self[.horizontal] = v; self[.vertical] = -h
+    }
+    mutating func flip() {
+        flipped.toggle()
+        crop.origin.x = 1 - crop.maxX
+        self[.straighten] = -self[.straighten]; self[.horizontal] = -self[.horizontal]
+    }
+    /// Übernimmt Farben und Licht, lässt aber Ausschnitt und Drehung dieses Bildes stehen.
+    func pasting(_ other: PhotoEdit) -> PhotoEdit {
+        var result = other
+        result.quarter = quarter; result.flipped = flipped; result.crop = crop
+        for knob in [Knob.straighten, .vertical, .horizontal] { result[knob] = self[knob] }
+        return result
+    }
+}
+
+// MARK: Berechnung
+
+enum Darkroom {
+    static let context = CIContext(options: [.cacheIntermediates: false])
+
+    private static func filter(_ name: String, _ image: CIImage, _ values: [String: Any]) -> CIImage {
+        guard let f = CIFilter(name: name) else { return image }
+        f.setValue(image, forKey: kCIInputImageKey)
+        for (k, v) in values { f.setValue(v, forKey: k) }
+        return f.outputImage ?? image
+    }
+    /// Filter mit Umkreis brauchen Rand; danach wieder auf die alte Größe.
+    private static func spread(_ name: String, _ image: CIImage, _ values: [String: Any]) -> CIImage {
+        filter(name, image.clampedToExtent(), values).cropped(to: image.extent)
+    }
+    private static func curve(_ image: CIImage, _ y: [Double], x: [Double] = [0, 0.25, 0.5, 0.75, 1]) -> CIImage {
+        var values = [String: Any]()
+        for i in 0..<5 { values["inputPoint\(i)"] = CIVector(x: x[i], y: min(max(y[i], 0), 1)) }
+        return filter("CIToneCurve", image, values)
+    }
+    private static func contrast(_ image: CIImage, _ v: Double) -> CIImage { curve(image, [0, 0.25 - 0.1*v, 0.5, 0.75 + 0.1*v, 1]) }
+    private static func saturation(_ image: CIImage, _ v: Double) -> CIImage { filter("CIColorControls", image, [kCIInputSaturationKey: v]) }
+    private static func white(_ image: CIImage, warm: Double, tint: Double) -> CIImage {
+        filter("CITemperatureAndTint", image, ["inputNeutral": CIVector(x: 6500 + warm*(warm > 0 ? 3500 : 2200), y: tint*60),
+                                              "inputTargetNeutral": CIVector(x: 6500, y: 0)])
+    }
+    private static func atOrigin(_ image: CIImage) -> CIImage {
+        image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+    }
+
+    /// Ermittelt die Automatik immer an einer kleinen Fassung, damit Vorschau und Export gleich aussehen.
+    private static func enhanced(_ image: CIImage) -> CIImage {
+        let scale = min(1, 800 / max(image.extent.width, image.extent.height))
+        let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        return small.autoAdjustmentFilters(options: [.redEye: false]).reduce(image) { current, f in
+            f.setValue(current, forKey: kCIInputImageKey)
+            return f.outputImage?.cropped(to: image.extent) ?? current
+        }
+    }
+
+    static func tones(_ input: CIImage, _ e: PhotoEdit) -> CIImage {
+        var i = input
+        let long = max(i.extent.width, i.extent.height)
+        if e[.noise] > 0 { i = spread("CINoiseReduction", i, ["inputNoiseLevel": e[.noise]*0.06, "inputSharpness": 0.4]) }
+        if e.enhance { i = enhanced(i) }
+        if e[.temperature] != 0 || e[.tint] != 0 { i = white(i, warm: e[.temperature], tint: e[.tint]) }
+        if e[.exposure] != 0 { i = filter("CIExposureAdjust", i, [kCIInputEVKey: e[.exposure]*2]) }
+        let glow = e[.brilliance]
+        let shadow = e[.shadows]*0.8 + glow*0.4
+        let light = min(e[.highlights], 0)*0.7 - max(glow, 0)*0.25
+        if shadow != 0 || light != 0 {
+            i = spread("CIHighlightShadowAdjust", i, ["inputShadowAmount": min(max(shadow, -1), 1), "inputHighlightAmount": max(1 + light, 0.3), kCIInputRadiusKey: Double(long)*0.004])
+        }
+        if glow != 0 { i = curve(i, [0, 0.25 + 0.01*glow, 0.5 + 0.05*glow, 0.75 + 0.05*glow, 1]) }
+        if e[.highlights] > 0 { i = curve(i, [0, 0.25, 0.5 + 0.03*e[.highlights], 0.75 + 0.12*e[.highlights], 1]) }
+        if e[.brightness] != 0 { i = curve(i, [0, 0.25 + 0.11*e[.brightness], 0.5 + 0.15*e[.brightness], 0.75 + 0.11*e[.brightness], 1]) }
+        if e[.contrast] != 0 { i = contrast(i, e[.contrast]) }
+        let black = e[.blackPoint]
+        if black > 0 { i = curve(i, [0, 0.25 - 0.13*black, 0.5 - 0.07*black, 0.75 - 0.02*black, 1], x: [0.12*black, 0.25, 0.5, 0.75, 1]) }
+        if black < 0 { i = curve(i, [-0.14*black, 0.25 - 0.09*black, 0.5 - 0.04*black, 0.75, 1]) }
+        if e[.vibrance] != 0 { i = filter("CIVibrance", i, ["inputAmount": e[.vibrance]]) }
+        if e[.saturation] != 0 { i = saturation(i, 1 + e[.saturation]) }
+        if e[.cast] != 0 { i = white(i, warm: e[.cast]*0.3, tint: e[.cast]*0.7) }
+        if e.blackWhite {
+            // Die Intensität verschiebt das Gewicht von Blau nach Rot, wie ein Farbfilter vor dem Objektiv.
+            let r = 0.30 + 0.25*e[.bwIntensity], b = 0.11 - 0.10*e[.bwIntensity]
+            let mix = CIVector(x: r, y: 1 - r - b, z: b, w: 0)
+            i = filter("CIColorMatrix", i, ["inputRVector": mix, "inputGVector": mix, "inputBVector": mix])
+            if e[.bwNeutrals] != 0 { i = curve(i, [0, 0.25 + 0.09*e[.bwNeutrals], 0.5 + 0.13*e[.bwNeutrals], 0.75 + 0.09*e[.bwNeutrals], 1]) }
+            if e[.bwTone] != 0 { i = contrast(i, e[.bwTone]) }
+        }
+        i = apply(e.look, i)
+        if e[.definition] > 0 { i = spread("CIUnsharpMask", i, [kCIInputRadiusKey: Double(long)*0.015, kCIInputIntensityKey: e[.definition]*0.35]) }
+        if e[.sharpen] > 0 { i = spread("CISharpenLuminance", i, [kCIInputSharpnessKey: e[.sharpen]*1.6, kCIInputRadiusKey: max(1, Double(long)/2000)]) }
+        return i.cropped(to: input.extent)
+    }
+    private static func apply(_ look: Look, _ image: CIImage) -> CIImage {
+        func vivid(_ i: CIImage) -> CIImage { contrast(filter("CIVibrance", saturation(i, 1.12), ["inputAmount": 0.5]), 0.35) }
+        func dramatic(_ i: CIImage) -> CIImage {
+            contrast(saturation(filter("CIHighlightShadowAdjust", i, ["inputShadowAmount": 0.25, "inputHighlightAmount": 0.6]), 0.72), 0.7).cropped(to: image.extent)
+        }
+        switch look {
+        case .none: return image
+        case .vivid: return vivid(image)
+        case .vividWarm: return white(vivid(image), warm: 0.28, tint: 0)
+        case .vividCool: return white(vivid(image), warm: -0.28, tint: 0)
+        case .dramatic: return dramatic(image)
+        case .dramaticWarm: return white(dramatic(image), warm: 0.28, tint: 0)
+        case .dramaticCool: return white(dramatic(image), warm: -0.28, tint: 0)
+        case .mono: return filter("CIPhotoEffectMono", image, [:])
+        case .silver: return filter("CIPhotoEffectTonal", image, [:])
+        case .noir: return filter("CIPhotoEffectNoir", image, [:])
+        }
+    }
+
+    static func geometry(_ input: CIImage, _ e: PhotoEdit) -> CIImage {
+        var i = atOrigin(input)
+        switch e.quarter % 4 {
+        case 1: i = i.transformed(by: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 0, ty: 0))
+        case 2: i = i.transformed(by: CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: 0, ty: 0))
+        case 3: i = i.transformed(by: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 0))
+        default: break
+        }
+        if e.flipped { i = i.transformed(by: CGAffineTransform(scaleX: -1, y: 1)) }
+        i = atOrigin(i)
+        let frame = i.extent, w = frame.width, h = frame.height
+        if e[.straighten] != 0 {
+            let angle = -e[.straighten] * .pi/180, c = abs(cos(angle)), s = abs(sin(angle))
+            // So weit vergrößern, dass keine leeren Ecken entstehen.
+            let zoom = max(c + s*h/w, c + s*w/h)
+            i = i.clampedToExtent().transformed(by: CGAffineTransform(translationX: w/2, y: h/2).rotated(by: angle).scaledBy(x: zoom, y: zoom).translatedBy(x: -w/2, y: -h/2)).cropped(to: frame)
+        }
+        let v = e[.vertical]*0.3, k = e[.horizontal]*0.3
+        if v != 0 || k != 0 {
+            // Eine Seite wird nach außen gezogen, das Bild füllt den Rahmen dadurch immer.
+            let top = max(v, 0)*w, bottom = max(-v, 0)*w, left = max(k, 0)*h, right = max(-k, 0)*h
+            i = filter("CIPerspectiveTransform", i, ["inputTopLeft": CIVector(x: -top, y: h + left), "inputTopRight": CIVector(x: w + top, y: h + right),
+                                                     "inputBottomLeft": CIVector(x: -bottom, y: -left), "inputBottomRight": CIVector(x: w + bottom, y: -right)]).cropped(to: frame)
+        }
+        if e.crop != PhotoEdit.full {
+            let c = CGRect(x: e.crop.minX*w, y: (1 - e.crop.maxY)*h, width: e.crop.width*w, height: e.crop.height*h)
+            let x = c.minX.rounded(), y = c.minY.rounded()
+            i = atOrigin(i.cropped(to: CGRect(x: x, y: y, width: max(1, c.maxX.rounded() - x), height: max(1, c.maxY.rounded() - y)).intersection(frame)))
+        }
+        return i
+    }
+    /// Vignette und Korn beziehen sich auf den fertigen Ausschnitt.
+    static func finish(_ input: CIImage, _ e: PhotoEdit) -> CIImage {
+        var i = input
+        let f = i.extent, long = max(f.width, f.height)
+        if e[.vignette] != 0 {
+            i = filter("CIVignetteEffect", i, [kCIInputCenterKey: CIVector(x: f.midX, y: f.midY), kCIInputRadiusKey: Double(long)*(0.25 + 0.5*e[.vignetteRadius]),
+                                              kCIInputIntensityKey: e[.vignette], "inputFalloff": 0.1 + 0.8*e[.vignetteSoftness]]).cropped(to: f)
+        }
+        if e.blackWhite, e[.bwGrain] > 0, let noise = CIFilter(name: "CIRandomGenerator")?.outputImage {
+            let size = max(1, long/1600), a = e[.bwGrain]*0.22
+            // Der Deckkraft-Kanal ist gleichmäßig zufällig; die Farben sind mit ihm verrechnet und wären zu grell.
+            let gray = CIVector(x: 0, y: 0, z: 0, w: a)
+            let grain = filter("CIColorMatrix", noise.transformed(by: CGAffineTransform(scaleX: size, y: size)),
+                               ["inputRVector": gray, "inputGVector": gray, "inputBVector": gray, "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0.5 - a/2, y: 0.5 - a/2, z: 0.5 - a/2, w: 1)]).cropped(to: f)
+            i = filter("CISoftLightBlendMode", grain, [kCIInputBackgroundImageKey: i]).cropped(to: f)
+        }
+        return i
+    }
+    static func render(_ image: CGImage, _ edit: PhotoEdit) -> CGImage? {
+        guard !edit.isNeutral else { return image }
+        let result = finish(geometry(tones(CIImage(cgImage: image), edit), edit), edit)
+        let space = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        return context.createCGImage(result, from: result.extent, format: .RGBA8, colorSpace: space)
+    }
+}
+
+/// Dateiendung der exportierten Fassung. Formate wie RAW lassen sich nicht schreiben und werden zu JPEG.
+func editedType(_ url: URL) -> (type: UTType, name: String) {
+    let kind = UTType(filenameExtension: url.pathExtension) ?? .jpeg
+    if let same = [UTType.jpeg, .heic, .png, .tiff].first(where: { kind == $0 }) { return (same, url.lastPathComponent) }
+    return (.jpeg, url.deletingPathExtension().lastPathComponent + ".jpg")
+}
+func writeEdited(_ url: URL, _ edit: PhotoEdit, to target: URL) throws {
+    func fail() -> Error { ReviewError("„\(url.lastPathComponent)“ konnte nicht bearbeitet gespeichert werden.") }
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+          var info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
+          let image = preview(url, pixels: max(w, h)), let result = Darkroom.render(image, edit),
+          let output = CGImageDestinationCreateWithURL(target as CFURL, editedType(url).type.identifier as CFString, 1, nil) else { throw fail() }
+    // Aufnahmedatum, Kamera und Ort bleiben erhalten; gedreht ist das Bild jetzt schon selbst.
+    info[kCGImagePropertyOrientation] = 1
+    if var tiff = info[kCGImagePropertyTIFFDictionary] as? [CFString: Any] { tiff[kCGImagePropertyTIFFOrientation] = 1; info[kCGImagePropertyTIFFDictionary] = tiff }
+    if var exif = info[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+        exif[kCGImagePropertyExifPixelXDimension] = result.width; exif[kCGImagePropertyExifPixelYDimension] = result.height
+        info[kCGImagePropertyExifDictionary] = exif
+    }
+    for key in [kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight, kCGImagePropertyDepth, kCGImagePropertyProfileName, kCGImagePropertyColorModel] { info[key] = nil }
+    info[kCGImageDestinationLossyCompressionQuality] = 0.92
+    CGImageDestinationAddImage(output, result, info as CFDictionary)
+    guard CGImageDestinationFinalize(output) else { throw fail() }
+}
+
+// MARK: Speichern
+
+/// Merkt sich die Bearbeitungen je Bildordner in einer eigenen Datei der App.
+@MainActor final class EditStore: ObservableObject {
+    static let shared = EditStore()
+    @Published private var folders = [String: [String: PhotoEdit]]()
+    /// Zuletzt kopierte Änderungen, zum Einsetzen in andere Bilder.
+    @Published var clipboard: PhotoEdit?
+    private let root: URL
+
+    init(root: URL? = nil) {
+        self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.stefcollabcode.bildauswahl").appendingPathComponent("Bearbeitungen")
+    }
+    private func file(_ folder: URL) -> URL { root.appendingPathComponent(Library.folderKey(folder) + ".json") }
+    /// Beim Öffnen eines Ordners laden, bevor seine Bilder erscheinen.
+    func load(_ folder: URL) throws {
+        let file = file(folder)
+        guard FileManager.default.fileExists(atPath: file.path) else { folders[folder.standardizedFileURL.path] = [:]; return }
+        folders[folder.standardizedFileURL.path] = try JSONDecoder().decode([String: PhotoEdit].self, from: Data(contentsOf: file))
+    }
+    subscript(_ url: URL) -> PhotoEdit { folders[url.deletingLastPathComponent().standardizedFileURL.path]?[url.lastPathComponent] ?? PhotoEdit() }
+    func isEdited(_ url: URL) -> Bool { !self[url].isNeutral }
+
+    func set(_ changes: [URL: PhotoEdit]) throws {
+        for (folder, group) in Dictionary(grouping: changes, by: { $0.key.deletingLastPathComponent() }) {
+            let path = folder.standardizedFileURL.path
+            if folders[path] == nil { try load(folder) }
+            var next = folders[path] ?? [:]
+            for (url, edit) in group { next[url.lastPathComponent] = edit.isNeutral ? nil : edit }
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try JSONEncoder().encode(next).write(to: file(folder), options: .atomic)
+            folders[path] = next
+        }
+    }
+}

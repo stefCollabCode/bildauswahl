@@ -30,6 +30,8 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 | T | Bilder nach Aufnahmetagen auswählen |
 | A | Nach Aufnahmedatum sortieren |
 | ⌥⌘A | Vorherige Auswahl wiederherstellen |
+| Eingabetaste | Bild bearbeiten |
+| ⇧⌘C, ⇧⌘V | Änderungen kopieren, in ein anderes Bild einsetzen |
 | H, Z | Bild aussortieren, zurückholen |
 | ⌥←, ⌥→ | Bild in der Auswahl nach vorn oder hinten schieben |
 | J | Bücher des Ordners |
@@ -40,6 +42,12 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 ## Eigene Reihenfolge
 
 Unter „Auswahl“ ziehst du die Bilder mit der Maus an die gewünschte Stelle. Die Nummer auf jedem Bild zeigt seine Position. Beim Exportieren wählst du Ort und Namen des neuen Ordners, die Kopien heißen dort `0001 – …`, `0002 – …` und behalten so deine Reihenfolge. Die Originale bleiben unverändert.
+
+## Bilder bearbeiten
+
+Die Bearbeitung ist aufgebaut wie in Apples Fotos-App: oben „Anpassen“, „Filter“ und „Zuschneiden“, rechts die Regler. „Fertig“ oder die Eingabetaste sichert, Esc bricht ab, M zeigt das Original, A, F und C wechseln den Bereich.
+
+Die Originaldateien bleiben unverändert. Die App speichert nur die Einstellungen (unter `~/Library/Application Support`) und rechnet sie beim Exportieren in die Kopien ein. Bearbeitete JPEG-, HEIC-, PNG- und TIFF-Bilder behalten ihr Format, andere Formate wie RAW werden zu JPEG. Bewertungen mit KI beziehen sich auf das Original.
 
 ## Bilder aus der Fotos-App
 
