@@ -16,12 +16,13 @@ struct Photograph: View {
     let guide: Guide
     let turns: Int
     var zoom: Double = 1
+    var backdrop = Color(nsColor:.underPageBackgroundColor)
     @State private var bitmap: CGImage?
     @State private var failed = false
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                Color.black
+                backdrop
                 if let bitmap {
                     let sideways = turns % 2 != 0
                     let scale = min(geo.size.width / CGFloat(sideways ? bitmap.height : bitmap.width), geo.size.height / CGFloat(sideways ? bitmap.width : bitmap.height)) * zoom
@@ -43,7 +44,7 @@ struct Photograph: View {
                         .rotationEffect(.degrees(Double(turns)*90))
                         .frame(width:max(geo.size.width,CGFloat(sideways ? bitmap.height : bitmap.width)*scale),height:max(geo.size.height,CGFloat(sideways ? bitmap.width : bitmap.height)*scale))
                     }.scrollDisabled(zoom == 1)
-                } else if failed { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.white) }
+                } else if failed { Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary) }
             }
         }.task(id: "\(url.path)|\(pixels)") {
             let key=PreviewMemory.key(url,pixels)
@@ -56,8 +57,6 @@ struct Photograph: View {
     }
 }
 
-private let cursorYellow = Color(red: 1, green: 0.81, blue: 0.12)
-private let selectionRed = Color(red:0.84,green:0.31,blue:0.24)
 struct PencilCircle: Shape {
     func path(in r: CGRect) -> Path {
         func p(_ x: CGFloat,_ y: CGFloat) -> CGPoint { CGPoint(x:r.width*x,y:r.height*y) }
@@ -70,19 +69,26 @@ struct PencilCircle: Shape {
         return path
     }
 }
-enum Order: String, CaseIterable { case local = "Komposition", ai = "KI-Bewertung", name = "Dateiname" }
+enum Order: String, CaseIterable { case local = "Komposition", ai = "KI-Bewertung", name = "Dateiname", date = "Aufnahmedatum" }
 
 struct Workspace: View {
     @StateObject private var library = Library()
     @StateObject private var reviews = Reviews()
+    @StateObject private var dates = CaptureDates()
+    @State private var datePanel = false
+    @StateObject private var sources = Sources()
     @AppStorage("tileWidth") private var tileWidth = 205.0
+    @AppStorage("showInfo") private var showInfo = true
+    @State private var section = PhotoSection.all
     @State private var guide = Guide.off
     @State private var order = Order.local
-    @State private var selection = false
     @State private var detail: URL?
     @State private var gridWidth:CGFloat=920
-    @State private var stationaryPointer:NSPoint?
     @State private var hovered: URL?
+    @State private var dragged: URL?
+    @State private var dragPoint = CGPoint.zero
+    @State private var frames = CardFrames()
+    @GestureState private var dragging = false
     @State private var rotations = [URL:Int]()
     @State private var zoom = 1.0
     @State private var comparing = false
@@ -91,7 +97,7 @@ struct Workspace: View {
     @State private var pending: Provider?
     @State private var scope="Auswahl"
     @State private var requested = [URL]()
-    private var confirming: Bool { pending != nil || bookPanel || variantPanel || photosPanel }
+    private var confirming: Bool { pending != nil || bookPanel || variantPanel || photosPanel || datePanel }
     @State private var variants=[URL]()
     @State private var bookPanel=false
     @State private var variantPanel=false
@@ -104,21 +110,30 @@ struct Workspace: View {
     @State private var bookOrder = true
     @State private var cursor: URL?
     @State private var inverted = false
+    var selection: Bool { section == .picks }
     var manualSequence: Bool { selection && bookOrder }
+    var rejectedFiles: [URL] {
+        let names=Set(library.rejected)
+        return names.isEmpty ? [] : library.files.filter { names.contains($0.lastPathComponent) }
+    }
     var items: [URL] {
-        if manualSequence { return library.picks }
-        if selection { return ordered.filter { library.pickPositions[$0] != nil } }
-        return ordered
+        switch section {
+        case .all: return ordered
+        case .rejected: return rejectedFiles
+        case .picks: return bookOrder ? library.picks : ordered.filter { library.pickPositions[$0] != nil }
+        }
     }
     func selectOrder(_ choice: Order) {
         if choice == .ai && (!online || reviews.values.isEmpty) { begin(provider); return }
         bookOrder=false
         if choice == .local && !library.useVision { setLocal(true); return }
+        if choice == .date { dates.load(library.files) }
         order=choice; sortFiles()
     }
     func sortFiles() {
         let files=library.visibleFiles
         guard order != .name else { ordered=files; return }
+        guard order != .date else { ordered=sortedByDate(files,dates.values); return }
         // catalog() already established natural filename order; keep it for ties.
         ordered=files.enumerated().sorted {
             let a=score($0.element) ?? -1, b=score($1.element) ?? -1
@@ -127,42 +142,60 @@ struct Workspace: View {
     }
     func score(_ u: URL) -> Int? { order == .ai ? reviews.values[u]?.score : library.scores[u.lastPathComponent] }
     func open(_ url: URL) {
-        variants=[]; comparing=false; reviews.load([]); ordered=[]; cursor=nil; detail=nil; hovered=nil; selection=false; rotations=[:]; order = .local
+        variants=[]; comparing=false; reviews.load([]); ordered=[]; cursor=nil; detail=nil; hovered=nil; section = .all; rotations=[:]; order = .local
         online=false; library.open(url); order=library.useVision ? .local : .name
-        focused=true
+        sources.add(url)
+        refocus()
+    }
+    func openFolder(_ url: URL) {
+        UserDefaults.standard.set(url.path,forKey:"lastImageFolder"); open(url)
     }
     func choose() {
         let p=NSOpenPanel(); p.canChooseFiles=false; p.canChooseDirectories=true
         p.prompt="Bildordner öffnen"
-        if p.runModal() == .OK, let u=p.url { UserDefaults.standard.set(u.path,forKey:"lastImageFolder"); open(u) }
+        if p.runModal() == .OK, let u=p.url { openFolder(u) }
+    }
+    /// Klicks in Seitenleiste und Menüs nehmen dem Bildbereich den Fokus; danach sollen die Tasten wieder dort wirken.
+    func refocus() {
+        focused=true
+        DispatchQueue.main.async { focused=true }
+    }
+    static func freeURL(_ wanted:URL) -> URL {
+        var url=wanted, n=2
+        while FileManager.default.fileExists(atPath:url.path) {
+            url=wanted.deletingLastPathComponent().appendingPathComponent(wanted.lastPathComponent+" (\(n))",isDirectory:true)
+            n+=1
+        }
+        return url
     }
     func export() {
         guard !exporting, !library.picks.isEmpty, let source=library.folder else { return }
         let photos=library.picks, best=library.best, bookID=library.bookID
+        let remembered=UserDefaults.standard.string(forKey:"exportParent").flatMap { FileManager.default.fileExists(atPath:$0) ? URL(fileURLWithPath:$0,isDirectory:true) : nil }
+        let parent=remembered ?? source
+        let panel=NSSavePanel()
+        panel.title="Auswahl exportieren"
+        panel.message=(photos.count==1 ? "Ein Bild wird" : "\(photos.count) Bilder werden")+" in deiner Reihenfolge in einen neuen Ordner kopiert und nummeriert."
+        panel.nameFieldLabel="Neuer Ordner:"
+        panel.prompt="Exportieren"
+        panel.canCreateDirectories=true
+        panel.directoryURL=parent
+        panel.nameFieldStringValue=Self.freeURL(parent.appendingPathComponent("Fotobuch-Auswahl",isDirectory:true)).lastPathComponent
+        guard panel.runModal() == .OK, let chosen=panel.url else { refocus(); return }
+        UserDefaults.standard.set(chosen.deletingLastPathComponent().path,forKey:"exportParent")
         exporting=true
         Task {
-            defer { exporting=false }
+            defer { exporting=false; refocus() }
             do {
-                let destination=try await Task.detached {
-                    var n=1
-                    while true {
-                        let name=n==1 ? "Fotobuch-Auswahl" : "Fotobuch-Auswahl (\(n))"
-                        let u=source.appendingPathComponent(name,isDirectory:true)
-                        if !FileManager.default.fileExists(atPath:u.path) {
-                            do { try copySelection(photos,to:u,best:best); return u }
-                            catch let e as NSError where e.domain==NSCocoaErrorDomain && e.code==NSFileWriteFileExistsError { }
-                        }
-                        n+=1
-                    }
-                }.value
+                // Vorhandene Ordner werden nie ersetzt, der neue bekommt dann eine Nummer.
+                let destination=Self.freeURL(chosen)
+                try await Task.detached { try copySelection(photos,to:destination,best:best) }.value
                 library.rememberExport(destination,from:source,bookID:bookID)
                 NSWorkspace.shared.open(destination)
             } catch { library.error=error.localizedDescription }
         }
     }
-    func pinCursor(_ u:URL?) {
-        hovered=nil; stationaryPointer=NSEvent.mouseLocation; cursor=u
-    }
+    func pinCursor(_ u:URL?) { cursor=u }
     func inspect(_ u: URL?) {
         pinCursor(u ?? detail); if u==nil { comparing=false }; zoom=1; detail=u; focused=true
     }
@@ -199,6 +232,13 @@ struct Workspace: View {
         guard let u=detail, let i=all.firstIndex(of:u),all.indices.contains(i+delta) else { return }
         inspect(all[i+delta])
     }
+    func restore(_ u:URL) {
+        let all=items, i=all.firstIndex(of:u) ?? 0
+        library.restore(u); sortFiles()
+        let next=items.isEmpty ? nil : items[min(i,items.count-1)]
+        if detail != nil { inspect(next) }
+        pinCursor(next); refocus()
+    }
     func toggle(_ u: URL) {
         let all=items
         library.toggle(u)
@@ -207,27 +247,59 @@ struct Workspace: View {
             if hovered == u { hovered=nil }
         }
     }
+    /// Schon gewählte Bilder behalten ihre Reihenfolge, die übrigen kommen in der angezeigten Sortierung dahinter.
+    func pickAll() { add(ordered) }
+    func add(_ photos:[URL]) {
+        library.replacePicks(library.picks+photos.filter { library.pickPositions[$0] == nil },best:library.best)
+        refocus()
+    }
+    func changePicks(_ change:()->Void) {
+        let current=target
+        change()
+        if let current, !items.contains(current) { if detail != nil { inspect(nil) }; pinCursor(items.first) }
+        refocus()
+    }
     func rotate(_ u: URL) { rotations[u]=((rotations[u] ?? 0)+1)%4 }
     func adjust(_ d: Double) {
         if detail != nil { zoom=min(4,max(1,zoom+d*0.5)) }
         else { tileWidth=min(380,max(100,tileWidth+d*25)) }
     }
+    /// Schiebt das gezogene Bild sofort an die Stelle, über der die Maus steht.
+    func drag(_ u:URL,to point:CGPoint,_ reader:ScrollViewProxy) {
+        if dragged != u { dragged=u; cursor=u }
+        dragPoint=point
+        guard let target=library.picks.first(where:{ frames.rects[$0]?.contains(point) == true }), target != u,
+              let from=library.picks.firstIndex(of:u), let to=library.picks.firstIndex(of:target) else { return }
+        var picks=library.picks
+        picks.insert(picks.remove(at:from),at:to)
+        withAnimation(.snappy(duration:0.2)) { library.picks=picks }
+        reader.scrollTo(target)
+    }
     func move(_ u: URL,_ d: Int) {
         guard let i=library.picks.firstIndex(of:u),library.picks.indices.contains(i+d) else { return }
-        library.picks.swapAt(i,i+d); library.save()
+        withAnimation(.snappy(duration:0.2)) { library.picks.swapAt(i,i+d) }
+        library.save()
     }
-    func enabled(_ cmd:SheetCommand)->Bool {
+    func enabled(_ cmd:SheetCommand)->Bool { enabled(cmd,target) }
+    func enabled(_ cmd:SheetCommand,_ target:URL?)->Bool {
+        // Aussortierte Bilder lassen sich nur ansehen und zurückholen.
+        let editable=target != nil && section != .rejected
         switch cmd {
         case .book: return library.folder != nil
-        case .markVariant: return target.map { !library.protectedNames.contains($0.lastPathComponent) } ?? false
+        case .markVariant: return editable && target.map { !library.protectedNames.contains($0.lastPathComponent) } ?? false
         case .compareVariants: return library.allowed(variants).count >= 2
-        case .pick,.pickNext,.best,.discard,.protect,.preview,.rotate,.left,.right,.up,.down: return target != nil
-        case .compare: return target != nil && library.best != nil && target != library.best
-        case .restore: return !library.rejected.isEmpty
+        case .pick,.pickNext,.best,.discard,.protect: return editable
+        case .preview,.rotate,.left,.right,.up,.down: return target != nil
+        case .pickAll: return section != .rejected && ordered.contains { library.pickPositions[$0] == nil }
+        case .pickNone: return !library.picks.isEmpty
+        case .pickUndo: return library.canRestorePicks
+        case .compare: return editable && library.best != nil && target != library.best
+        case .restore: return section == .rejected ? target != nil : !library.rejected.isEmpty
         case .export: return !library.picks.isEmpty && !exporting
         case .finder: return library.exportFolder != nil
         case .manual,.vision,.openAI,.lm,.claude: return library.folder != nil && !reviews.running
-        case .rank,.name,.selection,.allPhotos,.pickedPhotos: return library.folder != nil
+        case .pickDates: return section != .rejected && !ordered.isEmpty
+        case .rank,.name,.dateOrder,.selection,.allPhotos,.pickedPhotos,.rejectedPhotos: return library.folder != nil
         default: return true
         }
     }
@@ -258,15 +330,24 @@ struct Workspace: View {
         case .diagonal: diagonal()
         case .invert: inverted.toggle()
         case .discard: if let u { discard(u) }
-        case .restore: if let u=library.restoreLast() { sortFiles(); if !selection { pinCursor(u) } }
+        case .restore:
+            if section == .rejected { if let u { restore(u) } }
+            else if let u=library.restoreLast() { sortFiles(); if !selection { pinCursor(u) } }
+        case .info: showInfo.toggle()
         case .export: export()
         case .finder: if let u=library.exportFolder { NSWorkspace.shared.open(u) }
-        case .selection: showSelection(!selection)
-        case .allPhotos: showSelection(false)
-        case .pickedPhotos: showSelection(true)
+        case .selection: show(selection ? .all : .picks)
+        case .allPhotos: show(.all)
+        case .pickedPhotos: show(.picks)
+        case .rejectedPhotos: show(.rejected)
         case .compare: if let u { inspect(u); comparing.toggle() }
         case .protect: if let u { toggleProtection(u) }
         case .best: if let u { library.bestShot(u) }
+        case .pickAll: pickAll()
+        case .pickDates: dates.load(library.files); datePanel=true
+        case .dateOrder: selectOrder(.date)
+        case .pickNone: changePicks { library.replacePicks([],best:nil) }
+        case .pickUndo: changePicks { library.restorePicks() }
         case .pick: if let u { toggle(u) }
         case .pickNext:
             if let u {
@@ -278,19 +359,26 @@ struct Workspace: View {
         case .reduce: adjust(-1)
         }
     }
-    func showSelection(_ picksOnly:Bool) {
+    func show(_ next:PhotoSection) {
         let previous=target
         if detail != nil { inspect(nil) }
-        selection=picksOnly
+        section=next
         bookOrder=true
         pinCursor(previous.flatMap { items.contains($0) ? $0 : nil } ?? items.first)
-        focused=true
+        refocus()
     }
     func openCommands() {
         guard !confirming else { return }
         pinCursor(target); help=true
     }
     func handle(_ key: KeyPress) -> KeyPress.Result {
+        if key.modifiers.contains(.option), !key.modifiers.contains(.command), manualSequence, detail==nil, !confirming, !help, let u=target {
+            if key.key == .leftArrow { move(u,-1);pinCursor(u);return .handled }
+            if key.key == .rightArrow { move(u,1);pinCursor(u);return .handled }
+        }
+        if key.modifiers.intersection([.command,.control,.option,.shift]) == .command, key.characters.lowercased()=="a", !confirming, !help {
+            run(.pickAll);return .handled
+        }
         guard key.modifiers.intersection([.command,.control,.option]).isEmpty, !confirming, !help else { return .ignored }
         let cmd:SheetCommand?
         switch key.key {
@@ -316,7 +404,7 @@ struct Workspace: View {
         library.protect(u)
         if online { reviews.load(library.allowed(library.files)) }
     }
-    var target: URL? { detail ?? hovered ?? cursor.flatMap { items.contains($0) ? $0 : nil } ?? items.first }
+    var target: URL? { detail ?? cursor.flatMap { items.contains($0) ? $0 : nil } ?? items.first }
     var scopedFiles: [URL] {
         switch scope {
         case "Ordner": return library.allowed(library.files)
@@ -329,256 +417,391 @@ struct Workspace: View {
         scope=detail != nil ? "Einzelbild" : (library.picks.isEmpty ? "Ordner" : "Auswahl")
 
     }
-    func tool(_ title:String,_ icon:String,_ cmd:SheetCommand,on:Bool=false,action:@escaping()->Void) -> some View {
-        let button = Button(action:action) { HStack(spacing:4) { Label(title,systemImage:on ? "checkmark.circle.fill" : icon);Keycap(key:cmd.key) }.fixedSize() }
-            .buttonStyle(.bordered).tint(on ? selectionRed : nil).accessibilityLabel(title).accessibilityValue(on ? "Aktiv" : "")
-        if cmd.rawValue.hasPrefix("⌘"), let digit=cmd.rawValue.last {
-            return AnyView(button.keyboardShortcut(KeyEquivalent(digit),modifiers:.command))
-        }
-        return AnyView(button)
+
+    // MARK: Seitenleiste
+    func count(_ s:PhotoSection) -> Int {
+        switch s { case .all: return library.visibleCount; case .picks: return library.picks.count; case .rejected: return library.rejected.count }
     }
-    var editingTools: some View {
-        HStack(spacing:5) {
-            tool("Drehen","rotate.right",.rotate) { if let u=target { rotate(u) } }.disabled(target==nil)
-            tool("Kopfüber","arrow.uturn.down",.invert,on:inverted) { inverted.toggle() }
-            tool("Diagonalen","line.diagonal",.diagonal,on:guide == .diag || guide == .both,action:diagonal).help("Diagonalen · D")
-            tool("Goldener Schnitt","rectangle.split.3x3",.golden,on:guide == .gold || guide == .both,action:gold).help("Goldener Schnitt · G")
-            tool("Aussortieren","eye.slash",.discard) { if let u=target { discard(u) } }.disabled(target==nil).help("Aus dem Kontaktbogen nehmen · H")
-            if !library.rejected.isEmpty {
-                Button { if let u=library.restoreLast() { sortFiles(); if !selection { pinCursor(u) } } } label:{ Image(systemName:"arrow.uturn.backward") }.help("Zuletzt aussortiertes Bild zurückholen · Z")
+    func sidebarButton(_ title:String,_ icon:String,current:Bool=false,action:@escaping()->Void) -> some View {
+        Button(action:action) {
+            Label { Text(title).fontWeight(current ? .semibold : .regular).lineLimit(1).truncationMode(.middle) } icon:{ Image(systemName:icon) }
+                .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).selectionDisabled().accessibilityAddTraits(current ? .isSelected : [])
+    }
+    var sidebar: some View {
+        List(selection:Binding<PhotoSection?>(get:{ section },set:{ next in
+            // Erst nach dem Klick umschalten, sonst ändert sich die Liste mitten in ihrer eigenen Auswahl.
+            if let next { DispatchQueue.main.async { show(next) } }
+        })) {
+            Section("Sichten") {
+                ForEach(PhotoSection.allCases) { s in Label(s.title,systemImage:s.icon).badge(count(s)) }
             }
-        }
-    }
-    var analysisTools: some View {
-        HStack(spacing:5) {
-            Text("Bewerten mit").font(.caption).foregroundStyle(.secondary)
-            tool("Ohne KI","lock",.manual,on:!online && !library.useVision) { setLocal(false) }
-            tool("Apple Vision","viewfinder",.vision,on:!online && library.useVision) { setLocal(true) }
-            ForEach([Provider.local,.openAI,.claude],id:\.self) { p in
-                if p == .openAI { Divider().frame(height:16) }
-                tool(p.rawValue,p.icon,p == .local ? .lm : p == .openAI ? .openAI : .claude,on:online && provider==p) { begin(p) }
+            Section("Ordner") {
+                ForEach(sources.paths,id:\.self) { path in
+                    let url=URL(fileURLWithPath:path,isDirectory:true)
+                    let current=library.folder?.standardizedFileURL.path == path
+                    sidebarButton(url.lastPathComponent,current ? "folder.fill" : "folder",current:current) { if current { show(.all) } else { openFolder(url) } }
+                        .help(path)
+                        .contextMenu {
+                            Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                            Button("Aus der Liste entfernen") { sources.remove(path) }
+                        }
+                }
+                sidebarButton("Ordner öffnen …","plus") { choose() }
+                sidebarButton("Aus Fotos-App …","photo.badge.plus") { photosPanel=true }
             }
-        }.disabled(library.folder==nil || reviews.running)
+            if library.folder != nil {
+                Section("Fotobücher") {
+                    ForEach(library.books) { book in
+                        let current=library.bookID == book.id
+                        sidebarButton(book.name,current ? "book.closed.fill" : "book.closed",current:current) {
+                            if current { show(.picks) } else { library.saveBook(id:book.id,name:book.name,goal:book.goal) }
+                        }.help(book.goal.isEmpty ? "Noch kein Buchziel" : book.goal)
+                    }
+                    sidebarButton("Bearbeiten oder neu …","square.and.pencil") { bookPanel=true }
+                }
+            }
+        }.listStyle(.sidebar).navigationSplitViewColumnWidth(min:180,ideal:215,max:320)
     }
-    var toolShelf: some View {
-        ViewThatFits(in:.horizontal) {
-            HStack { editingTools; Divider().frame(height:18); analysisTools; Spacer(minLength:0) }
-            VStack(alignment:.leading,spacing:6) { editingTools; analysisTools }
-            ScrollView(.horizontal) { VStack(alignment:.leading,spacing:6) { editingTools; analysisTools }.fixedSize() }
-        }.controlSize(.small).padding(.horizontal,12).padding(.vertical,6)
+
+    // MARK: Symbolleiste
+    func check(_ title:String,_ on:Bool,_ cmd:SheetCommand) -> some View {
+        Toggle(title,isOn:Binding(get:{ on },set:{ _ in run(cmd) })).disabled(!enabled(cmd))
     }
-    var options: some View {
-        HStack(spacing:7) {
-            Picker("Reihenfolge",selection:Binding(get:{ manualSequence ? "Buchreihenfolge" : order.rawValue },set:{ value in
-                if value=="Buchreihenfolge" { bookOrder=true }
+    var pickMenu: some View {
+        Menu {
+            Button("Alle Bilder auswählen  ⌘A") { run(.pickAll) }.disabled(!enabled(.pickAll))
+            Button("Nach Aufnahmedatum …") { run(.pickDates) }.disabled(!enabled(.pickDates))
+            Button("Auswahl aufheben  ⇧⌘A") { run(.pickNone) }.disabled(!enabled(.pickNone))
+            Divider()
+            Button("Vorherige Auswahl wiederherstellen  ⌥⌘A") { run(.pickUndo) }.disabled(!enabled(.pickUndo))
+        } label:{ Label("Auswählen",systemImage:"checkmark.circle") }.help("Alle Bilder auswählen oder Auswahl aufheben").disabled(library.folder==nil)
+    }
+    var sortMenu: some View {
+        Menu {
+            Picker("Reihenfolge",selection:Binding(get:{ manualSequence ? "Eigene" : order.rawValue },set:{ value in
+                if value=="Eigene" { bookOrder=true }
                 else if let choice=Order(rawValue:value) { selectOrder(choice) }
             })) {
-                if selection { Text("Ranking aus · Buchreihenfolge").tag("Buchreihenfolge") }
-                Text("Ranking aus · Dateiname").tag(Order.name.rawValue)
-                if library.useVision { Text("KI-Ranking · Apple Vision ↓").tag(Order.local.rawValue) }
-                if online { Text(reviews.values.isEmpty ? "KI-Ranking · "+provider.rawValue+" · wartet" : "KI-Ranking · "+provider.rawValue+" ↓").tag(Order.ai.rawValue) }
-            }.fixedSize().accessibilityLabel("Angezeigte Reihenfolge")
-            SettingsLink { Label("Einstellungen",systemImage:"gearshape") }.help("Einstellungen · API-Schlüssel und Modelle").accessibilityLabel("Einstellungen")
-            Button(action:openCommands) { HStack(spacing:4) { Image(systemName:"command");Keycap(key:"⌘K") } }.keyboardShortcut("k").help("Befehle und Tastenkürzel suchen · ⌘K oder ?").accessibilityLabel("Befehle suchen")
+                if selection { Text("Eigene Reihenfolge").tag("Eigene") }
+                Text("Dateiname").tag(Order.name.rawValue)
+                Text("Aufnahmedatum").tag(Order.date.rawValue)
+                if library.useVision { Text("Bewertung · Apple Vision").tag(Order.local.rawValue) }
+                if online { Text("Bewertung · "+provider.rawValue).tag(Order.ai.rawValue) }
+            }.pickerStyle(.inline)
+            if selection && !manualSequence {
+                Divider()
+                Button("Als eigene Reihenfolge übernehmen") { library.replacePicks(items,best:library.best); bookOrder=true; refocus() }
+                    .disabled(library.picks.isEmpty || (order == .date && dates.loading))
+            }
+        } label:{ Label("Sortieren",systemImage:"arrow.up.arrow.down") }.help("Bilder sortieren").disabled(library.folder==nil || section == .rejected)
+    }
+    var viewMenu: some View {
+        Menu {
+            Section("Hilfslinien") {
+                check("Goldener Schnitt",guide == .gold || guide == .both,.golden)
+                check("Diagonalen",guide == .diag || guide == .both,.diagonal)
+            }
+            Section("Ansicht") {
+                check("Kopfüber betrachten",inverted,.invert)
+                Button("Bild drehen") { run(.rotate) }.disabled(!enabled(.rotate))
+            }
+        } label:{ Label("Hilfslinien",systemImage:"squareshape.split.3x3") }.help("Hilfslinien und Ansicht").disabled(library.folder==nil)
+    }
+    var rateMenu: some View {
+        Menu {
+            Section("Auf diesem Mac") {
+                check("Ohne KI",!online && !library.useVision,.manual)
+                check("Apple Vision",!online && library.useVision,.vision)
+                check("LM Studio …",online && provider == .local,.lm)
+            }
+            Section("Cloud") {
+                check("Claude …",online && provider == .claude,.claude)
+                check("OpenAI …",online && provider == .openAI,.openAI)
+            }
+            Divider()
+            SettingsLink { Text("Schlüssel und Modelle …") }
+        } label:{ Label("Bewerten",systemImage:"sparkles") }.help("Bilder mit KI bewerten").disabled(library.folder==nil || reviews.running)
+    }
+    @ToolbarContentBuilder var toolbarItems: some ToolbarContent {
+        if let u=detail {
+            ToolbarItem(placement:.navigation) {
+                Button { inspect(nil) } label:{ Label("Zurück zur Übersicht",systemImage:"chevron.left") }.help("Zurück zur Übersicht · Esc")
+            }
+            ToolbarItemGroup(placement:.primaryAction) {
+                Button { step(-1) } label:{ Label("Voriges Bild",systemImage:"arrow.left") }.disabled(items.first==u).help("Voriges Bild · ←")
+                Button { step(1) } label:{ Label("Nächstes Bild",systemImage:"arrow.right") }.disabled(items.last==u).help("Nächstes Bild · →")
+            }
+        }
+        ToolbarItemGroup(placement:.primaryAction) { pickMenu; sortMenu; viewMenu; rateMenu }
+        ToolbarItem(placement:.primaryAction) {
+            Button(action:export) { Label("Exportieren",systemImage:"square.and.arrow.up") }
+                .help("Auswahl in deiner Reihenfolge in einen neuen Ordner kopieren · E").disabled(!enabled(.export))
+        }
+        ToolbarItem(placement:.primaryAction) {
+            Button { showInfo.toggle() } label:{ Label("Informationen",systemImage:"info.circle") }.help("Informationen ein- oder ausblenden · I")
         }
     }
-    var browserControls: some View {
-        HStack(spacing:8) {
-            Button(action:choose) { Image(systemName:"folder") }.help("Bildordner öffnen · ⌘O").keyboardShortcut("o")
-            Button { photosPanel=true } label:{ Image(systemName:"photo.on.rectangle.angled") }.help("Album oder einzelne Bilder aus der Fotos-App importieren · ⇧⌘O").accessibilityLabel("Aus Fotos-App importieren").keyboardShortcut("o",modifiers:[.command,.shift])
-            Picker("Ansicht",selection:Binding(get:{ selection },set:showSelection)) {
-                Text("Alle (\(library.visibleCount))").tag(false)
-                Text("Auswahl (\(library.picks.count))").tag(true)
-            }.labelsHidden().pickerStyle(.segmented).fixedSize().help("1 Alle Bilder · 2 Auswahl · S wechseln")
-        }
-    }
-    var toolbar: some View {
-        ViewThatFits(in:.horizontal) {
-            HStack { browserControls; Spacer(minLength:12); options }
-            VStack(alignment:.leading,spacing:6) { browserControls; options }
-        }.padding(.horizontal,12).padding(.vertical,8)
-    }
+
+    // MARK: Übersicht
     func card(_ u: URL, active: Bool) -> some View {
-        let picked=(library.pickPositions[u] != nil)
-        return VStack(alignment:.leading,spacing:6) {
-            ZStack(alignment:.topTrailing) {
-                Photograph(url:u,pixels:800,guide:guide,turns:(rotations[u] ?? 0)+(inverted ? 2 : 0))
-                    .aspectRatio(1.45,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:5))
-                    .overlay { if library.best==u { PencilCircle().stroke(selectionRed,style:StrokeStyle(lineWidth:3,lineCap:.round)).padding(3).allowsHitTesting(false) } }
-                    .contentShape(Rectangle()).onTapGesture { inspect(u) }
-                if hovered==u && detail==nil && tileWidth>=155 {
-                    VStack { Spacer(); HStack(spacing:5) { Keycap(key:"␣");Text("Vorschau");Keycap(key:"X");Text("Auswahl"); if tileWidth >= 215 { Keycap(key:"P"); Text("Pick & weiter") };Spacer() }
-                        .font(.caption2).padding(5).background(.regularMaterial) }.allowsHitTesting(false)
-                }
-                Button { toggle(u); focused=true } label: {
-                    Image(systemName:picked ? "checkmark.circle.fill":"plus.circle.fill")
-                        .font(.title3).foregroundStyle(picked ? selectionRed : .white).background(Circle().fill(.black.opacity(0.65)))
-                }.buttonStyle(.plain).padding(6).opacity(picked || hovered==u ? 1:0.15)
-                    .accessibilityLabel(picked ? "Aus Auswahl entfernen":"Für Fotobuch auswählen")
-            }.overlay {
-                ZStack {
-                    if active {
-                        RoundedRectangle(cornerRadius:5).strokeBorder(.black.opacity(0.8),lineWidth:5)
-                        RoundedRectangle(cornerRadius:5).strokeBorder(cursorYellow,lineWidth:3)
-                    } else if picked {
-                        RoundedRectangle(cornerRadius:5).strokeBorder(selectionRed,lineWidth:1.5)
+        let picked=library.pickPositions[u] != nil
+        return VStack(spacing:6) {
+            Photograph(url:u,pixels:800,guide:guide,turns:(rotations[u] ?? 0)+(inverted ? 2 : 0),backdrop:Color.primary.opacity(0.05))
+                // Die Vorschau enthält einen Scrollbereich, der sonst Mausbewegungen abfängt.
+                .allowsHitTesting(false)
+                .aspectRatio(1.4,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:8))
+                .overlay(alignment:.topLeading) {
+                    if manualSequence, let i=library.pickPositions[u] {
+                        Text("\(i+1)").font(.callout.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
+                            .padding(.horizontal,8).padding(.vertical,2).background(Color.accentColor,in:Capsule()).padding(7)
                     }
-                }.allowsHitTesting(false)
-            }
+                }
+                .overlay(alignment:.topTrailing) {
+                    if section != .rejected && (picked || hovered==u) {
+                        Button { toggle(u); refocus() } label:{
+                            Image(systemName:picked ? "checkmark.circle.fill" : "circle").font(.title2)
+                                .symbolRenderingMode(.palette).foregroundStyle(.white,picked ? Color.accentColor : .white)
+                                .background(Circle().fill(.black.opacity(0.35)).padding(2))
+                        }.buttonStyle(.plain).padding(7).help(picked ? "Aus der Auswahl entfernen · X" : "Auswählen · X")
+                            .accessibilityLabel(picked ? "Aus Auswahl entfernen" : "Auswählen")
+                    }
+                }
+                .padding(3)
+                .overlay { RoundedRectangle(cornerRadius:11).strokeBorder(active ? Color.accentColor : .clear,lineWidth:3) }
             HStack(spacing:5) {
-                if variants.contains(u) { Image(systemName:"square.stack.fill").foregroundStyle(cursorYellow).accessibilityLabel("Vergleichsvariante") }
-                if library.best==u { Image(systemName:"scope").foregroundStyle(selectionRed).accessibilityLabel("Best Shot") }
-                if library.protectedNames.contains(u.lastPathComponent) { Image(systemName:"lock.fill").accessibilityLabel("Ohne KI") }
-                if selection,let i=library.pickPositions[u] { Text(String(format: "%02d", i+1)).font(.system(.caption, design: .monospaced).weight(.medium)).foregroundStyle(selectionRed) }
-                Text(u.deletingPathExtension().lastPathComponent).fontWeight(active ? .bold : .regular).accessibilityValue(active ? "Bildcursor" : "").lineLimit(1).truncationMode(.middle)
-                Spacer(minLength:0)
-                if let s=score(u), order != .name && !manualSequence { Text("\(s)").monospacedDigit().foregroundStyle(.secondary) }
-            }.font(.caption).contentShape(Rectangle()).onTapGesture { cursor=u; focused=true }
-        }.onContinuousHover { phase in
-            if case .active = phase, detail==nil, stationaryPointer != NSEvent.mouseLocation, hovered != u { hovered=u; cursor=u; if detail==nil && !confirming && !help { focused=true } }
-        }.onHover { inside in
-            if inside && detail==nil && stationaryPointer != NSEvent.mouseLocation { cursor=u; hovered=u; if detail==nil && !confirming && !help { focused=true } } else if hovered==u { hovered=nil }
-        }.help("Leertaste · Großansicht    X · Auswahl    B · Best Shot    R · Ansicht drehen")
-        .contextMenu {
-            Button(variants.contains(u) ? "Vergleichsmarke lösen · M":"Für Vergleich markieren · M") { pinCursor(u);run(.markVariant) }.disabled(library.protectedNames.contains(u.lastPathComponent))
-            Button(library.best==u ? "Best Shot aufheben":"Als Best Shot markieren") { library.bestShot(u) }
-            Button(library.protectedNames.contains(u.lastPathComponent) ? "KI-Sperre aufheben":"Dieses Bild für KI sperren") { toggleProtection(u) }
-            Button("Großansicht") { inspect(u) }
-            Button("Aussortieren") { discard(u) }
-            Button(picked ? "Entfernen":"Auswählen") { toggle(u) }
-            Button("Ansicht drehen") { rotate(u) }
+                if library.best==u { Image(systemName:"star.fill").foregroundStyle(.yellow).accessibilityLabel("Best Shot") }
+                if variants.contains(u) { Image(systemName:"square.stack.fill").foregroundStyle(.secondary).accessibilityLabel("Zum Vergleich markiert") }
+                if library.protectedNames.contains(u.lastPathComponent) { Image(systemName:"lock.fill").foregroundStyle(.secondary).accessibilityLabel("Ohne KI") }
+                Text(u.deletingPathExtension().lastPathComponent).lineLimit(1).truncationMode(.middle).accessibilityValue(active ? "Markiert" : "")
+                if let s=score(u), order == .local || order == .ai, !manualSequence { Text("\(s)").monospacedDigit().foregroundStyle(.secondary) }
+            }.font(.callout)
+        }.contentShape(Rectangle())
+        .onTapGesture { cursor=u; refocus() }
+        .simultaneousGesture(TapGesture(count:2).onEnded { inspect(u) })
+        .onHover { inside in
+            if inside { hovered=u } else if hovered==u { hovered=nil } }
+        .contextMenu { cardMenu(u,picked:picked) }
+    }
+    @ViewBuilder func cardMenu(_ u:URL,picked:Bool) -> some View {
+        Button("Großansicht") { inspect(u) }
+        if section == .rejected {
+            Button("Zurückholen") { restore(u) }
+        } else {
+            Divider()
+            Button(picked ? "Aus der Auswahl entfernen" : "Auswählen") { toggle(u) }
+            Button(library.best==u ? "Best Shot aufheben" : "Als Best Shot markieren") { library.bestShot(u) }
             if manualSequence {
-                Button("Im Fotobuch nach vorn") { move(u,-1) }.disabled(library.picks.first==u)
-                Button("Im Fotobuch nach hinten") { move(u,1) }.disabled(library.picks.last==u)
+                Divider()
+                Button("Nach vorn") { move(u,-1) }.disabled(library.picks.first==u)
+                Button("Nach hinten") { move(u,1) }.disabled(library.picks.last==u)
             }
+            Divider()
+            Button(variants.contains(u) ? "Vergleichsmarke lösen" : "Für Vergleich markieren") { pinCursor(u);run(.markVariant) }.disabled(library.protectedNames.contains(u.lastPathComponent))
+            Button(library.protectedNames.contains(u.lastPathComponent) ? "KI-Sperre aufheben" : "Für KI sperren") { toggleProtection(u) }
+            Button("Ansicht drehen") { rotate(u) }
+            Divider()
+            Button("Aussortieren") { discard(u) }
+        }
+        Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([u]) }
+    }
+    func sortableCard(_ u:URL,active:Bool,_ reader:ScrollViewProxy) -> some View {
+        card(u,active:active).opacity(dragged==u ? 0.4 : 1)
+            .background(GeometryReader { geo in
+                let frame=geo.frame(in:.named("cards"))
+                Color.clear.onAppear { frames.rects[u]=frame }.onDisappear { frames.rects[u]=nil }
+                    .onChange(of:frame) { _,now in frames.rects[u]=now }
+            })
+            .simultaneousGesture(DragGesture(minimumDistance:5,coordinateSpace:.named("cards"))
+                .updating($dragging) { _,state,_ in state=true }
+                .onChanged { drag(u,to:$0.location,reader) })
+    }
+    /// Kleines Bild, das beim Verschieben an der Maus hängt.
+    @ViewBuilder var dragPreview: some View {
+        if let dragged {
+            Photograph(url:dragged,pixels:800,guide:.off,turns:(rotations[dragged] ?? 0)+(inverted ? 2 : 0),backdrop:.clear)
+                .frame(width:150,height:107).shadow(radius:6).position(dragPoint).allowsHitTesting(false)
         }
     }
     var grid: some View {
         let activeURL = target
         return ScrollViewReader { reader in
-        ScrollView {
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:12),count:columns),spacing:16) {
-                ForEach(items,id:\.self) { u in
-                    if manualSequence {
-                        card(u,active:u == activeURL).draggable(u.path).dropDestination(for:String.self) { paths,_ in
-                            guard paths.count == 1, let from=library.picks.firstIndex(where:{ $0.path == paths[0] }),
-                                  let to=library.picks.firstIndex(of:u), from != to else { return false }
-                            let moved=library.picks.remove(at:from)
-                            library.picks.insert(moved,at:to); library.save(); return true
-                        }.id(u)
-                    } else { card(u,active:u == activeURL).id(u) }
-                }
-            }.padding(16)
-        }.background(GeometryReader { geo in Color.clear.onAppear { gridWidth=geo.size.width }.onChange(of:geo.size.width) { _,w in gridWidth=w } })
-        .onChange(of:cursor) { _,u in if hovered == nil, let u { reader.scrollTo(u) } }
-        .onChange(of:detail) { _,u in if u==nil,let cursor { reader.scrollTo(cursor) } }
-        }.overlay {
-            if library.folder == nil {
-                WelcomeView(choose:choose,photos:{ photosPanel=true })
-            } else if items.isEmpty {
-                ContentUnavailableView {
-                    Label(selection ? "Deine Fotobuchauswahl" : "Bildordner öffnen",systemImage:selection ? "book.closed":"camera.viewfinder")
-                } description: {
-                    Text(selection ? "Markiere Bilder im Kontaktbogen mit X." : library.status)
-                } actions: {
-                    Button(selection ? "Alle Bilder zeigen":"Ordner wählen …") { if selection { selection=false } else { choose() } }
-                }
-            }
-        }
-    }
-    func inspector(_ u: URL) -> some View {
-        VStack(spacing:0) {
-            HStack {
-                Button { inspect(nil) } label: { Label("Kontaktbogen",systemImage:"chevron.left") }
-                Spacer()
-                    Button { step(-1) } label:{ Image(systemName:"arrow.left") }.disabled(items.first==u)
-                Button { step(1) } label:{ Image(systemName:"arrow.right") }.disabled(items.last==u)
-            }.padding(8)
-            GeometryReader { geo in
-                let split=comparing && library.best != nil && library.best != u
-                let layout=geo.size.width>680 ? AnyLayout(HStackLayout(spacing:2)) : AnyLayout(VStackLayout(spacing:2))
-                layout {
-                    if split, let best=library.best {
-                        Photograph(url:best,pixels:2048,guide:guide,turns:(rotations[best] ?? 0)+(inverted ? 2 : 0))
-                            .overlay(alignment:.topLeading) { Text("Best Shot").font(.caption.bold()).padding(6).background(.regularMaterial,in:Capsule()).padding(8) }
+            ScrollView {
+                LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:12),count:columns),spacing:16) {
+                    ForEach(items,id:\.self) { u in
+                        if manualSequence {
+                            sortableCard(u,active:u == activeURL,reader)
+                        } else { card(u,active:u == activeURL) }
                     }
-                    Photograph(url:u,pixels:zoom>1 ? 4096 : 1600,guide:guide,turns:(rotations[u] ?? 0)+(inverted ? 2 : 0),zoom:zoom).id(u)
-                }.clipped()
+                }.padding(16)
+                .overlay { dragPreview }
+                .coordinateSpace(name:"cards")
+                // Jeder Bereich bekommt eigene Karten, sonst bleiben Nummern und Markierung vom vorigen stehen.
+                .id("\(section)-\(manualSequence)")
             }
-            HStack {
-                VStack(alignment:.leading,spacing:3) {
-                    Text(u.lastPathComponent).font(.headline).lineLimit(1).truncationMode(.middle)
-                    if online, !library.protectedNames.contains(u.lastPathComponent), let v=reviews.values[u] { Text("\(provider.rawValue) · \(v.score)/100 · \(v.reason)").font(.caption).foregroundStyle(.secondary).lineLimit(3) }
-                }
-                Spacer()
-                if let best=library.best, best != u {
-                    Button { comparing.toggle(); zoom=1 } label: { Image(systemName:comparing ? "rectangle":"rectangle.split.2x1") }.help("Mit Best Shot vergleichen").accessibilityLabel("Mit Best Shot vergleichen")
-                }
-                Button { library.bestShot(u) } label:{ HStack(spacing:4) { Label("Best Shot",systemImage:library.best==u ? "checkmark.circle.fill":"circle");Keycap(key:"B") } }.tint(library.best==u ? selectionRed : nil).help("Ein Best Shot pro Ordner · B")
-                Button { toggleProtection(u) } label:{ Image(systemName:library.protectedNames.contains(u.lastPathComponent) ? "lock.fill":"lock.open") }.help(library.protectedNames.contains(u.lastPathComponent) ? "KI-Sperre aufheben" : "Dieses Bild für KI sperren").accessibilityLabel(library.protectedNames.contains(u.lastPathComponent) ? "KI gesperrt" : "KI für dieses Bild sperren")
-                Button { toggle(u) } label:{ HStack(spacing:4) { Label((library.pickPositions[u] != nil) ? "Ausgewählt":"Auswählen",systemImage:(library.pickPositions[u] != nil) ? "checkmark":"plus");Keycap(key:"X") } }
-            }.padding(12)
+            .background(GeometryReader { geo in Color.clear.onAppear { gridWidth=geo.size.width }.onChange(of:geo.size.width) { _,w in gridWidth=w } })
+            // Greift auch, wenn macOS das Ziehen abbricht.
+            .onChange(of:dragging) { _,active in if !active, dragged != nil { dragged=nil; library.save(); refocus() } }
+            .onChange(of:cursor) { _,u in if let u { reader.scrollTo(u) } }
+            .onChange(of:detail) { _,u in if u==nil,let cursor { reader.scrollTo(cursor) } }
+        }.overlay { if library.folder == nil { WelcomeView(choose:choose,photos:{ photosPanel=true }) } else if items.isEmpty { emptyState } }
+    }
+    @ViewBuilder var emptyState: some View {
+        switch section {
+        case .all:
+            ContentUnavailableView {
+                Label(library.busy ? "Bilder werden gelesen" : "Keine Bilder",systemImage:"photo.on.rectangle")
+            } description:{
+                Text(library.busy ? library.status : library.files.isEmpty ? "In diesem Ordner liegen keine Bilddateien." : "Alle Bilder dieses Ordners sind aussortiert.")
+            } actions:{ if !library.busy { Button("Anderen Ordner öffnen …",action:choose) } }
+        case .picks:
+            ContentUnavailableView {
+                Label("Noch nichts ausgewählt",systemImage:"checkmark.circle")
+            } description:{ Text("Markiere Bilder mit P oder X. Hier bringst du sie dann in deine Reihenfolge.") } actions:{ Button("Alle Bilder zeigen") { show(.all) } }
+        case .rejected:
+            ContentUnavailableView("Nichts aussortiert",systemImage:"eye.slash",description:Text("Mit H sortierst du Bilder aus. Die Dateien bleiben dabei erhalten."))
         }
     }
-    var footer: some View {
-        HStack {
-            if library.busy && !library.useVision { ProgressView().controlSize(.small) }
-            if order == .ai { Text("\(provider == .local ? "Lokal" : "Cloud") · \(provider.rawValue) · \(reviews.values.count) bewertet").lineLimit(1) }
-            else { Text(library.useVision ? "Apple Vision · "+library.status : "Lokal · ohne KI").lineLimit(1) }
-            Spacer(minLength:4)
-            Button { adjust(-1) } label:{ Image(systemName:"minus.magnifyingglass") }.help("Verkleinern · −")
-            if detail==nil {
-                Slider(value:$tileWidth,in:100...380).frame(width:68).accessibilityLabel("Vorschaugröße")
-            } else { Text("\(Int(zoom*100)) %").monospacedDigit() }
-            Button { adjust(1) } label:{ Image(systemName:"plus.magnifyingglass") }.help("Vergrößern · +")
-            Divider().frame(height:14)
-            Button(action:export) { HStack(spacing:4) { Label(exporting ? "Kopiert …":"Auswahl in neuen Ordner",systemImage:"folder.badge.plus");Keycap(key:"E") } }.help("Originale in neuen Fotobuch-Ordner kopieren und öffnen · E")
-                .disabled(library.picks.isEmpty || exporting)
-            if let u=library.exportFolder { Button { NSWorkspace.shared.open(u) } label:{ Image(systemName:"folder") }.accessibilityLabel("Auswahlordner öffnen").help("Letzten Auswahlordner öffnen · F") }
-        }.buttonStyle(.borderless).font(.caption).padding(.horizontal,14).padding(.vertical,9)
+
+    // MARK: Großansicht
+    func viewer(_ u: URL) -> some View {
+        GeometryReader { geo in
+            let split=comparing && library.best != nil && library.best != u
+            let layout=geo.size.width>680 ? AnyLayout(HStackLayout(spacing:2)) : AnyLayout(VStackLayout(spacing:2))
+            layout {
+                if split, let best=library.best {
+                    Photograph(url:best,pixels:2048,guide:guide,turns:(rotations[best] ?? 0)+(inverted ? 2 : 0))
+                        .overlay(alignment:.topLeading) { Label("Best Shot",systemImage:"star.fill").font(.callout.weight(.semibold)).padding(8).background(.regularMaterial,in:Capsule()).padding(10) }
+                }
+                Photograph(url:u,pixels:zoom>1 ? 4096 : 1600,guide:guide,turns:(rotations[u] ?? 0)+(inverted ? 2 : 0),zoom:zoom).id(u)
+                    .onTapGesture(count:2) { inspect(nil) }
+            }.clipped()
+        }
     }
-    var bookTools:some View {
-            HStack(spacing:12) {
-                Button { bookPanel=true } label:{ HStack { Image(systemName:"book.closed");Text(library.book?.name ?? "Buchziel").lineLimit(1);Keycap(key:"J") } }.help("Buchziel bearbeiten · J")
-                if let goal=library.book?.goal, !goal.isEmpty { Text(goal).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                Spacer(minLength:0)
-                Button { run(.markVariant) } label:{ HStack { Image(systemName:"square.stack");Text("Markieren");Keycap(key:"M") } }.disabled(!enabled(.markVariant))
-                Button { run(.compareVariants) } label:{ HStack { Text("Vergleichen (\(variants.count))");Keycap(key:"C") } }.disabled(!enabled(.compareVariants))
-            }.font(.callout).buttonStyle(.borderless).padding(.horizontal,16).padding(.vertical,6).disabled(library.folder==nil)
+
+    // MARK: Infobereich
+    func infoButton(_ title:String,_ icon:String,_ cmd:SheetCommand,_ u:URL) -> some View {
+        Button { pinCursor(u); run(cmd) } label:{
+            HStack(spacing:8) { Image(systemName:icon).frame(width:18); Text(title); Spacer(minLength:4); Keycap(key:cmd.key) }.frame(maxWidth:.infinity)
+        }.disabled(!enabled(cmd,u))
+    }
+    @ViewBuilder var infoPanel: some View {
+        if let u=target {
+            let locked=library.protectedNames.contains(u.lastPathComponent)
+            ScrollView {
+                VStack(alignment:.leading,spacing:14) {
+                    if detail==nil {
+                        Photograph(url:u,pixels:800,guide:.off,turns:(rotations[u] ?? 0)+(inverted ? 2 : 0),backdrop:.clear)
+                            .aspectRatio(1.4,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:8)).accessibilityHidden(true)
+                    }
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(u.deletingPathExtension().lastPathComponent).font(.headline).lineLimit(2).textSelection(.enabled)
+                        if let i=library.pickPositions[u] { Text("Position \(i+1) von \(library.picks.count) in der Auswahl").font(.callout).foregroundStyle(.secondary) }
+                    }
+                    if online, !locked, let v=reviews.values[u] {
+                        VStack(alignment:.leading,spacing:6) {
+                            HStack(alignment:.firstTextBaseline) { Text("\(v.score)").font(.title.weight(.semibold)).monospacedDigit(); Text("von 100 · "+provider.rawValue).font(.callout).foregroundStyle(.secondary) }
+                            Text(v.reason).font(.callout).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                            ForEach([("Moment",v.moment),("Komposition",v.composition),("Licht",v.light),("Ausführung",v.craft)],id:\.0) { row in
+                                LabeledContent(row.0) { Text("\(row.1)").monospacedDigit() }.font(.callout)
+                            }
+                        }
+                        Divider()
+                    } else if !online, let s=library.scores[u.lastPathComponent] {
+                        HStack(alignment:.firstTextBaseline) { Text("\(s)").font(.title.weight(.semibold)).monospacedDigit(); Text("von 100 · Apple Vision").font(.callout).foregroundStyle(.secondary) }
+                        Divider()
+                    }
+                    VStack(spacing:7) {
+                        if section == .rejected {
+                            infoButton("Zurückholen","arrow.uturn.backward",.restore,u)
+                        } else {
+                            infoButton(library.pickPositions[u] != nil ? "Aus Auswahl entfernen" : "Auswählen",library.pickPositions[u] != nil ? "checkmark.circle.fill" : "checkmark.circle",.pick,u)
+                            infoButton(library.best==u ? "Best Shot aufheben" : "Best Shot",library.best==u ? "star.fill" : "star",.best,u)
+                            if library.best != nil && library.best != u { infoButton("Mit Best Shot vergleichen","rectangle.split.2x1",.compare,u) }
+                            infoButton(variants.contains(u) ? "Vergleichsmarke lösen" : "Für Vergleich markieren","square.stack",.markVariant,u)
+                            infoButton(locked ? "KI-Sperre aufheben" : "Für KI sperren",locked ? "lock.fill" : "lock.open",.protect,u)
+                            infoButton("Aussortieren","eye.slash",.discard,u)
+                        }
+                    }.controlSize(.large)
+                    Divider()
+                    PhotoFactsView(url:u)
+                }.padding(14)
+            }
+        } else {
+            ContentUnavailableView("Kein Bild markiert",systemImage:"info.circle")
+        }
+    }
+
+    // MARK: Statusleiste
+    var statusText: String {
+        if section == .rejected { return "Die Dateien bleiben im Ordner. Z holt ein Bild zurück." }
+        if manualSequence && !library.picks.isEmpty { return "Bilder ziehen, um die Reihenfolge zu ändern. Oder mit ⌥← und ⌥→ verschieben." }
+        if order == .ai { return "\(provider.rawValue) · \(reviews.values.count) bewertet" }
+        return library.useVision ? "Apple Vision · "+library.status : ""
+    }
+    var progress: some View {
+        let batch=reviews.running
+        let done=batch ? reviews.processed : library.visionProcessed
+        let total=batch ? reviews.total : library.visionTotal
+        return HStack(spacing:10) {
+            Text((batch ? provider.rawValue : "Apple Vision")+" bewertet …")
+            ProgressView(value:Double(min(done,total)),total:Double(max(total,1))).frame(maxWidth:220)
+                .accessibilityLabel("KI-Fortschritt").accessibilityValue("\(done) von \(total)")
+            Text("\(done) von \(total)").monospacedDigit().foregroundStyle(.secondary)
+            if batch { Button("Stopp") { reviews.stop() } }
+        }
+    }
+    var statusBar: some View {
+        HStack(spacing:12) {
+            if reviews.running || (library.busy && library.useVision) { progress }
+            else if exporting { ProgressView().controlSize(.small); Text("Bilder werden kopiert …") }
+            else { Text(statusText).foregroundStyle(.secondary).lineLimit(1) }
+            Spacer(minLength:8)
+            if !variants.isEmpty {
+                Button("\(variants.count) vergleichen …") { run(.compareVariants) }.disabled(!enabled(.compareVariants)).help("Markierte Varianten vergleichen · C")
+                Button { variants=[] } label:{ Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(.secondary).help("Alle Vergleichsmarken lösen").accessibilityLabel("Alle Vergleichsmarken lösen")
+            }
+            if detail==nil {
+                Image(systemName:"photo").imageScale(.small).foregroundStyle(.secondary).accessibilityHidden(true)
+                Slider(value:$tileWidth,in:100...380).frame(width:110).accessibilityLabel("Vorschaugröße")
+                Image(systemName:"photo").imageScale(.large).foregroundStyle(.secondary).accessibilityHidden(true)
+            } else {
+                Button { adjust(-1) } label:{ Image(systemName:"minus.magnifyingglass") }.disabled(zoom<=1).help("Verkleinern · −").accessibilityLabel("Verkleinern")
+                Text("\(Int(zoom*100)) %").monospacedDigit()
+                Button { adjust(1) } label:{ Image(systemName:"plus.magnifyingglass") }.disabled(zoom>=4).help("Vergrößern · +").accessibilityLabel("Vergrößern")
+            }
+        }.font(.callout).controlSize(.small).padding(.horizontal,14).padding(.vertical,7).background(.bar)
+    }
+
+    // MARK: Fenster
+    var content: some View {
+        VStack(spacing:0) {
+            ZStack {
+                grid.opacity(detail==nil ? 1 : 0).allowsHitTesting(detail==nil).accessibilityHidden(detail != nil)
+                if let u=detail { viewer(u).background(Color(nsColor:.windowBackgroundColor)) }
+            }
+            if library.folder != nil { Divider(); statusBar }
+        }.frame(minWidth:380,minHeight:320).focusable().focusEffectDisabled().focused($focused)
+        .onKeyPress(phases:.down,action:handle)
+        .onCommand(#selector(NSResponder.selectAll(_:))) { if !confirming, !help { run(.pickAll) } }
+        .navigationTitle(library.folder == nil ? "Bildauswahl" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
+        .navigationSubtitle(library.folder.map { $0.lastPathComponent+" · "+(items.count==1 ? "1 Bild" : "\(items.count) Bilder") } ?? "")
+        .toolbar { toolbarItems }
+        .inspector(isPresented:Binding(get:{ showInfo && library.folder != nil },set:{ if library.folder != nil { showInfo=$0 } })) {
+            infoPanel.inspectorColumnWidth(min:220,ideal:250,max:360)
+        }
     }
     var workspace: some View {
-        VStack(spacing:0) {
-            toolbar
-            bookTools
-            toolShelf; Divider()
-            ZStack { grid.opacity(detail==nil ? 1:0).allowsHitTesting(detail==nil).accessibilityHidden(detail != nil); if let u=detail { inspector(u).background(Color(nsColor:.windowBackgroundColor)) } }
-            Divider()
-            if reviews.running || (library.busy && library.useVision) {
-                let batch=reviews.running
-                let done=batch ? reviews.processed : library.visionProcessed
-                let total=batch ? reviews.total : library.visionTotal
-                VStack(alignment:.leading,spacing:4) {
-                    HStack {
-                        Text(batch ? provider.rawValue : "Apple Vision").fontWeight(.semibold)
-                        Text("Bewertet …")
-                        if batch { Text(reviews.currentFile).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
-                        Spacer()
-                        Text("\(done) von \(total)").monospacedDigit()
-                        if batch { Button("Stopp"){reviews.stop()}.buttonStyle(.borderless) }
-                    }.font(.caption)
-                    ProgressView(value:Double(done),total:Double(max(total,1))).progressViewStyle(.linear).tint(cursorYellow)
-                        .accessibilityLabel("KI-Fortschritt").accessibilityValue("\(done) von \(total)")
-                }.padding(.horizontal,16).padding(.vertical,7)
-            }
-            footer
-        }.frame(minWidth:430,minHeight:320).focusable().focusEffectDisabled().focused($focused)
-        .navigationTitle(library.folder.map { $0.lastPathComponent + " · Bildauswahl" } ?? "Bildauswahl")
-        .onKeyPress(phases:.down,action:handle)
-        .onChange(of:library.files) { _,files in if online { reviews.load(library.allowed(files)) }; sortFiles() }
+        let t=target
+        let available=confirming || help ? [] : Set(SheetCommand.allCases.filter { enabled($0,t) })
+        return NavigationSplitView { sidebar } detail:{ content }
+        .focusedSceneValue(\.windowActions,WindowActions(enabled:available,run:{ run($0) },search:openCommands))
+        .onChange(of:library.files) { _,files in if order == .date { dates.load(files) }; if online { reviews.load(library.allowed(files)) }; sortFiles() }
         .onChange(of:library.scores) { _,_ in sortFiles() }
         .onChange(of:order) { _,_ in sortFiles() }
+        .onChange(of:dates.values) { _,_ in if order == .date { sortFiles() } }
         .onChange(of:reviews.values.count) { _,n in if order == .ai { sortFiles() } }
-        .onChange(of:library.bookID) { _,_ in variants=[];detail=nil;pinCursor(nil);reviews.load([]);online=false;selection=false;order=library.useVision ? .local : .name }
+        .onChange(of:library.bookID) { _,_ in variants=[];detail=nil;pinCursor(nil);reviews.load([]);online=false;section = .all;order=library.useVision ? .local : .name }
         .onChange(of:library.rejected) { _,_ in variants=library.allowed(variants) }
         .onChange(of:library.protectedNames) { _,_ in variants=library.allowed(variants) }
     }
@@ -587,11 +810,14 @@ struct Workspace: View {
         .sheet(isPresented:$photosPanel,onDismiss:{focused=true}) {
             PhotosImportPanel(done:{ result in
                 photosPanel=false
-                UserDefaults.standard.set(result.folder.path,forKey:"lastImageFolder"); open(result.folder)
+                openFolder(result.folder)
                 if result.failed>0 { library.error="\(result.failed) von \(result.total) Bildern konnten nicht kopiert werden. Du kannst den Import noch einmal versuchen.\n\n"+(result.reason ?? "") }
             },close:{ photosPanel=false })
         }
         .sheet(isPresented:$bookPanel,onDismiss:{focused=true}) { BookEditor(library:library) }
+        .sheet(isPresented:$datePanel,onDismiss:{focused=true}) {
+            DatePanel(dates:dates,photos:library.visibleFiles,picked:{ library.pickPositions[$0] != nil },accept:{ add($0); datePanel=false },close:{ datePanel=false })
+        }
         .sheet(isPresented:$variantPanel,onDismiss:{focused=true}) {
             VariantPanel(library:library,photos:library.allowed(variants),accept:{ u in
                 if library.pickPositions[u]==nil { library.toggle(u) }
@@ -630,9 +856,13 @@ struct Workspace: View {
         }
     }
 }
+/// Verschiebt Bilder schon beim Überfahren, so wie in der Fotos-App.
+/// Wo die Karten gerade liegen. Bewusst nicht beobachtet, damit das Merken nichts neu zeichnet.
+final class CardFrames { var rects=[URL:CGRect]() }
 @main struct BildauswahlApp: App {
     var body: some Scene {
-        Window("Bildauswahl",id:"studio") { Workspace() }.defaultSize(width:1120,height:740)
+        Window("Bildauswahl",id:"studio") { Workspace() }.defaultSize(width:1240,height:800)
+            .commands { AppMenus() }
         Settings { ProviderSettings() }
     }
 }

@@ -70,6 +70,11 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil) throws {
         UserDefaults.standard.set(rejected,forKey:selectionKey+".rejected")
         if picks.contains(url) { toggle(url) }
     }
+    func restore(_ url: URL) {
+        guard let i=rejected.firstIndex(of:url.lastPathComponent) else { return }
+        rejected.append(rejected.remove(at:i))
+        _ = restoreLast()
+    }
     func restoreLast() -> URL? {
         guard let name=rejected.popLast() else { return nil }
         UserDefaults.standard.set(rejected,forKey:selectionKey+".rejected")
@@ -140,6 +145,19 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil) throws {
     private var worker: Task<Void, Never>?
     private var selectionKey = ""
 
+    /// Stand vor der letzten Sammeländerung, damit ein falscher Klick keine Auswahl kostet.
+    private var pickBackup: (key: String, picks: [URL], best: URL?)?
+    var canRestorePicks: Bool { pickBackup?.key == selectionKey }
+    func replacePicks(_ next: [URL], best nextBest: URL?) {
+        pickBackup = (selectionKey, picks, best)
+        best = nextBest; picks = next; save()
+    }
+    /// Tauscht mit dem gemerkten Stand; ein zweiter Aufruf macht es also wieder rückgängig.
+    func restorePicks() {
+        guard canRestorePicks, let old = pickBackup else { return }
+        let available = Set(visibleFiles)
+        replacePicks(old.picks.filter(available.contains), best: old.best.flatMap { available.contains($0) ? $0 : nil })
+    }
     func save() { UserDefaults.standard.set(best?.lastPathComponent,forKey:selectionKey+".best"); UserDefaults.standard.set(picks.map(\.lastPathComponent), forKey: selectionKey) }
     func toggle(_ url: URL) {
         if picks.contains(url) { picks.removeAll { $0 == url }; if best == url { best=nil } } else { picks.append(url) }

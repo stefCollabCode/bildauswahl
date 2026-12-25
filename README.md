@@ -20,21 +20,32 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 |---|---|
 | ⌘O | Bildordner öffnen |
 | ⇧⌘O | Album oder einzelne Bilder aus der Fotos-App importieren |
+| 1, 2, 3 | Alle Bilder, Auswahl, Aussortierte |
 | Pfeiltasten, Leertaste | Navigieren, Großansicht |
+| I | Informationen ein- oder ausblenden |
 | P | Bild auswählen und weiter |
 | X | Auswahl am aktuellen Bild umschalten |
 | S | Zwischen allen Bildern und der Auswahl wechseln |
-| H | Bild aussortieren |
+| ⌘A, ⇧⌘A | Alle Bilder auswählen, Auswahl aufheben |
+| T | Bilder nach Aufnahmetagen auswählen |
+| A | Nach Aufnahmedatum sortieren |
+| ⌥⌘A | Vorherige Auswahl wiederherstellen |
+| H, Z | Bild aussortieren, zurückholen |
+| ⌥←, ⌥→ | Bild in der Auswahl nach vorn oder hinten schieben |
 | J | Bücher des Ordners |
 | M, C | Für den Vergleich markieren, Vergleich öffnen |
-| E | Ausgewählte Originale in einen neuen Ordner kopieren |
+| E oder ⌘E | Auswahl in einen neuen Ordner kopieren |
 | ⌘K | Alle Befehle |
+
+## Eigene Reihenfolge
+
+Unter „Auswahl“ ziehst du die Bilder mit der Maus an die gewünschte Stelle. Die Nummer auf jedem Bild zeigt seine Position. Beim Exportieren wählst du Ort und Namen des neuen Ordners, die Kopien heißen dort `0001 – …`, `0002 – …` und behalten so deine Reihenfolge. Die Originale bleiben unverändert.
 
 ## Bilder aus der Fotos-App
 
 Der Import kopiert die Bilder eines Albums nach `Bilder/Bildauswahl/<Albumname>` und öffnet den Ordner. Den Zielordner kannst du im Import-Fenster ändern. Bearbeitete Fotos kommen in der bearbeiteten Fassung, Videos werden übersprungen. Die Mediathek wird nur gelesen. Ein erneuter Import desselben Albums holt nur neue und geänderte Bilder, Kopien von inzwischen entfernten Bildern bleiben im Ordner.
 
-Statt eines Albums kannst du auch einzelne Bilder aus der ganzen Mediathek wählen. Sie sammeln sich im Ordner `Einzelne Bilder`, weitere Bilder kommen einfach dazu. Hast du einen eigenen Zielordner festgelegt, landen alle Bilder direkt darin, ohne Unterordner.
+Statt eines Albums kannst du auch einzelne Bilder aus der ganzen Mediathek wählen oder mit „Zeitraum wählen …“ alle Bilder zwischen zwei Daten suchen und daraus auswählen. Sie sammeln sich im Ordner `Einzelne Bilder`, weitere Bilder kommen einfach dazu. Hast du einen eigenen Zielordner festgelegt, landen alle Bilder direkt darin, ohne Unterordner.
 
 ## KI und Datenschutz
 

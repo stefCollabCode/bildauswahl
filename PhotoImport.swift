@@ -247,7 +247,7 @@ enum PhotosImport {
 struct PhotosImportPanel: View {
     let done: (ImportResult) -> Void
     let close: () -> Void
-    private enum Phase { case loading, denied, list, ready, importing }
+    private enum Phase { case loading, denied, list, period, ready, importing }
     @State private var phase = Phase.loading
     @State private var albums = [Album]()
     @State private var chosen: Album.ID?
@@ -255,6 +255,9 @@ struct PhotosImportPanel: View {
     @AppStorage(PhotosImport.rootKey) private var customRoot = ""
     @State private var picked = [PhotosPickerItem]()
     @State private var pickedIDs = [String]()
+    @State private var period = PeriodChoice()
+    @State private var periodIDs = [String]()
+    @State private var fromPeriod = false
     @State private var query = ""
     @State private var processed = 0
     @State private var total = 0
@@ -285,6 +288,11 @@ struct PhotosImportPanel: View {
                     Spacer()
                     Button("Bilder auswählen …") { picking = true }
                 }
+                HStack {
+                    Text("Bilder aus einem Zeitraum")
+                    Spacer()
+                    Button("Zeitraum wählen …") { message = nil; phase = .period }
+                }
                 Divider()
                 Text("Oder ein ganzes Album")
                 TextField("Album suchen", text: $query).textFieldStyle(.roundedBorder)
@@ -297,11 +305,13 @@ struct PhotosImportPanel: View {
                 targetRow
                 Text((customRoot.isEmpty ? "Für jedes Album entsteht dort ein eigener Ordner." : "Die Bilder kommen direkt in diesen Ordner, zu den schon vorhandenen.") + " Deine Fotos-App bleibt unverändert.")
                     .font(.caption).foregroundStyle(.secondary)
+            case .period:
+                PeriodPicker(choice: $period, ids: $periodIDs)
             case .ready:
                 HStack {
                     Text(pickedIDs.count == 1 ? "1 Bild ausgewählt" : "\(pickedIDs.count) Bilder ausgewählt").font(.headline)
                     Spacer()
-                    Button("Andere Bilder …") { picking = true }
+                    Button("Andere Bilder …") { if fromPeriod { message = nil; phase = .period } else { picking = true } }
                 }
                 Divider()
                 targetRow
@@ -316,17 +326,22 @@ struct PhotosImportPanel: View {
                 Spacer()
                 Button(phase == .denied ? "Schließen" : "Abbrechen") { work?.cancel(); close() }.keyboardShortcut(.cancelAction)
                 if phase == .ready {
-                    Button("Zurück") { pickedIDs = []; message = nil; phase = .list }
+                    Button("Zurück") { pickedIDs = []; message = nil; phase = fromPeriod ? .period : .list }
                     Button("Importieren") {
                         let ids = pickedIDs
                         start(count: ids.count) { try await PhotosImport.run(picked: ids, progress: $0) }
                     }.keyboardShortcut(.defaultAction)
                 }
+                if phase == .period {
+                    Button("Zurück") { message = nil; phase = .list }
+                    Button("Weiter") { pickedIDs = periodIDs; fromPeriod = true; message = nil; phase = .ready }
+                        .keyboardShortcut(.defaultAction).disabled(periodIDs.isEmpty)
+                }
                 if phase == .list {
-                    Button("Album importieren") { if let album { start(album) } }.keyboardShortcut(.defaultAction).disabled(album == nil)
+                    Button("Album importieren") { if let album { pickedIDs = []; start(album) } }.keyboardShortcut(.defaultAction).disabled(album == nil)
                 }
             }
-        }.padding(24).frame(width: 440).interactiveDismissDisabled(phase == .importing)
+        }.padding(24).frame(width: phase == .period ? 640 : 440).interactiveDismissDisabled(phase == .importing)
         .task {
             let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             guard status == .authorized || status == .limited else { phase = .denied; return }
@@ -338,7 +353,7 @@ struct PhotosImportPanel: View {
         .photosPicker(isPresented: $picking, selection: $picked, matching: .images, photoLibrary: .shared())
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
-            picked = []
+            picked = []; fromPeriod = false
             pickedIDs = items.compactMap(\.itemIdentifier)
             message = pickedIDs.isEmpty ? "Die gewählten Bilder konnten nicht zugeordnet werden." : nil
             phase = pickedIDs.isEmpty ? .list : .ready
