@@ -6,16 +6,28 @@ import SwiftUI
     @Published private(set) var stopping = false
     @Published private(set) var done = 0
     @Published private(set) var total = 0
+    /// Solange die Ortsnamen gesucht werden, zählt der Balken Orte statt Bilder.
+    @Published private(set) var searching = false
+    /// Bilder, die beim letzten Export einen Ortsnamen bekommen haben.
+    @Published private(set) var named = 0
     private var work: Task<Void, Error>?
 
     /// Liefert `false`, wenn abgebrochen wurde. Dann bleibt kein halber Ordner zurück.
-    func run(_ photos: [URL], to target: URL, best: URL?, edits: [URL: PhotoEdit]) async throws -> Bool {
+    func run(_ photos: [URL], to target: URL, best: URL?, edits: [URL: PhotoEdit], places: PlaceBook? = nil) async throws -> Bool {
         guard !running else { return false }
-        running = true; stopping = false; done = 0; total = photos.count
-        defer { running = false; stopping = false; work = nil }
+        running = true; stopping = false; done = 0; total = photos.count; searching = places != nil; named = 0
+        defer { running = false; stopping = false; searching = false; work = nil }
         let copy = Task.detached(priority: .userInitiated) {
-            try copySelection(photos, to: target, best: best, edits: edits) { count in
-                DispatchQueue.main.async { [weak self] in self?.done = count }
+            var labels = [URL: String]()
+            if let places {
+                labels = try await places.names(photoCoordinates(photos)) { count, all in
+                    DispatchQueue.main.async { self.done = count; self.total = all }
+                }
+                let found = photos.filter { labels[$0] != nil }.count
+                DispatchQueue.main.async { self.searching = false; self.named = found; self.done = 0; self.total = photos.count }
+            }
+            try copySelection(photos, to: target, best: best, edits: edits, labels: labels) { count in
+                DispatchQueue.main.async { self.done = count }
             }
         }
         work = copy
@@ -30,7 +42,7 @@ struct ExportCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(job.stopping ? "Export wird abgebrochen …" : job.total == 1 ? "Bild wird exportiert …" : "Bilder werden exportiert …").font(.headline)
+                Text(job.stopping ? "Export wird abgebrochen …" : job.searching ? "Orte werden gesucht …" : job.total == 1 ? "Bild wird exportiert …" : "Bilder werden exportiert …").font(.headline)
                 Spacer()
                 if job.total > 1 { Text("\(job.done) von \(job.total)").monospacedDigit().foregroundStyle(.secondary) }
             }

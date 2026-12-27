@@ -34,6 +34,7 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 | ⇧⌘C, ⇧⌘V | Änderungen kopieren, in ein anderes Bild einsetzen |
 | H, Z | Bild aussortieren, zurückholen |
 | ⌥←, ⌥→ | Bild in der Auswahl nach vorn oder hinten schieben |
+| O | Orte auf den Bildern ein- oder ausblenden |
 | J | Bücher des Ordners |
 | M, C | Für den Vergleich markieren, Vergleich öffnen |
 | E oder ⌘E | Auswahl in einen neuen Ordner kopieren |
@@ -42,6 +43,8 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 ## Eigene Reihenfolge
 
 Unter „Auswahl“ ziehst du die Bilder mit der Maus an die gewünschte Stelle. Die Nummer auf jedem Bild zeigt seine Position. Beim Exportieren wählst du Ort und Namen des neuen Ordners, die Kopien heißen dort `0001 – …`, `0002 – …` und behalten so deine Reihenfolge. Ein Balken zeigt, wie viele Bilder schon fertig sind. Mit „Abbrechen“ hörst du auf, dann bleibt kein halber Ordner zurück. Die Originale bleiben unverändert.
+
+Mit „Ort ins Bild schreiben“ im Export-Fenster steht der Aufnahmeort unten rechts in den Kopien, bei Bildern aus dem Ausland mit Land. Die Schrift entspricht Größe 10, wenn die lange Bildseite 20 cm misst. Mit der Taste O siehst du die Orte schon vorher auf den Bildern. Anzeige und Häkchen gehören zusammen: Was du siehst, steht auch in den Kopien. In kleinen Vorschauen ist die Schrift zur besseren Lesbarkeit größer, die Großansicht zeigt das richtige Verhältnis. Bilder ohne gespeicherten Ort bleiben ohne Text. Hast du Orte erst in der Fotos-App ergänzt, importiere die Bilder noch einmal, damit die App sie kennt.
 
 ## Bilder bearbeiten
 
@@ -57,7 +60,7 @@ Statt eines Albums kannst du auch einzelne Bilder aus der ganzen Mediathek wähl
 
 ## KI und Datenschutz
 
-Apple Vision und Modelle über LM Studio laufen auf dem Mac. Wählst du OpenAI oder Anthropic, schickt die App verkleinerte Bildvorschauen und beim Buchvergleich das Buchziel an diesen Anbieter. API-Schlüssel liegen im macOS-Schlüsselbund.
+Apple Vision und Modelle über LM Studio laufen auf dem Mac. Wählst du OpenAI oder Anthropic, schickt die App verkleinerte Bildvorschauen und beim Buchvergleich das Buchziel an diesen Anbieter. API-Schlüssel liegen im macOS-Schlüsselbund. Zeigst du Orte an oder schreibst sie beim Export ins Bild, fragt die App die Ortsnamen bei Apple ab und schickt dafür gerundete Koordinaten, keine Bilder. Gefundene Orte merkt sie sich unter `~/Library/Application Support`.
 
 ## Herkunft und Lizenz
 

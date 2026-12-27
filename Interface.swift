@@ -115,7 +115,7 @@ struct AppMenus: Commands {
             Divider()
             item(.preview); item(.enlarge); item(.reduce)
             Divider()
-            item(.golden); item(.diagonal); item(.invert)
+            item(.places); item(.golden); item(.diagonal); item(.invert)
             Divider()
             item(.name); item(.dateOrder); item(.rank)
             Divider()

@@ -35,7 +35,7 @@ func ranks(_ values: [String: Entry]) -> [String: Int] {
     }
 }
 
-func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL: PhotoEdit] = [:], progress: (Int) -> Void = { _ in }) throws {
+func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL: PhotoEdit] = [:], labels: [URL: String] = [:], progress: (Int) -> Void = { _ in }) throws {
     let fm = FileManager.default
     let stage = target.deletingLastPathComponent().appendingPathComponent(".bildauswahl-" + UUID().uuidString)
     try fm.createDirectory(at: stage, withIntermediateDirectories: false)
@@ -44,8 +44,9 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
     for (i, u) in items.enumerated() {
         try Task.checkCancellation()
         let number = String(format: "%04d – ", i + 1)
-        if let edit = edits[u], !edit.isNeutral {
-            try autoreleasepool { try writeEdited(u, edit, to: stage.appendingPathComponent(number + editedType(u).name)) }
+        let edit = edits[u] ?? PhotoEdit()
+        if !edit.isNeutral || labels[u] != nil {
+            try autoreleasepool { try writeEdited(u, edit, label: labels[u], to: stage.appendingPathComponent(number + editedType(u).name)) }
         } else { try fm.copyItem(at: u, to: stage.appendingPathComponent(number + u.lastPathComponent)) }
         manifest += "\(i+1)\t\(u.lastPathComponent.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " "))"
         if best != nil { manifest += u == best ? "\tBest Shot" : "\t" }

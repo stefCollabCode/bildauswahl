@@ -16,6 +16,7 @@ struct Photograph: View {
     let guide: Guide
     let turns: Int
     var zoom: Double = 1
+    var places = false
     var backdrop = Color(nsColor:.underPageBackgroundColor)
     @ObservedObject private var edits = EditStore.shared
     @State private var bitmap: CGImage?
@@ -43,6 +44,7 @@ struct Photograph: View {
                                 }
                             }
                         }
+                        .overlay { if places { PlaceLabel(url:url,long:Double(max(bitmap.width,bitmap.height))*scale) } }
                         .frame(width: CGFloat(bitmap.width)*scale, height: CGFloat(bitmap.height)*scale)
                         .rotationEffect(.degrees(Double(turns)*90))
                         .frame(width:max(geo.size.width,CGFloat(sideways ? bitmap.height : bitmap.width)*scale),height:max(geo.size.height,CGFloat(sideways ? bitmap.width : bitmap.height)*scale))
@@ -84,6 +86,9 @@ struct Workspace: View {
     @State private var datePanel = false
     @StateObject private var sources = Sources()
     @AppStorage("tileWidth") private var tileWidth = 205.0
+    /// Gilt für die Anzeige und für den Export, damit die Kopien aussehen wie die Bilder in der App.
+    @AppStorage(ExportOptions.key) private var showPlaces = false
+    @ObservedObject private var placeNames = PlaceNames.shared
     @AppStorage("showInfo") private var showInfo = true
     @State private var section = PhotoSection.all
     @State private var guide = Guide.off
@@ -155,6 +160,7 @@ struct Workspace: View {
         refocus()
     }
     func openFolder(_ url: URL) {
+        placeNames.reset()
         UserDefaults.standard.set(url.path,forKey:"lastImageFolder"); open(url)
     }
     func choose() {
@@ -189,16 +195,21 @@ struct Workspace: View {
         panel.canCreateDirectories=true
         panel.directoryURL=parent
         panel.nameFieldStringValue=Self.freeURL(parent.appendingPathComponent("Fotobuch-Auswahl",isDirectory:true)).lastPathComponent
+        let options=NSHostingView(rootView:ExportOptions())
+        options.frame.size=options.fittingSize
+        panel.accessoryView=options
         guard panel.runModal() == .OK, let chosen=panel.url else { refocus(); return }
+        let places=UserDefaults.standard.bool(forKey:ExportOptions.key)
         UserDefaults.standard.set(chosen.deletingLastPathComponent().path,forKey:"exportParent")
         Task {
             defer { refocus() }
             do {
                 // Vorhandene Ordner werden nie ersetzt, der neue bekommt dann eine Nummer.
                 let destination=Self.freeURL(chosen)
-                guard try await exporter.run(photos,to:destination,best:best,edits:changes) else { return }
+                guard try await exporter.run(photos,to:destination,best:best,edits:changes,places:places ? .shared : nil) else { return }
                 library.rememberExport(destination,from:source,bookID:bookID)
                 NSWorkspace.shared.open(destination)
+                if places && exporter.named==0 { library.error="Der Export ist fertig, aber zu keinem der Bilder ließ sich ein Ort finden. Die Kopien sind deshalb ohne Ortsnamen." }
             } catch { library.error=error.localizedDescription }
         }
     }
@@ -308,7 +319,7 @@ struct Workspace: View {
         case .finder: return library.exportFolder != nil
         case .manual,.vision,.openAI,.lm,.claude: return library.folder != nil && !reviews.running
         case .pickDates: return section != .rejected && !ordered.isEmpty
-        case .rank,.name,.dateOrder,.selection,.allPhotos,.pickedPhotos,.rejectedPhotos: return library.folder != nil
+        case .places,.rank,.name,.dateOrder,.selection,.allPhotos,.pickedPhotos,.rejectedPhotos: return library.folder != nil
         default: return true
         }
     }
@@ -335,6 +346,7 @@ struct Workspace: View {
         case .claude: begin(.claude)
         case .name: selectOrder(.name)
         case .rank: selectOrder(online ? .ai : .local)
+        case .places: showPlaces.toggle(); placeNames.reset()
         case .golden: gold()
         case .diagonal: diagonal()
         case .invert: inverted.toggle()
@@ -553,10 +565,11 @@ struct Workspace: View {
                 check("Diagonalen",guide == .diag || guide == .both,.diagonal)
             }
             Section("Ansicht") {
+                check("Orte anzeigen",showPlaces,.places)
                 check("Kopfüber betrachten",inverted,.invert)
                 Button("Bild drehen") { run(.rotate) }.disabled(!enabled(.rotate))
             }
-        } label:{ Label("Hilfslinien",systemImage:"squareshape.split.3x3") }.help("Hilfslinien und Ansicht").disabled(library.folder==nil)
+        } label:{ Label("Darstellung",systemImage:"squareshape.split.3x3") }.help("Hilfslinien, Orte und Ansicht").disabled(library.folder==nil)
     }
     var rateMenu: some View {
         Menu {
@@ -619,7 +632,7 @@ struct Workspace: View {
     func card(_ u: URL, active: Bool) -> some View {
         let picked=library.pickPositions[u] != nil
         return VStack(spacing:6) {
-            Photograph(url:u,pixels:800,guide:guide,turns:(rotations[u] ?? 0)+(inverted ? 2 : 0),backdrop:Color.primary.opacity(0.05))
+            Photograph(url:u,pixels:800,guide:guide,turns:(rotations[u] ?? 0)+(inverted ? 2 : 0),places:showPlaces,backdrop:Color.primary.opacity(0.05))
                 // Die Vorschau enthält einen Scrollbereich, der sonst Mausbewegungen abfängt.
                 .allowsHitTesting(false)
                 .aspectRatio(1.4,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:8))
@@ -749,10 +762,10 @@ struct Workspace: View {
             let layout=geo.size.width>680 ? AnyLayout(HStackLayout(spacing:2)) : AnyLayout(VStackLayout(spacing:2))
             layout {
                 if split, let best=library.best {
-                    Photograph(url:best,pixels:2048,guide:guide,turns:(rotations[best] ?? 0)+(inverted ? 2 : 0))
+                    Photograph(url:best,pixels:2048,guide:guide,turns:(rotations[best] ?? 0)+(inverted ? 2 : 0),places:showPlaces)
                         .overlay(alignment:.topLeading) { Label("Best Shot",systemImage:"star.fill").font(.callout.weight(.semibold)).padding(8).background(.regularMaterial,in:Capsule()).padding(10) }
                 }
-                Photograph(url:u,pixels:zoom>1 ? 4096 : 1600,guide:guide,turns:(rotations[u] ?? 0)+(inverted ? 2 : 0),zoom:zoom).id(u)
+                Photograph(url:u,pixels:zoom>1 ? 4096 : 1600,guide:guide,turns:(rotations[u] ?? 0)+(inverted ? 2 : 0),zoom:zoom,places:showPlaces).id(u)
                     .onTapGesture(count:2) { inspect(nil) }
             }.clipped()
         }
@@ -814,6 +827,7 @@ struct Workspace: View {
 
     // MARK: Statusleiste
     var statusText: String {
+        if showPlaces && placeNames.problem { return "Die Ortsnamen sind gerade nicht abrufbar. Die App versucht es gleich noch einmal." }
         if section == .rejected { return "Die Dateien bleiben im Ordner. Z holt ein Bild zurück." }
         if manualSequence && !library.picks.isEmpty { return "Bilder ziehen, um die Reihenfolge zu ändern. Oder mit ⌥← und ⌥→ verschieben." }
         if order == .ai { return "\(provider.rawValue) · \(reviews.values.count) bewertet" }

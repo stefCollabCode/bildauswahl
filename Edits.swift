@@ -371,12 +371,13 @@ func editedType(_ url: URL) -> (type: UTType, name: String) {
     if let same = [UTType.jpeg, .heic, .png, .tiff].first(where: { kind == $0 }) { return (same, url.lastPathComponent) }
     return (.jpeg, url.deletingPathExtension().lastPathComponent + ".jpg")
 }
-func writeEdited(_ url: URL, _ edit: PhotoEdit, to target: URL) throws {
+func writeEdited(_ url: URL, _ edit: PhotoEdit, label: String? = nil, to target: URL) throws {
     func fail() -> Error { ReviewError("„\(url.lastPathComponent)“ konnte nicht bearbeitet gespeichert werden.") }
     guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
           var info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
-          let image = preview(url, pixels: max(w, h)), let result = Darkroom.render(image, edit),
+          let image = preview(url, pixels: max(w, h)), let edited = Darkroom.render(image, edit),
+          let result = label.map({ labeled(edited, $0) }) ?? edited,
           let output = CGImageDestinationCreateWithURL(target as CFURL, editedType(url).type.identifier as CFString, 1, nil) else { throw fail() }
     // Aufnahmedatum, Kamera und Ort bleiben erhalten; gedreht ist das Bild jetzt schon selbst.
     info[kCGImagePropertyOrientation] = 1

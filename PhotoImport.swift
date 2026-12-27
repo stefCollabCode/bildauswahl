@@ -15,7 +15,7 @@ struct Album: Identifiable, Hashable, Sendable {
 /// Merkt sich je Importordner, welche Datei zu welchem Foto gehört. So behalten Bilder
 /// beim erneuten Import ihren Namen, und damit bleiben Auswahl und Bewertungen erhalten.
 struct ImportIndex: Codable {
-    struct Item: Codable { var file: String; var modified: Date? }
+    struct Item: Codable { var file: String; var modified: Date?; var place: [Double]? }
     static let fileName = ".bildauswahl-import.json"
     var album: String
     var items = [String: Item]()
@@ -204,7 +204,11 @@ enum PhotosImport {
             await progress(i, assets.count)
             let asset = assets.object(at: i)
             let known = index.items[asset.localIdentifier]
-            if let known, known.modified == asset.modificationDate, fm.fileExists(atPath: folder.appendingPathComponent(known.file).path) { continue }
+            let place = asset.location.map { [$0.coordinate.latitude, $0.coordinate.longitude] }
+            if let known, known.modified == asset.modificationDate, fm.fileExists(atPath: folder.appendingPathComponent(known.file).path) {
+                index.items[asset.localIdentifier]?.place = place
+                continue
+            }
 
             let resources = PHAssetResource.assetResources(for: asset)
             let original = resources.first { $0.type == .photo }
@@ -230,7 +234,7 @@ enum PhotosImport {
                 else { try fm.moveItem(at: part, to: target) }
                 if let known, known.file != name { try? fm.removeItem(at: folder.appendingPathComponent(known.file)) }
                 taken.insert(name.lowercased())
-                index.items[asset.localIdentifier] = .init(file: name, modified: asset.modificationDate)
+                index.items[asset.localIdentifier] = .init(file: name, modified: asset.modificationDate, place: place)
                 if index.items.count % 20 == 0 { try index.save(folder) }
             } catch {
                 if error is CancellationError || Task.isCancelled { throw CancellationError() }
