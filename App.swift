@@ -565,11 +565,10 @@ struct Workspace: View {
                 check("Diagonalen",guide == .diag || guide == .both,.diagonal)
             }
             Section("Ansicht") {
-                check("Orte anzeigen",showPlaces,.places)
                 check("Kopfüber betrachten",inverted,.invert)
                 Button("Bild drehen") { run(.rotate) }.disabled(!enabled(.rotate))
             }
-        } label:{ Label("Darstellung",systemImage:"squareshape.split.3x3") }.help("Hilfslinien, Orte und Ansicht").disabled(library.folder==nil)
+        } label:{ Label("Hilfslinien",systemImage:"squareshape.split.3x3") }.help("Hilfslinien und Ansicht").disabled(library.folder==nil)
     }
     var rateMenu: some View {
         Menu {
@@ -619,6 +618,11 @@ struct Workspace: View {
             }
         }
         ToolbarItemGroup(placement:.primaryAction) { pickMenu; sortMenu; viewMenu; rateMenu }
+        ToolbarItem(placement:.primaryAction) {
+            // Mit Beschriftung, weil das Symbol allein leicht übersehen wird.
+            Toggle(isOn:Binding(get:{ showPlaces },set:{ _ in run(.places) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
+                .disabled(!enabled(.places)).help(showPlaces ? "Ortsnamen auf den Bildern ausblenden · O" : "Ortsnamen auf den Bildern anzeigen und mit exportieren · O")
+        }
         ToolbarItem(placement:.primaryAction) {
             Button(action:export) { Label("Exportieren",systemImage:"square.and.arrow.up") }
                 .help("Auswahl in deiner Reihenfolge in einen neuen Ordner kopieren · E").disabled(!enabled(.export))
