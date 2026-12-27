@@ -65,6 +65,7 @@ enum CropMath {
     @Published private(set) var looks = [Look: CGImage]()
     @Published private(set) var failed = false
     @Published var asking = false
+    @Published private(set) var waving = false
     private(set) var saved = PhotoEdit()
     private var base: CGImage?
     private var rendering = false
@@ -136,6 +137,17 @@ enum CropMath {
     func resetFrame() {
         if edit.quarter % 2 != 0 { portrait.toggle() }
         ratio = .free; edit = PhotoEdit().pasting(edit)
+    }
+    /// Zauberstab: stellt die Regler ein, beim zweiten Mal stehen sie wieder wie davor.
+    func wave() {
+        if edit.wandOn { edit.unwave(); return }
+        guard let base, let current = url, !waving else { return }
+        waving = true
+        Task {
+            let found = await Task.detached(priority: .userInitiated) { Darkroom.automatic(base) }.value
+            waving = false
+            if url == current { edit.wave(found) }
+        }
     }
     func rotate() { portrait.toggle(); edit.rotateLeft() }
 }
@@ -215,6 +227,16 @@ private struct KnobRow: View {
     }
 }
 
+/// Knopf, der nur wirkt, solange er gedrückt ist.
+struct HoldStyle: ButtonStyle {
+    let changed: (Bool) -> Void
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle())
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(configuration.isPressed ? 0.15 : 0)))
+            .onChange(of: configuration.isPressed) { _, down in changed(down) }
+    }
+}
+
 private struct AdjustPanel: View {
     @ObservedObject var session: EditSession
     @AppStorage("editSections") private var open = "Hell,Farbe"
@@ -265,7 +287,12 @@ private struct AdjustPanel: View {
                 var next = PhotoEdit().pasting(PhotoEdit())
                 next.look = session.edit.look
                 session.edit = session.edit.pasting(next)
-            }.frame(maxWidth: .infinity).disabled(!parts.contains { $0.knobs.contains { session.edit[$0] != $0.standard } } && !session.edit.enhance && !session.edit.blackWhite)
+            }.frame(maxWidth: .infinity).disabled(!parts.contains { $0.knobs.contains { session.edit[$0] != $0.standard } } && !session.edit.wandOn && !session.edit.blackWhite)
+        }
+        // Nach dem Zauberstab aufklappen, was er verstellt hat.
+        .onChange(of: session.edit.wandOn) { _, on in
+            guard on else { return }
+            for part in parts where part.knobs.contains(where: { PhotoEdit.wand.contains($0) && session.edit[$0] != 0 }) { isOpen(part.title).wrappedValue = true }
         }
     }
     private func reset(_ part: Part) {

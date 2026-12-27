@@ -440,7 +440,6 @@ struct Workspace: View {
             case "a": later { editor.tab = .adjust }
             case "f": later { editor.tab = .filters }
             case "c": later { editor.tab = .crop }
-            case "m": later { editor.showOriginal.toggle() }
             default: return .ignored
             }
         }
@@ -585,8 +584,10 @@ struct Workspace: View {
         ToolbarItemGroup(placement:.primaryAction) {
             Button("Zurück zum Original") { editor.resetFrame(); editor.edit=PhotoEdit() }
                 .disabled(editor.edit.isNeutral).help("Alle Bearbeitungen dieses Bildes entfernen")
-            Toggle(isOn:$editor.showOriginal) { Label("Original zeigen",systemImage:"square.split.2x1") }.help("Original zum Vergleich zeigen · M")
-            Toggle(isOn:$editor.edit.enhance) { Label("Automatisch verbessern",systemImage:"wand.and.stars") }.help("Automatisch verbessern")
+            Button {} label:{ Label("Original zeigen",systemImage:"square.split.2x1").labelStyle(.iconOnly) }
+                .buttonStyle(HoldStyle { editor.showOriginal=$0 }).help("Gedrückt halten, um das Original zu sehen · M")
+            Toggle(isOn:Binding(get:{ editor.edit.wandOn },set:{ _ in editor.wave() })) { Label("Automatisch verbessern",systemImage:"wand.and.stars") }
+                .disabled(editor.waving || editor.image == nil).help("Regler automatisch einstellen, noch ein Klick stellt sie zurück")
             Button { editor.rotate() } label:{ Label("Drehen",systemImage:"rotate.left") }.help("Nach links drehen")
         }
         ToolbarItem(placement:.confirmationAction) { Button("Fertig",action:finishEditing).help("Sichern und schließen · ↩") }
@@ -864,6 +865,16 @@ struct Workspace: View {
             if library.folder != nil, !editor.active { Divider(); statusBar }
         }.frame(minWidth:380,minHeight:320).focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(phases:.down,action:handle)
+        // M zeigt das Original nur, solange die Taste unten ist.
+        .onKeyPress(characters:CharacterSet(charactersIn:"mM"),phases:.all) { key in
+            guard editor.active, !editor.asking else { return .ignored }
+            if key.phase == .up { later { editor.showOriginal=false }; return .handled }
+            guard key.modifiers.intersection([.command,.control,.option]).isEmpty else { return .ignored }
+            if key.phase == .down { later { editor.showOriginal=true } }
+            return .handled
+        }
+        .onChange(of:focused) { _,now in if !now { editor.showOriginal=false } }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in editor.showOriginal=false }
         .onCommand(#selector(NSResponder.selectAll(_:))) { if !confirming, !help { run(.pickAll) } }
         .navigationTitle(library.folder == nil ? "Bildauswahl" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
         .navigationSubtitle(library.folder.map { $0.lastPathComponent+" · "+(items.count==1 ? "1 Bild" : "\(items.count) Bilder") } ?? "")

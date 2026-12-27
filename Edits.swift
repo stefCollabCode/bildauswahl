@@ -75,7 +75,10 @@ enum Look: String, Codable, CaseIterable, Sendable {
 struct PhotoEdit: Codable, Equatable, Sendable {
     static let full = CGRect(x: 0, y: 0, width: 1, height: 1)
     private var values = [String: Double]()
+    /// Frühere unsichtbare Automatik; nur noch für damals gesicherte Bearbeitungen.
     var enhance = false
+    /// Gesetzt, solange der Zauberstab an ist: die Reglerwerte von davor.
+    private(set) var before: [String: Double]?
     var blackWhite = false
     var look = Look.none
     /// Vierteldrehungen gegen den Uhrzeigersinn, danach wird gespiegelt.
@@ -96,6 +99,19 @@ struct PhotoEdit: Codable, Equatable, Sendable {
         guard !isNeutral else { return "" }
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+
+    /// Regler, die der Zauberstab einstellt.
+    static let wand: [Knob] = [.exposure, .highlights, .shadows, .brightness, .contrast, .blackPoint, .saturation, .vibrance, .temperature, .tint]
+    var wandOn: Bool { before != nil || enhance }
+    mutating func wave(_ found: [Knob: Double]) {
+        let old = values.filter { name, _ in Self.wand.contains { $0.rawValue == name } }
+        for knob in Self.wand { self[knob] = found[knob] ?? 0 }
+        before = old; enhance = false
+    }
+    mutating func unwave() {
+        if let before { for knob in Self.wand { self[knob] = before[knob.rawValue] ?? 0 } }
+        before = nil; enhance = false
     }
 
     mutating func rotateLeft() {
@@ -124,6 +140,7 @@ extension PhotoEdit {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         values = try c.decode([String: Double].self, forKey: .values)
         enhance = try c.decode(Bool.self, forKey: .enhance)
+        before = try c.decodeIfPresent([String: Double].self, forKey: .before)
         blackWhite = try c.decode(Bool.self, forKey: .blackWhite)
         look = try c.decode(Look.self, forKey: .look)
         quarter = try c.decode(Int.self, forKey: .quarter)
@@ -175,6 +192,41 @@ enum Darkroom {
             f.setValue(current, forKey: kCIInputImageKey)
             return f.outputImage?.cropped(to: image.extent) ?? current
         }
+    }
+
+    /// Sucht Reglerwerte, mit denen das Bild möglichst so aussieht wie nach Apples automatischer Verbesserung.
+    static func automatic(_ image: CGImage) -> [Knob: Double] {
+        let small = atOrigin(CIImage(cgImage: reduced(image, to: 128)))
+        let w = Int(small.extent.width), h = Int(small.extent.height)
+        guard w > 0, h > 0 else { return [:] }
+        func pixels(_ i: CIImage) -> [UInt8] {
+            var out = [UInt8](repeating: 0, count: w*h*4)
+            context.render(i, toBitmap: &out, rowBytes: w*4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+            return out
+        }
+        let goal = pixels(enhanced(small))
+        func cost(_ e: PhotoEdit) -> Double {
+            let now = pixels(tones(small, e))
+            var sum = 0
+            for n in 0..<now.count where n % 4 != 3 { let d = Int(now[n]) - Int(goal[n]); sum += d*d }
+            // Ein kleiner Aufschlag hält die Regler ruhig, wenn sie kaum etwas bringen.
+            return Double(sum)/Double(w*h*3) + PhotoEdit.wand.reduce(0) { $0 + abs(e[$1]) }*0.6
+        }
+        var best = PhotoEdit(), lowest = cost(best)
+        for step in [0.32, 0.16, 0.08, 0.04, 0.02] {
+            for _ in 0..<3 {
+                let start = lowest
+                for knob in PhotoEdit.wand {
+                    for way in [step, -step] {
+                        var next = best; next[knob] += way
+                        let value = cost(next)
+                        if value < lowest { best = next; lowest = value; break }
+                    }
+                }
+                if lowest == start { break }
+            }
+        }
+        return Dictionary(uniqueKeysWithValues: PhotoEdit.wand.map { ($0, (best[$0]*100).rounded()/100) })
     }
 
     static func tones(_ input: CIImage, _ e: PhotoEdit) -> CIImage {
