@@ -108,7 +108,7 @@ struct Workspace: View {
     @State private var bookPanel=false
     @State private var variantPanel=false
     @State private var photosPanel=false
-    @State private var exporting = false
+    @StateObject private var exporter = ExportJob()
     @State private var queued:SheetCommand?
     @State private var help = false
     @FocusState private var focused: Bool
@@ -176,7 +176,7 @@ struct Workspace: View {
         return url
     }
     func export() {
-        guard !exporting, !library.picks.isEmpty, let source=library.folder else { return }
+        guard !exporter.running, !library.picks.isEmpty, let source=library.folder else { return }
         let photos=library.picks, best=library.best, bookID=library.bookID
         let changes=Dictionary(uniqueKeysWithValues:Set(photos).filter(edits.isEdited).map { ($0,edits[$0]) })
         let remembered=UserDefaults.standard.string(forKey:"exportParent").flatMap { FileManager.default.fileExists(atPath:$0) ? URL(fileURLWithPath:$0,isDirectory:true) : nil }
@@ -191,13 +191,12 @@ struct Workspace: View {
         panel.nameFieldStringValue=Self.freeURL(parent.appendingPathComponent("Fotobuch-Auswahl",isDirectory:true)).lastPathComponent
         guard panel.runModal() == .OK, let chosen=panel.url else { refocus(); return }
         UserDefaults.standard.set(chosen.deletingLastPathComponent().path,forKey:"exportParent")
-        exporting=true
         Task {
-            defer { exporting=false; refocus() }
+            defer { refocus() }
             do {
                 // Vorhandene Ordner werden nie ersetzt, der neue bekommt dann eine Nummer.
                 let destination=Self.freeURL(chosen)
-                try await Task.detached { try copySelection(photos,to:destination,best:best,edits:changes) }.value
+                guard try await exporter.run(photos,to:destination,best:best,edits:changes) else { return }
                 library.rememberExport(destination,from:source,bookID:bookID)
                 NSWorkspace.shared.open(destination)
             } catch { library.error=error.localizedDescription }
@@ -305,7 +304,7 @@ struct Workspace: View {
         case .pickUndo: return library.canRestorePicks
         case .compare: return editable && library.best != nil && target != library.best
         case .restore: return section == .rejected ? target != nil : !library.rejected.isEmpty
-        case .export: return !library.picks.isEmpty && !exporting
+        case .export: return !library.picks.isEmpty && !exporter.running
         case .finder: return library.exportFolder != nil
         case .manual,.vision,.openAI,.lm,.claude: return library.folder != nil && !reviews.running
         case .pickDates: return section != .rejected && !ordered.isEmpty
@@ -835,7 +834,6 @@ struct Workspace: View {
     var statusBar: some View {
         HStack(spacing:12) {
             if reviews.running || (library.busy && library.useVision) { progress }
-            else if exporting { ProgressView().controlSize(.small); Text("Bilder werden kopiert …") }
             else { Text(statusText).foregroundStyle(.secondary).lineLimit(1) }
             Spacer(minLength:8)
             if !variants.isEmpty {
@@ -861,7 +859,7 @@ struct Workspace: View {
                 grid.opacity(detail==nil ? 1 : 0).allowsHitTesting(detail==nil).accessibilityHidden(detail != nil)
                 if let u=detail { viewer(u).background(Color(nsColor:.windowBackgroundColor)) }
                 if editor.active { EditorView(session:editor).background(Color(nsColor:.windowBackgroundColor)) }
-            }
+            }.overlay(alignment:.bottom) { if exporter.running { ExportCard(job:exporter).padding(20) } }
             if library.folder != nil, !editor.active { Divider(); statusBar }
         }.frame(minWidth:380,minHeight:320).focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(phases:.down,action:handle)

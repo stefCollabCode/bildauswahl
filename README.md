@@ -41,7 +41,7 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 
 ## Eigene Reihenfolge
 
-Unter „Auswahl“ ziehst du die Bilder mit der Maus an die gewünschte Stelle. Die Nummer auf jedem Bild zeigt seine Position. Beim Exportieren wählst du Ort und Namen des neuen Ordners, die Kopien heißen dort `0001 – …`, `0002 – …` und behalten so deine Reihenfolge. Die Originale bleiben unverändert.
+Unter „Auswahl“ ziehst du die Bilder mit der Maus an die gewünschte Stelle. Die Nummer auf jedem Bild zeigt seine Position. Beim Exportieren wählst du Ort und Namen des neuen Ordners, die Kopien heißen dort `0001 – …`, `0002 – …` und behalten so deine Reihenfolge. Ein Balken zeigt, wie viele Bilder schon fertig sind. Mit „Abbrechen“ hörst du auf, dann bleibt kein halber Ordner zurück. Die Originale bleiben unverändert.
 
 ## Bilder bearbeiten
 
