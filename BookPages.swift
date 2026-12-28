@@ -169,6 +169,16 @@ struct BookLayout: Codable, Equatable, Sendable {
         album += fresh; return fresh.count
     }
     var used: Set<String> { Set(pages.flatMap { $0.photos.compactMap { $0?.file } }) }
+    /// Fotos, die schon einen Platz haben, innen oder sichtbar auf dem Cover. Jedes Foto steht nur einmal im Buch.
+    var placed: Set<String> { used.union(front) }
+    var front: Set<String> { Set([0, 1].compactMap { cover?.shown($0)?.file }) }
+    /// Nimmt ein Foto von seiner Seite. Die übrigen Fotos rücken zusammen, damit kein leeres Feld bleibt.
+    mutating func takeOut(_ page: UUID, _ slot: Int) {
+        guard let i = pages.firstIndex(where: { $0.id == page }), pages[i].photos.indices.contains(slot) else { return }
+        pages[i].photos[slot] = nil
+        let rest = pages[i].photos.compactMap { $0 }
+        if !rest.isEmpty { pages[i].photos = rest; pages[i].template = BookTemplate.whole(rest.count).id }
+    }
     /// Alle Fotos, die gedruckt werden, auch die auf dem Cover.
     var printed: Set<String> { used.union(cover?.files ?? []) }
     /// Ein Foto auf einer Seite oder, mit `BookCover.id`, auf dem Cover.

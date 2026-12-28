@@ -42,7 +42,7 @@ import SwiftUI
         if page == BookCover.id { return shape.flatMap { book.cover?.frames($0)[slot] } }
         return current.map(frames).flatMap { slot < $0.count ? $0[slot] : nil }
     }
-    var unplaced: [String] { let used = book.used; return picks.filter { !used.contains($0) } }
+    var unplaced: [String] { let placed = book.placed; return picks.filter { !placed.contains($0) } }
     func url(_ name: String) -> URL { BookPhoto.url(name) }
     func aspect(_ name: String) -> Double? { sizes[name].map { $0.width/$0.height } }
     func frames(_ sheet: BookSheet) -> [CGRect] { sheet.map != nil ? [] : sheet.layout.frames(format, aspects: sheet.photos.map { $0.flatMap { aspect($0.file) } }, captions: book.captions) }
@@ -183,16 +183,26 @@ import SwiftUI
     func addCover() {
         guard book.cover == nil, let shape else { return }
         var cover = BookCover(title: book.name)
-        let candidates = book.pages.flatMap { $0.photos.compactMap { $0?.file } } + picks
+        // Zuerst Fotos ohne Platz, dann von Seiten mit mehreren, damit möglichst keine Seite leer wird.
+        let filled = book.pages.filter { !$0.photos.compactMap { $0 }.isEmpty }, many = filled.filter { $0.photos.compactMap { $0 }.count > 1 }, few = filled.filter { $0.photos.compactMap { $0 }.count == 1 }
+        let candidates = unplaced + (many + few).flatMap { $0.photos.compactMap { $0?.file } }
         let first = candidates.first { name in (aspect(name) ?? 0) > 1.1 && !coarse(BookPhoto(file: name), shape.front) }
-        cover.photos[0] = (first ?? candidates.first).map { BookPhoto(file: $0) }
-        change { $0.cover = cover }
+        let chosen = first ?? candidates.first, home = chosen.flatMap { homes[$0] }
+        cover.photos[0] = chosen.map { BookPhoto(file: $0) }
+        change { b in if let spot = home?.spot { b.takeOut(spot.page, spot.slot) }; b.cover = cover }
         page = BookCover.id; slot = nil
     }
     func removeCover() { change { $0.cover = nil } }
     /// `same` fasst Tippen und Ziehen zu einem Schritt für „Rückgängig“ zusammen.
     func setCover(_ same: String? = nil, _ body: (inout BookCover) -> Void) {
-        change(same.map { "cover-" + $0 }) { b in if var cover = b.cover { body(&cover); b.cover = cover } }
+        change(same.map { "cover-" + $0 }) { b in
+            guard var cover = b.cover else { return }
+            let before = b.front, inside = b.used
+            body(&cover)
+            // Ein anderer Aufbau kann ein verborgenes Foto wieder zeigen. Steht es inzwischen innen, bleibt es dort.
+            for s in cover.photos.indices { if let file = cover.shown(s)?.file, !before.contains(file), inside.contains(file) { cover.photos[s] = nil } }
+            b.cover = cover
+        }
     }
     private func readable(_ names: [String]) -> [(String, Double)] { names.compactMap { n in aspect(n).map { (n, $0) } } }
     func propose() {
@@ -205,7 +215,8 @@ import SwiftUI
             sort { [self] in await learnDates(picks); return { [self] in distribute(count, step) } }
             return
         }
-        let files = readable(picks)
+        // Was auf dem Cover steht, kommt innen nicht noch einmal vor.
+        let front = book.front, files = readable(picks.filter { !front.contains($0) })
         let pages = BookLayout.chapters(files, old: book.pages, legs, dates: taken, format: format, captions: book.captions, count: count)
             ?? BookLayout.keepMaps(book.pages, in: BookLayout.suggest(files, format: format, captions: book.captions, count: count.map { max(1, $0 - book.cards) }))
         change(step) { $0.pages = pages; $0.wanted = count }
@@ -267,8 +278,17 @@ import SwiftUI
     func swap(_ a: Spot, _ b: Spot) {
         guard a != b, book.has(b.page), b.slot < book.slots(b.page) else { return }
         if (a.page == BookCover.id) != (b.page == BookCover.id) {
-            // Zwischen Seiten und Cover wird nicht getauscht: Das Titelfoto soll im Buch bleiben dürfen.
-            if b.page == BookCover.id, let photo = book[a.page, a.slot] { place(photo.file, b) }
+            let front = a.page == BookCover.id ? a : b, inner = a.page == BookCover.id ? b : a
+            change { book in
+                guard inner.slot < book.slots(inner.page), front.slot < book.slots(front.page) else { return }
+                let up = book[inner.page, inner.slot], down = book[front.page, front.slot]
+                // Der Ausschnitt gilt nur für das alte Feld, im neuen beginnt er wieder in der Mitte.
+                book[front.page, front.slot] = up.map { BookPhoto(file: $0.file) }
+                book[inner.page, inner.slot] = nil
+                if let down, !book.used.contains(down.file), down.file != up?.file { book[inner.page, inner.slot] = BookPhoto(file: down.file) }
+                else if up != nil { book.takeOut(inner.page, inner.slot) }
+            }
+            page = b.page; slot = b.slot; checkSelection()
             return
         }
         change { book in
@@ -468,7 +488,7 @@ struct BookPageView: View {
             .contextMenu {
                 if let photo {
                     Button("Tauschen") { design.swapping = nil; design.select(spot); design.swapping = spot }
-                    if design.book.cover != nil { Button("Als Titelfoto auf das Cover") { design.place(photo.file, .init(page: BookCover.id, slot: 0)) } }
+                    if design.book.cover?.hasFront == true { Button("Als Titelfoto auf das Cover") { design.swap(spot, .init(page: BookCover.id, slot: 0)) } }
                     Button("Von der Seite nehmen") { design.clear(spot) }
                     Button("Aus dem Fotobuch entfernen") { design.remove(photo.file) }
                     Divider()

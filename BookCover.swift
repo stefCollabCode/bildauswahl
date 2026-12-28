@@ -71,6 +71,8 @@ struct BookCover: Codable, Equatable, Sendable {
     /// Titel auch auf den Buchrücken schreiben.
     var spine = true
     var face = Face.modern
+    /// Eine Schriftfamilie dieses Macs. Fehlt sie, gilt `face`, so bleiben ältere Bücher unverändert.
+    var family: String?
     /// Schriftgröße des Titels in Punkt.
     var points = 44.0
     var place = Place.bottom
@@ -101,8 +103,23 @@ struct BookCover: Codable, Equatable, Sendable {
     }
 
     // MARK: Schrift
+    static let sizes: [Double] = [18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 66, 72, 80, 88, 96]
+    /// Schriften, die jeder Mac mitbringt und die auf einem Cover gut aussehen.
+    static let families = ["Avenir Next", "Helvetica Neue", "Futura", "Gill Sans", "Optima", "Georgia", "Baskerville", "Didot", "Palatino", "Times New Roman", "American Typewriter", "Rockwell", "Copperplate", "Noteworthy", "Bradley Hand", "Snell Roundhand", "Marker Felt"].filter { font($0, 12, .regular) != nil }
+    /// Alle übrigen Schriften dieses Macs, die deutsche Buchstaben enthalten.
+    static let others = NSFontManager.shared.availableFontFamilies.filter { name in
+        !name.hasPrefix(".") && !families.contains(name) && (font(name, 12, .regular)?.coveredCharacterSet.isSuperset(of: CharacterSet(charactersIn: "AaZzÄäÖöÜüß019")) ?? false)
+    }
+    /// nil, wenn es die Schrift auf diesem Mac nicht gibt.
+    static func font(_ family: String, _ size: Double, _ weight: NSFont.Weight) -> NSFont? {
+        let wish = NSFontDescriptor(fontAttributes: [.family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue]])
+        return NSFont(descriptor: wish, size: size).flatMap { $0.familyName == family ? $0 : nil }
+    }
+    var fontTitle: String { family ?? face.title }
+    var fontMissing: Bool { family.map { Self.font($0, 12, .regular) == nil } ?? false }
     static let mm = 25.4/72
     private func font(_ size: Double, _ weight: NSFont.Weight) -> NSFont {
+        if let family, let font = Self.font(family, size, weight) { return font }
         let base = NSFont.systemFont(ofSize: size, weight: weight)
         return face == .classic ? base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base : base
     }
@@ -252,6 +269,41 @@ private struct CoverIcon: View {
     }
 }
 
+/// Liste der Schriften, jede in ihrem eigenen Aussehen.
+struct FontChooser: View {
+    @ObservedObject var design: BookDesign
+    let cover: BookCover
+    @State private var open = false
+    var body: some View {
+        HStack {
+            Text("Schriftart"); Spacer()
+            Button { open = true } label: { HStack(spacing: 5) { Text(cover.fontTitle).lineLimit(1); Image(systemName: "chevron.up.chevron.down").font(.caption2) } }
+                .accessibilityLabel("Schriftart: " + cover.fontTitle)
+                .popover(isPresented: $open, arrowEdge: .leading) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(BookCover.Face.allCases, id: \.self) { face in
+                                row(face.title, .system(size: 16, design: face == .classic ? .serif : .default), cover.family == nil && cover.face == face) { $0.family = nil; $0.face = face }
+                            }
+                            ForEach(BookCover.families, id: \.self) { family($0) }
+                            Divider().padding(.vertical, 6)
+                            Text("Weitere Schriften auf diesem Mac").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.bottom, 4)
+                            ForEach(BookCover.others, id: \.self) { family($0) }
+                        }.padding(.vertical, 8)
+                    }.frame(width: 270, height: 420)
+                }
+        }
+        if cover.fontMissing { Text("Diese Schrift gibt es auf diesem Mac nicht. Gezeigt und gedruckt wird „\(cover.face.title)“.").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+    }
+    private func family(_ name: String) -> some View { row(name, .custom(BookCover.font(name, 16, .regular)?.fontName ?? name, fixedSize: 16), cover.family == name) { $0.family = name } }
+    private func row(_ name: String, _ font: Font, _ on: Bool, _ body: @escaping (inout BookCover) -> Void) -> some View {
+        Button { design.setCover(nil, body); open = false } label: {
+            HStack { Text(name).font(font).lineLimit(1); Spacer(); if on { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) } }
+                .padding(.horizontal, 12).frame(height: 28).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
 /// Alle Einstellungen des Covers.
 struct CoverPanel: View {
     @ObservedObject var design: BookDesign
@@ -263,7 +315,7 @@ struct CoverPanel: View {
     var body: some View {
         HStack {
             Text("Cover").font(.headline); Spacer()
-            Button { design.removeCover() } label: { Image(systemName: "trash") }.help("Cover entfernen. Die Fotos bleiben im Fotobuch.").accessibilityLabel("Cover entfernen")
+            Button { design.removeCover() } label: { Image(systemName: "trash") }.help("Cover entfernen. Seine Fotos stehen danach unter „Nicht platziert“.").accessibilityLabel("Cover entfernen")
         }
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(114), spacing: 10), count: 2), alignment: .leading, spacing: 10) {
             ForEach(BookCover.Style.allCases, id: \.self) { style in
@@ -279,13 +331,12 @@ struct CoverPanel: View {
         TextField("Titel", text: bind(\.title, "title"), axis: .vertical).lineLimit(1...3)
         TextField("Untertitel", text: bind(\.subtitle, "subtitle"), axis: .vertical).lineLimit(1...3)
         Toggle("Titel auf den Buchrücken", isOn: bind(\.spine, "spine"))
-        Picker("Schrift", selection: bind(\.face, "face")) { ForEach(BookCover.Face.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
+        FontChooser(design: design, cover: cover)
+        // Bücher aus älteren Versionen können krumme Größen haben, die bleiben wählbar.
+        Picker("Schriftgröße", selection: bind(\.points, "points")) {
+            ForEach(Set(BookCover.sizes + [cover.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) }
+        }.pickerStyle(.menu)
         if cover.style.over { Picker("Lage", selection: bind(\.place, "place")) { ForEach(BookCover.Place.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.segmented) }
-        HStack {
-            Text("Größe")
-            Slider(value: bind(\.points, "points"), in: 18...96).accessibilityLabel("Schriftgröße des Titels")
-            Text("\(Int(cover.points.rounded()))").monospacedDigit().foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
-        }
         if cover.style != .wrap {
             Text("Farbe").font(.callout).foregroundStyle(.secondary)
             HStack(spacing: 7) {
@@ -307,7 +358,7 @@ struct CoverPanel: View {
                     ScrollView {
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(104), spacing: 8), count: 4), spacing: 8) {
                             ForEach(design.picks, id: \.self) { name in
-                                Button { design.place(name, .init(page: BookCover.id, slot: slot)); choosing = nil } label: {
+                                Button { design.bring(name, to: .init(page: BookCover.id, slot: slot)); choosing = nil } label: {
                                     CroppedPhoto(url: design.url(name), crop: BookPhoto(file: name).crop(image: design.aspect(name) ?? 1.4, slot: 1.4), size: CGSize(width: 104, height: 104/1.4))
                                 }.buttonStyle(.plain).help(design.url(name).lastPathComponent).accessibilityLabel(design.url(name).lastPathComponent)
                             }

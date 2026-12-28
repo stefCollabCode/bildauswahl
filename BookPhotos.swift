@@ -2,20 +2,22 @@ import SwiftUI
 
 extension BookDesign {
     /// Wo ein Foto im Buch liegt.
-    struct Home { let spot: Spot, number: Int }
-    /// Erste Stelle jedes Fotos auf den Seiten. Das Cover zählt nicht, denn sein Foto darf auch im Buch stehen.
+    struct Home {
+        let spot: Spot, number: Int
+        var title: String { number == 0 ? "Cover" : "Seite \(number)" }
+    }
+    /// Der Platz jedes Fotos. Nummer 0 ist das Cover.
     var homes: [String: Home] {
         var found = [String: Home]()
         for (i, p) in book.pages.enumerated() { for (s, photo) in p.photos.enumerated() { if let name = photo?.file, found[name] == nil { found[name] = Home(spot: Spot(page: p.id, slot: s), number: i + 1) } } }
+        for s in [0, 1] { if let name = book.cover?.shown(s)?.file, found[name] == nil { found[name] = Home(spot: Spot(page: BookCover.id, slot: s), number: 0) } }
         return found
     }
     /// Bringt ein Foto aus der Liste in ein Feld. Liegt es schon auf einer Seite, tauschen beide den Platz, damit keines doppelt im Buch steht.
     func bring(_ name: String, to spot: Spot) {
         swapping = nil
-        if spot.page != BookCover.id {
-            if book[spot.page, spot.slot]?.file == name { page = spot.page; slot = spot.slot; return }
-            if let home = homes[name] { swap(home.spot, spot); return }
-        }
+        if let home = homes[name], home.spot != spot { swap(home.spot, spot); return }
+        if book[spot.page, spot.slot]?.file == name { page = spot.page; slot = spot.slot; return }
         place(name, spot)
     }
     func show(_ spot: Spot) { swapping = nil; page = spot.page; slot = spot.slot }
@@ -52,7 +54,7 @@ struct BookPhotos: View {
                     Text("Alle (\(design.picks.count))").tag(false); Text("Nicht platziert (\(rest.count))").tag(true)
                 }.pickerStyle(.segmented).labelsHidden()
                 if open, !rest.isEmpty, !design.book.pages.isEmpty { Button("Alle einsetzen") { design.placeAll() }.help("Füllt leere Felder und hängt neue Seiten an") }
-                if !names.isEmpty { Text("Zieh ein Foto auf ein Feld. Liegt es schon auf einer Seite, tauschen die beiden den Platz.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                if !names.isEmpty { Text("Zieh ein Foto auf ein Feld. Hat es schon einen Platz, tauschen die beiden. So steht jedes Foto nur einmal im Buch.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }.padding(.horizontal, 14).padding(.vertical, 10)
             if names.isEmpty {
                 ContentUnavailableView(design.picks.isEmpty ? "Noch keine Fotos" : "Alle Fotos sind platziert", systemImage: design.picks.isEmpty ? "photo.on.rectangle" : "checkmark.circle",
@@ -75,19 +77,19 @@ struct BookPhotos: View {
             .frame(width: cell.width, height: cell.height)
             .background(Color.gray.opacity(0.1))
             .overlay(alignment: .bottomTrailing) {
-                if let home { Text("S. \(home.number)").font(.caption2.weight(.medium)).monospacedDigit().foregroundStyle(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.6), in: Capsule()).padding(4) }
+                if let home { Text(home.number == 0 ? "Cover" : "S. \(home.number)").font(.caption2.weight(.medium)).monospacedDigit().foregroundStyle(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.6), in: Capsule()).padding(4) }
             }
             .contentShape(Rectangle())
             .onTapGesture { if let home { design.show(home.spot) } else if let spot = design.marked { design.bring(name, to: spot) } }
             .gesture(drag(name))
             .help(design.url(name).lastPathComponent + "\n" + (home != nil ? "Klicken zeigt die Seite, Ziehen tauscht" : design.slot == nil ? "In ein Feld ziehen" : "Klicken setzt das Foto in das markierte Feld"))
             .accessibilityElement().accessibilityAddTraits(.isButton)
-            .accessibilityLabel(design.url(name).lastPathComponent + (home.map { ", Seite \($0.number)" } ?? ", nicht platziert"))
+            .accessibilityLabel(design.url(name).lastPathComponent + (home.map { ", " + $0.title } ?? ", nicht platziert"))
             .contextMenu {
                 if let spot = design.marked, !on { Button("In das markierte Feld setzen") { design.bring(name, to: spot) } }
                 if let home {
-                    Button("Seite \(home.number) zeigen") { design.show(home.spot) }
-                    Button("Von der Seite nehmen") { design.clear(home.spot) }
+                    Button(home.title + " zeigen") { design.show(home.spot) }
+                    Button(home.number == 0 ? "Vom Cover nehmen" : "Von der Seite nehmen") { design.clear(home.spot) }
                 }
                 Button("Aus dem Fotobuch entfernen") { design.remove(name) }
                 Divider()
