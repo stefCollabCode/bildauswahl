@@ -63,6 +63,8 @@ Mit „Orte“ steht der Aufnahmeort in Schriftgröße 10 unter jedem Foto, bei 
 
 Oben in der Leiste legst du die Anzahl der Seiten fest, beim Anlegen eines Buchs auch gleich im Fenster. Du kannst leere Seiten anhängen, ohne dass sich etwas verschiebt, oder alle Fotos auf genau so viele Seiten verteilen lassen.
 
+Mit „Vorschau“ oder der Leertaste blätterst du durch das fertige Buch, vom Cover bis zur Rückseite. Weiter geht es mit den Pfeiltasten, einem Klick auf die rechte oder linke Seite oder dem Schieber unten. Mit Esc kommst du zum Bearbeiten zurück, auf die Seite, die du gerade gesehen hast.
+
 „Seiten exportieren“ speichert jede Seite als JPG-Datei mit 300 dpi: `Seite 001.jpg`, `Seite 002.jpg` und so weiter. Bei myposter legst du jedes davon über die ganze Seite. Gibt es ein Cover, liegt es als `Cover.jpg` dabei: Rückseite, Buchrücken und Vorderseite in einem Bild, das du über das ganze Cover legst. Bisher gibt es das Format A4 quer von myposter im Digitaldruck (27,3 × 21,1 cm, davon werden rundherum 3 mm abgeschnitten). Weitere Formate lassen sich in `BookPages.swift` ergänzen.
 
 ## Karten der Etappen

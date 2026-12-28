@@ -15,6 +15,8 @@ import SwiftUI
     /// Der nächste Klick auf ein Bild tauscht es mit diesem.
     @Published var swapping: Spot?
     @Published var error: String?
+    /// Aufgeschlagene Stelle in der Vorschau, nil beim Bearbeiten.
+    @Published var leaf: Int?
     @Published private(set) var past = [BookLayout]()
     private var lastChange: String?
     private var saving: Task<Void, Never>?, opening: Task<Void, Never>?
@@ -136,7 +138,7 @@ import SwiftUI
     func rename(_ name: String) { book.name = name; save(); flush() }
     /// `keep: false` verwirft ungesicherte Änderungen, etwa wenn das Buch gelöscht wird.
     func close(keep: Bool = true) {
-        opening?.cancel(); sorter?.cancel(); sorting = false
+        opening?.cancel(); sorter?.cancel(); sorting = false; endPreview()
         if let id, let page { lastPages[id] = page }
         if keep { flush() } else { saving?.cancel(); saving = nil }
         active = false; loading = false; book = BookLayout(); sizes = [:]; page = nil; slot = nil; swapping = nil; past = []; lastChange = nil; id = nil
@@ -444,6 +446,7 @@ struct BookPageView: View {
     @ObservedObject var design: BookDesign
     let sheet: BookSheet, width: Double
     var frames: SlotFrames?
+    @Environment(\.bookPlain) private var plain
     var body: some View {
         let format = design.format, scale = width/format.trim.width, slots = design.frames(sheet)
         ZStack(alignment: .topLeading) {
@@ -474,11 +477,11 @@ struct BookPageView: View {
         ZStack {
             if let photo {
                 CroppedPhoto(url: design.url(photo.file), crop: photo.crop(image: design.aspect(photo.file) ?? slot.width/slot.height, slot: slot.width/slot.height), size: size).id(photo.file)
-                if design.coarse(photo, slot) {
+                if !plain, design.coarse(photo, slot) {
                     Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.multicolor).font(.callout).padding(5 + format.bleed*scale)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).help("Zu wenig Bildpunkte für diese Größe. Das Foto kann im Druck unscharf wirken.")
                 }
-            } else {
+            } else if !plain {
                 Rectangle().fill(Color.gray.opacity(0.12)).overlay { Rectangle().strokeBorder(.gray.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5])) }
                 Image(systemName: "plus").foregroundStyle(.gray)
             }

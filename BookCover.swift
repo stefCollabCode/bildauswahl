@@ -202,6 +202,7 @@ struct CoverView: View {
     @ObservedObject var design: BookDesign
     let cover: BookCover, shape: CoverShape, width: Double
     var frames: SlotFrames?
+    @Environment(\.bookPlain) private var plain
     var body: some View {
         let scale = width/shape.trim.width, slots = cover.frames(shape), bleed = shape.size.bleed
         ZStack(alignment: .topLeading) {
@@ -222,8 +223,8 @@ struct CoverView: View {
                 }
             }.allowsHitTesting(false).accessibilityHidden(true)
             // Kanten des Buchrückens, nur als Hilfe auf dem Bildschirm.
-            Path { p in for x in [shape.middle.minX, shape.middle.maxX] { p.move(to: CGPoint(x: x*scale, y: 0)); p.addLine(to: CGPoint(x: x*scale, y: shape.whole.height*scale)) } }
-                .stroke(.gray.opacity(0.7), style: StrokeStyle(lineWidth: 0.8, dash: [3])).allowsHitTesting(false)
+            if !plain { Path { p in for x in [shape.middle.minX, shape.middle.maxX] { p.move(to: CGPoint(x: x*scale, y: 0)); p.addLine(to: CGPoint(x: x*scale, y: shape.whole.height*scale)) } }
+                .stroke(.gray.opacity(0.7), style: StrokeStyle(lineWidth: 0.8, dash: [3])).allowsHitTesting(false) }
         }
         .frame(width: shape.whole.width*scale, height: shape.whole.height*scale, alignment: .topLeading)
         .offset(x: -bleed*scale, y: -bleed*scale)
@@ -235,11 +236,11 @@ struct CoverView: View {
         ZStack {
             if let photo {
                 CroppedPhoto(url: design.url(photo.file), crop: photo.crop(image: design.aspect(photo.file) ?? slot.width/slot.height, slot: slot.width/slot.height), size: size).id(photo.file)
-                if design.coarse(photo, slot) {
+                if !plain, design.coarse(photo, slot) {
                     Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.multicolor).font(.callout).padding(5 + shape.size.bleed*scale)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).help("Zu wenig Bildpunkte für diese Größe. Das Foto kann im Druck unscharf wirken.")
                 }
-            } else {
+            } else if !plain {
                 Rectangle().fill(Color.gray.opacity(0.12)).overlay { Rectangle().strokeBorder(.gray.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5])) }
                 Image(systemName: "plus").foregroundStyle(.gray)
             }

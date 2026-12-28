@@ -146,6 +146,7 @@ struct Workspace: View {
     /// Nächster Schritt nach „Neue Fotos“, sobald das Fenster zu ist.
     @State private var photoSource: NewPhotosPanel.Source?
     @State private var photoName = ""
+    @State private var sidebarShown = NavigationSplitViewVisibility.automatic
     @AppStorage("bookPageWidth") private var bookPageWidth = 300.0
     @State private var queued:SheetCommand?
     @State private var help = false
@@ -569,7 +570,19 @@ struct Workspace: View {
     }
     func designKey(_ key:KeyPress)->KeyPress.Result {
         guard key.modifiers.intersection([.command,.control,.option]).isEmpty else { return .ignored }
+        if design.leaf != nil {
+            switch key.key {
+            case .leftArrow: later { design.turn(-1) }
+            case .rightArrow, .space: later { design.turn(1) }
+            case .home: later { design.turn(to:0) }
+            case .end: later { design.turn(to:.max) }
+            case .escape: later { design.endPreview() }
+            default: return .ignored
+            }
+            return .handled
+        }
         switch key.key {
+        case .space: later { design.startPreview() }
         case .leftArrow: later { design.step(-1) }
         case .rightArrow: later { design.step(1) }
         case .escape: later { if design.swapping != nil { design.swapping=nil } else { design.slot=nil } }
@@ -613,8 +626,17 @@ struct Workspace: View {
                 .disabled(design.loading).help("Ortsnamen zu den Fotos schreiben. Dafür gehen die Koordinaten der Fotos an Apple.")
         }
         ToolbarItem(placement:.primaryAction) {
+            Button { design.startPreview(); refocus() } label:{ Label("Vorschau",systemImage:"book").labelStyle(.titleAndIcon) }
+                .disabled(design.loading || design.book.pages.isEmpty).help("Das fertige Buch durchblättern (Leertaste)")
+        }
+        ToolbarItem(placement:.primaryAction) {
             Button(action:exportBook) { Label("Seiten exportieren",systemImage:"square.and.arrow.up").labelStyle(.titleAndIcon) }
                 .disabled(design.loading || design.book.pages.isEmpty || exporter.running).help("Alle Seiten als JPG-Dateien in Druckgröße speichern")
+        }
+    }
+    @ToolbarContentBuilder var previewItems: some ToolbarContent {
+        ToolbarItem(placement:.primaryAction) {
+            Button { design.endPreview(); refocus() } label:{ Text("Vorschau beenden") }.help("Zurück zum Bearbeiten (Esc)")
         }
     }
     // MARK: Bearbeiten
@@ -839,7 +861,7 @@ struct Workspace: View {
         ToolbarItem(placement:.confirmationAction) { Button("Fertig",action:finishEditing).help("Sichern und schließen · ↩") }
     }
     @ToolbarContentBuilder var toolbarItems: some ToolbarContent {
-        if editor.active { editorItems } else if design.active { designItems } else if tour != nil { tourItems } else { browseItems }
+        if editor.active { editorItems } else if design.leaf != nil { previewItems } else if design.active { designItems } else if tour != nil { tourItems } else { browseItems }
     }
     @ToolbarContentBuilder var browseItems: some ToolbarContent {
         if let u=detail {
@@ -1160,7 +1182,8 @@ struct Workspace: View {
                 grid.opacity(detail==nil ? 1 : 0).allowsHitTesting(detail==nil).accessibilityHidden(detail != nil)
                 if let u=detail { viewer(u).background(Color(nsColor:.windowBackgroundColor)) }
                 if editor.active { EditorView(session:editor).background(Color(nsColor:.windowBackgroundColor)) }
-                if design.active { BookDesignView(design:design,width:bookPageWidth).background(Color(nsColor:.windowBackgroundColor)) }
+                if design.active, design.leaf == nil { BookDesignView(design:design,width:bookPageWidth).background(Color(nsColor:.windowBackgroundColor)) }
+                if design.leaf != nil { BookPreview(design:design).background(Color(nsColor:.windowBackgroundColor)) }
                 if let tour {
                     TourView(shelf:tours,id:tour,books:shelf.books,insert:addMaps,komoot:{ komoot=KomootRun(into:tour) }).id(tour).background(Color(nsColor:.windowBackgroundColor))
                 }
@@ -1195,7 +1218,7 @@ struct Workspace: View {
     var workspace: some View {
         let t=target
         let available=confirming || help ? [] : Set(SheetCommand.allCases.filter { enabled($0,t) })
-        return NavigationSplitView { sidebar.disabled(editor.active) } detail:{ content }
+        return NavigationSplitView(columnVisibility:$sidebarShown) { sidebar.disabled(editor.active) } detail:{ content }
         .focusedSceneValue(\.windowActions,WindowActions(enabled:available,run:{ run($0) },search:openCommands,find:find))
         .onChange(of:placeNames.names) { _,names in search.see(names) }
         .onChange(of:library.files) { _,files in search.use(files); if order == .date { dates.load(files) }; if online { reviews.load(library.allowed(files)) }; sortFiles() }
@@ -1204,6 +1227,7 @@ struct Workspace: View {
         .onChange(of:dates.values) { _,_ in if order == .date { sortFiles() } }
         .onChange(of:dates.loading) { _,on in if !on, order == .date { sortFiles(); applyOrder() } }
         .onChange(of:reviews.values.count) { _,n in if order == .ai { sortFiles() } }
+        .onChange(of:design.leaf != nil) { _,on in withAnimation { sidebarShown=on ? .detailOnly : .automatic } }
         .onChange(of:library.bookID) { _,_ in design.close();variants=[];detail=nil;pinCursor(nil);reviews.load([]);online=false;section = .all;order=library.useVision ? .local : .name }
         .onChange(of:library.rejected) { _,_ in variants=library.allowed(variants) }
         .onChange(of:library.protectedNames) { _,_ in variants=library.allowed(variants) }
