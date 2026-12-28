@@ -36,15 +36,21 @@ enum PhotoReview {
         }
         return stored
     }
-    static func signature(_ url: URL, provider:Provider, model:String) throws -> String {
+    static func signature(_ url: URL, provider:Provider, model:String, path:String?=nil) throws -> String {
         let v = try url.resourceValues(forKeys:[.contentModificationDateKey,.fileSizeKey])
-        let source = "\(provider.rawValue)|\(model)-editorial2|\(url.path)|\(v.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(v.fileSize ?? -1)"
+        let source = "\(provider.rawValue)|\(model)-editorial2|\(path ?? url.path)|\(v.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(v.fileSize ?? -1)"
         return SHA256.hash(data:Data(source.utf8)).map { String(format:"%02x",$0) }.joined()
     }
     static func cacheURL(_ url: URL, provider:Provider, model:String) throws -> URL {
         let dir = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("Bildauswahl/Bewertungen")
         try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
         return try dir.appendingPathComponent(signature(url,provider:provider,model:model)+".json")
+    }
+    /// Behält eine bezahlte oder berechnete Bewertung, wenn der Ordner des Fotos umbenannt wurde.
+    static func carry(_ url: URL, from path:String, provider:Provider) {
+        guard let new = try? cacheURL(url,provider:provider,model:provider.model), let old = try? signature(url,provider:provider,model:provider.model,path:path) else { return }
+        let file = new.deletingLastPathComponent().appendingPathComponent(old+".json")
+        if FileManager.default.fileExists(atPath:file.path) { try? FileManager.default.moveItem(at:file,to:new) }
     }
     static func cached(_ url: URL, provider:Provider, model:String) -> Verdict? {
         guard let file = try? cacheURL(url,provider:provider,model:model), let data = try? Data(contentsOf:file) else { return nil }

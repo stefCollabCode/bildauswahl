@@ -413,6 +413,16 @@ func writeEdited(_ url: URL, _ edit: PhotoEdit, label: String? = nil, to target:
         guard FileManager.default.fileExists(atPath: file.path) else { folders[folder.standardizedFileURL.path] = [:]; return }
         folders[folder.standardizedFileURL.path] = try JSONDecoder().decode([String: PhotoEdit].self, from: Data(contentsOf: file))
     }
+    /// Übernimmt die Bearbeitungen für einen umbenannten Ordner. Die alten bleiben bis `forget` liegen.
+    func copy(_ old: URL, to new: URL) throws {
+        let from = file(old), to = file(new)
+        guard FileManager.default.fileExists(atPath: from.path) else { try? FileManager.default.removeItem(at: to); return }
+        try Data(contentsOf: from).write(to: to, options: .atomic)
+    }
+    /// Beim nächsten Zugriff auf den neuen Pfad wird frisch geladen.
+    func forget(_ old: URL) {
+        try? FileManager.default.removeItem(at: file(old)); folders[old.standardizedFileURL.path] = nil
+    }
     /// Für Bücher mit Bildern aus Ordnern, die gerade nicht geöffnet sind.
     func prepare(_ folder: URL) throws { if folders[folder.standardizedFileURL.path] == nil { try load(folder) } }
     subscript(_ url: URL) -> PhotoEdit { folders[url.deletingLastPathComponent().standardizedFileURL.path]?[url.lastPathComponent] ?? PhotoEdit() }

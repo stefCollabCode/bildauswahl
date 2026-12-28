@@ -122,9 +122,11 @@ struct Workspace: View {
     @StateObject private var exporter = ExportJob()
     @ObservedObject private var shelf = BookShelf.shared
     @StateObject private var design = BookDesign(shelf:.shared)
-    private enum Renaming { case folder(String), book(UUID) }
+    private enum Renaming: Identifiable {
+        case folder(String), book(UUID)
+        var id: String { switch self { case .folder(let path): return path; case .book(let id): return id.uuidString } }
+    }
     @State private var renaming: Renaming?
-    @State private var draft = ""
     @State private var newBook: NewBook?
     @State private var deleting: BookShelf.Info?
     @State private var asksPropose = false
@@ -486,13 +488,19 @@ struct Workspace: View {
             Button("Neues Fotobuch …") { newBook=NewBook(photos:bookPaths(photos),open:false) }
         }
     }
-    private func rename(_ target:Renaming) {
-        let name=draft.trimmingCharacters(in:.whitespacesAndNewlines)
-        switch target {
-        case .folder(let path): sources.rename(path,name)
-        case .book(let id): if !name.isEmpty { if design.id == id { design.rename(name) } else { shelf.rename(id,name) } }
-        }
-        refocus()
+    /// Liefert eine Fehlermeldung oder nil.
+    func renameFolder(_ path:String,_ name:String,inFinder:Bool) -> String? {
+        guard inFinder else { sources.rename(path,name); return nil }
+        guard !exporter.running, !reviews.running else { return "Warte bitte, bis Export oder Bewertung fertig ist." }
+        let current=library.folder?.standardizedFileURL.path
+        // Vorher sichern, damit das offene Buch mit umzieht.
+        design.close()
+        do {
+            let target=try FolderRename.run(URL(fileURLWithPath:path,isDirectory:true),to:name,sources:sources,shelf:shelf,edits:edits)
+            sources.rename(target.path,"")
+            if let current, let next=FolderRename.moved(current,path,target.path) { openFolder(URL(fileURLWithPath:next,isDirectory:true)) }
+            return nil
+        } catch { return error.localizedDescription }
     }
     func designKey(_ key:KeyPress)->KeyPress.Result {
         guard key.modifiers.intersection([.command,.control,.option]).isEmpty else { return .ignored }
@@ -622,7 +630,7 @@ struct Workspace: View {
                     sidebarButton(sources.name(path),current ? "folder.fill" : "folder",current:current) { if current { show(.all) } else { openFolder(url) } }
                         .help(path)
                         .contextMenu {
-                            Button("Umbenennen …") { draft=sources.name(path); renaming = .folder(path) }
+                            Button("Umbenennen …") { renaming = .folder(path) }
                             Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                             Divider()
                             Button("Aus der Liste entfernen") { sources.remove(path) }
@@ -644,7 +652,7 @@ struct Workspace: View {
                         .contextMenu {
                             Button(library.picks.count == 1 ? "Ausgewähltes Foto hinzufügen" : "\(library.picks.count) ausgewählte Fotos hinzufügen") { addToBook(library.picks,book.id) }.disabled(library.picks.isEmpty)
                             Divider()
-                            Button("Umbenennen …") { draft=book.name; renaming = .book(book.id) }
+                            Button("Umbenennen …") { renaming = .book(book.id) }
                             Button("Duplizieren") { design.flush(); shelf.duplicate(book.id) }
                             Divider()
                             Button("Löschen …") { deleting=book }
@@ -1084,11 +1092,17 @@ struct Workspace: View {
         }) {
             NewPhotosPanel(choose:{ source,name in photoSource=source; photoName=name; sourcePanel=false },close:{ photoName=""; sourcePanel=false })
         }
-        .alert("Umbenennen",isPresented:Binding(get:{ renaming != nil },set:{ if !$0 { renaming=nil } }),presenting:renaming) { target in
-            TextField("Name",text:$draft)
-            Button("Sichern") { rename(target) }
-            Button("Abbrechen",role:.cancel) {}
-        } message:{ target in if case .folder=target { Text("Der Name gilt nur hier in der App. Der Ordner im Finder heißt weiter wie bisher.") } }
+        .sheet(item:$renaming,onDismiss:{focused=true}) { target in
+            switch target {
+            case .folder(let path):
+                RenamePanel(folder:URL(fileURLWithPath:path,isDirectory:true),name:sources.name(path),save:{ renameFolder(path,$0,inFinder:$1) },close:{ renaming=nil })
+            case .book(let id):
+                RenamePanel(folder:nil,name:shelf.books.first { $0.id == id }?.name ?? "",save:{ name,_ in
+                    if design.id == id { design.rename(name) } else { shelf.rename(id,name) }
+                    return nil
+                },close:{ renaming=nil })
+            }
+        }
         .confirmationDialog("Fotobuch „\(deleting?.name ?? "")“ löschen?",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting=nil } }),presenting:deleting) { book in
             Button("Löschen",role:.destructive) { if design.id == book.id { design.close(keep:false) }; shelf.delete(book.id); refocus() }
             Button("Abbrechen",role:.cancel) {}

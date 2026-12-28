@@ -39,6 +39,14 @@ enum SidebarItem: Hashable { case section(PhotoSection), book(UUID) }
         names[path] = name.isEmpty || name == URL(fileURLWithPath: path).lastPathComponent ? nil : name
         UserDefaults.standard.set(names, forKey: Self.nameKey)
     }
+    /// Nach dem Umbenennen im Finder heißen Ordner und Eintrag gleich.
+    func relocate(_ old: String, _ new: String) {
+        rename(old, "")
+        for (path, name) in names { if let next = FolderRename.moved(path, old, new) { names[path] = nil; names[next] = name } }
+        UserDefaults.standard.set(names, forKey: Self.nameKey)
+        paths = paths.map { FolderRename.moved($0, old, new) ?? $0 }
+        UserDefaults.standard.set(paths, forKey: Self.key)
+    }
     func remove(_ path: String) {
         rename(path, "")
         paths.removeAll { $0 == path }

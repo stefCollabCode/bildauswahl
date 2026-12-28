@@ -19,6 +19,8 @@ import SwiftUI
     private var lastChange: String?
     private var saving: Task<Void, Never>?, opening: Task<Void, Never>?
     private let shelf: BookShelf
+    /// Zuletzt gezeigte Seite je Buch, damit du dort weitermachst, wo du warst.
+    private var lastPages = [UUID: UUID]()
 
     init(shelf: BookShelf) { self.shelf = shelf }
     var format: BookFormat { BookFormat.find(book.format) ?? BookFormat.all[0] }
@@ -52,31 +54,53 @@ import SwiftUI
             self.error = "Das Fotobuch ist nicht lesbar. Es wurde nichts verändert.\n\n" + error.localizedDescription
             return
         }
-        self.id = id; active = true; loading = true
+        self.id = id; active = true
         let jobs = Set(book.album).union(book.used).map { ($0, url($0), edits(url($0))) }
+        for (name, _, edit) in jobs { if let known = shelf.sizes[name], known.edit == edit.key { sizes[name] = known.size } }
+        // Sind alle Größen schon bekannt, ist das Buch sofort da. Geänderte Dateien werden dann nebenbei neu gemessen.
+        loading = book.pages.isEmpty || jobs.contains { shelf.sizes[$0.0]?.edit != $0.2.key }
+        func start() { page = lastPages[id].flatMap { p in book.pages.contains { $0.id == p } ? p : nil } ?? book.pages.first?.id }
+        if !loading { start() }
         opening = Task {
-            let found = await Self.measure(jobs)
-            guard !Task.isCancelled else { return }
-            sizes.merge(found) { _, new in new }; loading = false
+            await measure(jobs, for: id)
+            guard !Task.isCancelled, loading else { return }
+            loading = false
             // Nur ein Buch ohne Seiten bekommt einen Vorschlag. Alles andere bleibt, wie es gespeichert wurde.
             if book.pages.isEmpty, !book.album.isEmpty { propose(); past = [] }
-            page = book.pages.first?.id
+            start()
         }
     }
-    private static func measure(_ jobs: [(String, URL, PhotoEdit)]) async -> [String: CGSize] {
-        var found = [String: CGSize]()
-        await withTaskGroup(of: (String, CGSize?).self) { group in
-            for (name, url, edit) in jobs { group.addTask { (name, await Loading.run(url) { photoSize(url, edit) }) } }
+    /// Misst nur Fotos, deren Datei oder Bearbeitung sich seit dem letzten Mal geändert hat. Die Seiten bleiben dabei unberührt.
+    private func measure(_ jobs: [(String, URL, PhotoEdit)], for mine: UUID?) async {
+        let known = shelf.sizes
+        var found = [String: BookShelf.Size]()
+        await withTaskGroup(of: (String, BookShelf.Size?).self) { group in
+            for (name, url, edit) in jobs {
+                let old = known[name]
+                group.addTask {
+                    let result = await Loading.run(url) { () -> BookShelf.Size? in
+                        let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+                        var size = BookShelf.Size(edit: edit.key, modified: modified?.timeIntervalSince1970 ?? 0)
+                        if let old, old.edit == size.edit, old.modified == size.modified, modified != nil, old.size != nil { return old }
+                        if let value = photoSize(url, edit) { size.width = value.width; size.height = value.height }
+                        return size
+                    }
+                    return (name, result)
+                }
+            }
             for await (name, size) in group { if let size { found[name] = size } }
         }
-        return found
+        // Auch nach einem Abbruch merken, damit das nächste Öffnen schneller geht.
+        shelf.remember(shelf.sizes.merging(found) { _, new in new })
+        guard !Task.isCancelled, id == mine else { return }
+        for (name, size) in found where sizes[name] != size.size { sizes[name] = size.size }
     }
     /// Nimmt Bilder in das geöffnete Buch auf. Sie erscheinen unten in der Leiste, die Seiten bleiben unverändert.
     func add(_ photos: [String], edits: (URL) -> PhotoEdit) -> Int {
         var count = 0
         change { count = $0.add(photos) }
         let jobs = photos.filter { sizes[$0] == nil }.map { ($0, url($0), edits(url($0))) }, mine = id
-        Task { let found = await Self.measure(jobs); if id == mine { sizes.merge(found) { _, new in new } } }
+        Task { await measure(jobs, for: mine) }
         return count
     }
     func remove(_ name: String) {
@@ -89,6 +113,7 @@ import SwiftUI
     /// `keep: false` verwirft ungesicherte Änderungen, etwa wenn das Buch gelöscht wird.
     func close(keep: Bool = true) {
         opening?.cancel()
+        if let id, let page { lastPages[id] = page }
         if keep { flush() } else { saving?.cancel(); saving = nil }
         active = false; loading = false; book = BookLayout(); sizes = [:]; page = nil; slot = nil; swapping = nil; past = []; lastChange = nil; id = nil
     }
@@ -311,7 +336,7 @@ struct BookDesignView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                if design.loading { ProgressView("Fotos werden vorbereitet …").frame(maxWidth: .infinity, maxHeight: .infinity) }
+                if design.loading { ProgressView("Fotobuch wird geöffnet …").frame(maxWidth: .infinity, maxHeight: .infinity) }
                 else if design.book.pages.isEmpty { empty } else { pages }
                 if !design.loading, !design.unplaced.isEmpty, !design.book.pages.isEmpty { Divider(); tray }
                 if !design.loading, !design.book.pages.isEmpty { Divider(); status }
@@ -350,6 +375,7 @@ struct BookDesignView: View {
                 let area = geo.frame(in: .named("book"))
                 Color.clear.onAppear { slots.visible = area }.onChange(of: area) { _, now in slots.visible = now }
             } }
+            .onAppear { if let i = design.book.pages.firstIndex(where: { $0.id == design.page }), i > 0 { DispatchQueue.main.async { reader.scrollTo((i + 1)/2) } } }
             .onChange(of: design.page) { _, id in if let i = design.book.pages.firstIndex(where: { $0.id == id }) { reader.scrollTo((i + 1)/2) } }
         }
     }

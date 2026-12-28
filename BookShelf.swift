@@ -14,7 +14,7 @@ import SwiftUI
         self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.stefcollabcode.bildauswahl").appendingPathComponent("Fotobücher")
         var broken = 0
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: self.root.path)) ?? [] where name.hasSuffix(".json") {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: self.root.path)) ?? [] where name.hasSuffix(".json") && name != "Fotogrößen.json" {
             guard let id = UUID(uuidString: String(name.dropLast(5))) else { continue }
             if let book = try? read(id) { books.append(Self.info(id, book)) } else { broken += 1 }
         }
@@ -52,6 +52,40 @@ import SwiftUI
     /// Legt die Buchdatei in den Papierkorb. Die Bilder sind davon nicht betroffen.
     func delete(_ id: UUID, trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
         attempt { try trash(file(id)); books.removeAll { $0.id == id } }
+    }
+
+    /// Alle Bücher im Ganzen. Wirft, wenn eines nicht lesbar ist.
+    func contents() throws -> [(UUID, BookLayout)] { try books.map { ($0.id, try read($0.id)) } }
+    /// Passt die Pfade der Fotos an, nachdem ihr Ordner umbenannt wurde.
+    func relocate(_ old: String, _ new: String) throws {
+        func fix(_ path: String) -> String { FolderRename.moved(path, old, new) ?? path }
+        for (id, book) in try contents() {
+            var next = book
+            next.album = next.album.map(fix)
+            for i in next.pages.indices { for s in next.pages[i].photos.indices { if let file = next.pages[i].photos[s]?.file { next.pages[i].photos[s]?.file = fix(file) } } }
+            if next != book { try write(id, next) }
+        }
+        remember(Dictionary(sizes.map { (fix($0.key), $0.value) }, uniquingKeysWith: { a, _ in a }))
+    }
+    static func renameMoved(_ a: String, _ b: String, _ defaults: UserDefaults) {
+        let old = defaults.stringArray(forKey: movedKey) ?? []
+        defaults.set(old.map { $0.hasPrefix(a) ? b + $0.dropFirst(a.count) : $0 }, forKey: movedKey)
+    }
+
+    /// Einmal gemessene Fotogrößen. Damit öffnet sich ein Buch sofort, ohne jedes Foto noch einmal anzusehen.
+    struct Size: Codable, Equatable, Sendable {
+        var width = 0.0, height = 0.0, edit = "", modified = 0.0
+        /// Nicht lesbare Fotos haben keine Größe.
+        var size: CGSize? { width > 0 && height > 0 ? CGSize(width: width, height: height) : nil }
+    }
+    private(set) lazy var sizes: [String: Size] = (try? JSONDecoder().decode([String: Size].self, from: Data(contentsOf: sizeFile))) ?? [:]
+    private var sizeFile: URL { root.appendingPathComponent("Fotogrößen.json") }
+    func remember(_ next: [String: Size]) {
+        guard next != sizes else { return }
+        sizes = next
+        // Fehlt diese Datei, misst die App beim nächsten Mal einfach neu.
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(next).write(to: sizeFile, options: .atomic)
     }
 
     /// Früher gehörten Bücher fest zu einem Ordner. Übernimmt sie einmalig; die alten Daten bleiben liegen.
