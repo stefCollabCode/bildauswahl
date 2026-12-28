@@ -84,7 +84,8 @@ struct PhotoEdit: Codable, Equatable, Sendable {
     /// Vierteldrehungen gegen den Uhrzeigersinn, danach wird gespiegelt.
     var quarter = 0
     var flipped = false
-    /// Anteil des gedrehten Bildes, Ursprung oben links.
+    /// Ausschnitt, Ursprung oben links. 0 bis 1 ist der Rahmen, der sich beim Kippen von selbst ergibt.
+    /// Ist das Foto gekippt, darf der Ausschnitt darüber hinausgehen, soweit dort noch Foto ist.
     var crop = PhotoEdit.full
 
     subscript(_ knob: Knob) -> Double {
@@ -308,7 +309,24 @@ enum Darkroom {
         }.max() ?? 1
     }
 
-    static func geometry(_ input: CIImage, _ e: PhotoEdit) -> CIImage {
+    private static func angles(_ e: PhotoEdit) -> (turn: Double, pitch: Double, yaw: Double) { (-e[.straighten] * .pi/180, e[.vertical] * .pi/180, e[.horizontal] * .pi/180) }
+    /// Wie stark das gekippte Foto vergrößert wird, damit es den Rahmen füllt.
+    static func zoom(_ w: Double, _ h: Double, _ e: PhotoEdit) -> Double {
+        let (turn, pitch, yaw) = angles(e)
+        // Eine Spur größer, damit am Rand keine halb durchsichtigen Bildpunkte bleiben.
+        if pitch != 0 || yaw != 0 { return fill(tilted(w, h, pitch: pitch, yaw: yaw, turn: turn), w, h) * (1 + 2/min(w, h)) }
+        let c = abs(cos(turn)), s = abs(sin(turn))
+        // So weit vergrößern, dass keine leeren Ecken entstehen.
+        return max(c + s*h/w, c + s*w/h)
+    }
+    /// Umriss des ganzen gekippten Fotos in den Einheiten von `PhotoEdit.crop`, ab oben links im Uhrzeigersinn.
+    static func outline(_ w: Double, _ h: Double, _ e: PhotoEdit) -> [CGPoint] {
+        let (turn, pitch, yaw) = angles(e)
+        guard turn != 0 || pitch != 0 || yaw != 0 else { return CropMath.unit }
+        let k = zoom(w, h, e)
+        return CropMath.clipped(tilted(w, h, pitch: pitch, yaw: yaw, turn: turn).map { CGPoint(x: 0.5 + $0.x*k/w, y: 0.5 - $0.y*k/h) }, to: CGRect(x: -0.75, y: -0.75, width: 2.5, height: 2.5))
+    }
+    private static func oriented(_ input: CIImage, _ e: PhotoEdit) -> CIImage {
         var i = atOrigin(input)
         switch e.quarter % 4 {
         case 1: i = i.transformed(by: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 0, ty: 0))
@@ -317,27 +335,48 @@ enum Darkroom {
         default: break
         }
         if e.flipped { i = i.transformed(by: CGAffineTransform(scaleX: -1, y: 1)) }
-        i = atOrigin(i)
-        let frame = i.extent, w = frame.width, h = frame.height
-        let turn = -e[.straighten] * .pi/180, pitch = e[.vertical] * .pi/180, yaw = e[.horizontal] * .pi/180
+        return atOrigin(i)
+    }
+    private static func warped(_ i: CIImage, _ w: Double, _ h: Double, _ e: PhotoEdit, extra: Double = 1) -> CIImage {
+        let (turn, pitch, yaw) = angles(e), k = zoom(w, h, e)*extra
         if pitch != 0 || yaw != 0 {
             let q = tilted(w, h, pitch: pitch, yaw: yaw, turn: turn)
-            // Eine Spur größer, damit am Rand keine halb durchsichtigen Bildpunkte bleiben.
-            let zoom = fill(q, w, h) * (1 + 2/min(w, h))
-            func corner(_ n: Int) -> CIVector { CIVector(x: w/2 + q[n].x*zoom, y: h/2 + q[n].y*zoom) }
-            i = filter("CIPerspectiveTransform", i, ["inputTopLeft": corner(0), "inputTopRight": corner(1), "inputBottomRight": corner(2), "inputBottomLeft": corner(3)]).cropped(to: frame)
-        } else if turn != 0 {
-            let c = abs(cos(turn)), s = abs(sin(turn))
-            // So weit vergrößern, dass keine leeren Ecken entstehen.
-            let zoom = max(c + s*h/w, c + s*w/h)
-            i = i.clampedToExtent().transformed(by: CGAffineTransform(translationX: w/2, y: h/2).rotated(by: turn).scaledBy(x: zoom, y: zoom).translatedBy(x: -w/2, y: -h/2)).cropped(to: frame)
+            func corner(_ n: Int) -> CIVector { CIVector(x: w/2 + q[n].x*k, y: h/2 + q[n].y*k) }
+            return filter("CIPerspectiveTransform", i, ["inputTopLeft": corner(0), "inputTopRight": corner(1), "inputBottomRight": corner(2), "inputBottomLeft": corner(3)])
         }
+        guard turn != 0 else { return i }
+        return i.transformed(by: CGAffineTransform(translationX: w/2, y: h/2).rotated(by: turn).scaledBy(x: k, y: k).translatedBy(x: -w/2, y: -h/2))
+    }
+    static func geometry(_ input: CIImage, _ e: PhotoEdit) -> CIImage {
+        var i = oriented(input, e)
+        let frame = i.extent, w = frame.width, h = frame.height
+        let (turn, pitch, yaw) = angles(e), tilt = pitch != 0 || yaw != 0
+        var area = frame
         if e.crop != PhotoEdit.full {
             let c = CGRect(x: e.crop.minX*w, y: (1 - e.crop.maxY)*h, width: e.crop.width*w, height: e.crop.height*h)
             let x = c.minX.rounded(), y = c.minY.rounded()
-            i = atOrigin(i.cropped(to: CGRect(x: x, y: y, width: max(1, c.maxX.rounded() - x), height: max(1, c.maxY.rounded() - y)).intersection(frame)))
+            area = CGRect(x: x, y: y, width: max(1, c.maxX.rounded() - x), height: max(1, c.maxY.rounded() - y))
+            if !tilt, turn == 0 { area = area.intersection(frame) }
         }
-        return i
+        if tilt {
+            let photo = warped(i, w, h, e)
+            // Reicht der Ausschnitt bis an die Kante des Fotos, füllt eine etwas größere Fassung die halb durchsichtigen Randpunkte.
+            i = frame.insetBy(dx: -0.5, dy: -0.5).contains(area) ? photo : photo.composited(over: warped(i, w, h, e, extra: 1 + 6/min(w, h)))
+        } else if turn != 0 { i = warped(i.clampedToExtent(), w, h, e) }
+        return atOrigin(i.cropped(to: area))
+    }
+    /// Das ganze gekippte Foto zum Zuschneiden, außerhalb durchsichtig. Dazu der gezeigte Bereich in den Einheiten von `PhotoEdit.crop`.
+    static func canvas(_ image: CGImage, _ edit: PhotoEdit, pixels: Double = 2600) -> (CGImage, CGRect)? {
+        var e = edit; e.crop = PhotoEdit.full
+        let i = oriented(tones(CIImage(cgImage: image), e), e), w = i.extent.width, h = i.extent.height
+        let points = outline(w, h, e)
+        guard points != CropMath.unit else { return render(image, e).map { ($0, PhotoEdit.full) } }
+        let shown = CropMath.bounds(points)
+        let area = CGRect(x: shown.minX*w, y: (1 - shown.maxY)*h, width: shown.width*w, height: shown.height*h)
+        let scale = min(1, pixels/max(area.width, area.height))
+        let small = warped(i, w, h, e).cropped(to: area).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let space = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        return context.createCGImage(small, from: CGRect(x: area.minX*scale, y: area.minY*scale, width: area.width*scale, height: area.height*scale), format: .RGBA8, colorSpace: space).map { ($0, shown) }
     }
     /// Vignette und Korn beziehen sich auf den fertigen Ausschnitt.
     static func finish(_ input: CIImage, _ e: PhotoEdit) -> CIImage {

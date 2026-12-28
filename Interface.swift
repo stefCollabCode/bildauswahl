@@ -104,6 +104,8 @@ struct WindowActions: Equatable {
     let enabled: Set<SheetCommand>
     let run: (SheetCommand) -> Void
     let search: () -> Void
+    /// Cursor in das Suchfeld für Fotos setzen.
+    let find: () -> Void
     static func == (a: Self, b: Self) -> Bool { a.enabled == b.enabled }
 }
 private struct WindowActionsKey: FocusedValueKey { typealias Value = WindowActions }
@@ -129,6 +131,10 @@ struct AppMenus: Commands {
             Divider()
             item(.export, plain: true).keyboardShortcut("e")
             item(.finder)
+        }
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Button("Fotos suchen") { actions?.find() }.keyboardShortcut("f").disabled(actions == nil)
         }
         CommandGroup(before: .sidebar) {
             item(.allPhotos); item(.pickedPhotos); item(.rejectedPhotos)

@@ -81,6 +81,10 @@ actor PlaceBook {
         progress(open.count, open.count)
         return spots.compactMapValues { known[Self.key(Self.cell($0))]?.text(home: home) }.filter { !$0.value.isEmpty }
     }
+    /// Ort und Land, soweit schon bekannt. Fragt nicht im Internet nach.
+    func remembered(_ spots: [URL: CLLocationCoordinate2D]) -> [URL: String] {
+        spots.compactMapValues { known[Self.key(Self.cell($0))].map { $0.name + " " + $0.country } }
+    }
     private func ask(_ spot: CLLocationCoordinate2D) async throws -> Place {
         for wait in waits + [nil] {
             try Task.checkCancellation()

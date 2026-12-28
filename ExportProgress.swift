@@ -22,7 +22,7 @@ import SwiftUI
     }
     func run(book: BookLayout, to target: URL, edits: [URL: PhotoEdit], places: PlaceBook? = nil) async throws -> Bool {
         paging = true; defer { paging = false }
-        return try await start(book.used.map(BookPhoto.url), steps: book.pages.count, places: book.captions ? places : nil) { labels, report in
+        return try await start(book.used.map(BookPhoto.url), steps: book.pages.count + (book.cover == nil ? 0 : 1), places: book.captions ? places : nil) { labels, report in
             try BookPrint.write(book, to: target, edits: edits, labels: labels, progress: report)
         }
     }

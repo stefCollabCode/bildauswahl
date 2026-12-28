@@ -88,6 +88,7 @@ struct Workspace: View {
     @StateObject private var library = Library()
     @StateObject private var reviews = Reviews()
     @StateObject private var dates = CaptureDates()
+    @StateObject private var search = PhotoSearch()
     @StateObject private var editor = EditSession()
     @ObservedObject private var edits = EditStore.shared
     @State private var datePanel = false
@@ -144,12 +145,14 @@ struct Workspace: View {
     @State private var cursor: URL?
     @State private var inverted = false
     var selection: Bool { section == .picks }
-    var manualSequence: Bool { selection && bookOrder }
+    /// Beim Suchen fehlen Fotos in der Anzeige, dann lässt sich die Reihenfolge nicht sinnvoll ändern.
+    var manualSequence: Bool { selection && bookOrder && !search.active }
     var rejectedFiles: [URL] {
         let names=Set(library.rejected)
         return names.isEmpty ? [] : library.files.filter { names.contains($0.lastPathComponent) }
     }
-    var items: [URL] {
+    var items: [URL] { search.filter(sectionItems) }
+    private var sectionItems: [URL] {
         switch section {
         case .all: return ordered
         case .rejected: return rejectedFiles
@@ -176,7 +179,7 @@ struct Workspace: View {
     func score(_ u: URL) -> Int? { order == .ai ? reviews.values[u]?.score : library.scores[u.lastPathComponent] }
     func open(_ url: URL) {
         design.close()
-        variants=[]; comparing=false; reviews.load([]); ordered=[]; cursor=nil; detail=nil; hovered=nil; section = .all; rotations=[:]; order = .local
+        search.text=""; variants=[]; comparing=false; reviews.load([]); ordered=[]; cursor=nil; detail=nil; hovered=nil; section = .all; rotations=[:]; order = .local
         do { try edits.load(url) } catch { library.error="Die gespeicherten Bearbeitungen dieses Ordners sind nicht lesbar. Neue Bearbeitungen werden deshalb nicht gespeichert.\n\n"+error.localizedDescription }
         online=false; library.open(url); order=library.useVision ? .local : .name
         sources.add(url)
@@ -293,12 +296,12 @@ struct Workspace: View {
         let all=items
         library.toggle(u)
         if selection && !(library.pickPositions[u] != nil) {
-            if detail == u, let i=all.firstIndex(of:u) { inspect(library.picks.isEmpty ? nil : library.picks[min(i,library.picks.count-1)]) }
+            if detail == u, let i=all.firstIndex(of:u) { let rest=items; inspect(rest.isEmpty ? nil : rest[min(i,rest.count-1)]) }
             if hovered == u { hovered=nil }
         }
     }
     /// Schon gewählte Bilder behalten ihre Reihenfolge, die übrigen kommen in der angezeigten Sortierung dahinter.
-    func pickAll() { add(ordered) }
+    func pickAll() { add(search.filter(ordered)) }
     func add(_ photos:[URL]) {
         library.replacePicks(library.picks+photos.filter { library.pickPositions[$0] == nil },best:library.best)
         refocus()
@@ -342,7 +345,7 @@ struct Workspace: View {
         case .copyEdits: return target.map(edits.isEdited) ?? false
         case .pasteEdits: return editable && edits.clipboard != nil
         case .preview,.rotate,.left,.right,.up,.down: return target != nil
-        case .pickAll: return section != .rejected && ordered.contains { library.pickPositions[$0] == nil }
+        case .pickAll: return section != .rejected && search.filter(ordered).contains { library.pickPositions[$0] == nil }
         case .pickNone: return !library.picks.isEmpty
         case .pickUndo: return library.canRestorePicks
         case .compare: return editable && library.best != nil && target != library.best
@@ -516,12 +519,12 @@ struct Workspace: View {
         guard !exporter.running, design.active, !design.book.pages.isEmpty else { return }
         design.flush()
         let book=design.book
-        var notes=["\(book.pages.count == 1 ? "Eine Seite wird" : "\(book.pages.count) Seiten werden") als JPG-Datei in einen neuen Ordner gespeichert."]
+        var notes=["\(book.pages.count == 1 ? "Eine Seite wird" : "\(book.pages.count) Seiten werden") als JPG-Datei in einen neuen Ordner gespeichert." + (book.cover == nil ? "" : " Das Cover kommt als eigene Datei dazu.")]
         if let hint=design.pageHint { notes.append(hint) }
         if book.empty>0 { notes.append(book.empty==1 ? "Ein Feld ist leer und bleibt weiß." : "\(book.empty) Felder sind leer und bleiben weiß.") }
         if design.coarseCount>0 { notes.append(design.coarseCount==1 ? "Ein Foto hat zu wenig Bildpunkte für seine Größe." : "\(design.coarseCount) Fotos haben zu wenig Bildpunkte für ihre Größe.") }
         guard let chosen=chooseTarget(title:"Fotobuch exportieren",message:notes.joined(separator:"\n"),name:book.name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")+" – Seiten",source:library.folder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")) else { return }
-        let changes=Dictionary(uniqueKeysWithValues:book.used.map(BookPhoto.url).filter(edits.isEdited).map { ($0,edits[$0]) })
+        let changes=Dictionary(uniqueKeysWithValues:book.printed.map(BookPhoto.url).filter(edits.isEdited).map { ($0,edits[$0]) })
         Task {
             defer { refocus() }
             do {
@@ -678,7 +681,7 @@ struct Workspace: View {
     }
     var sortMenu: some View {
         Menu {
-            Picker("Reihenfolge",selection:Binding(get:{ manualSequence ? "Eigene" : order.rawValue },set:{ value in
+            Picker("Reihenfolge",selection:Binding(get:{ selection && bookOrder ? "Eigene" : order.rawValue },set:{ value in
                 if value=="Eigene" { bookOrder=true }
                 else if let choice=Order(rawValue:value) { selectOrder(choice) }
             })) {
@@ -688,10 +691,10 @@ struct Workspace: View {
                 if library.useVision { Text("Bewertung · Apple Vision").tag(Order.local.rawValue) }
                 if online { Text("Bewertung · "+provider.rawValue).tag(Order.ai.rawValue) }
             }.pickerStyle(.inline)
-            if selection && !manualSequence {
+            if selection && !bookOrder {
                 Divider()
                 Button("Als eigene Reihenfolge übernehmen") { library.replacePicks(items,best:library.best); bookOrder=true; refocus() }
-                    .disabled(library.picks.isEmpty || (order == .date && dates.loading))
+                    .disabled(library.picks.isEmpty || search.active || (order == .date && dates.loading))
             }
         } label:{ Label("Sortieren",systemImage:"arrow.up.arrow.down") }.help("Fotos sortieren").disabled(library.folder==nil || section == .rejected)
     }
@@ -776,6 +779,11 @@ struct Workspace: View {
         }
         ToolbarItem(placement:.primaryAction) {
             Button { showInfo.toggle() } label:{ Label("Informationen",systemImage:"info.circle") }.help("Informationen ein- oder ausblenden · I")
+        }
+        if detail == nil {
+            ToolbarItem(placement:.primaryAction) {
+                SearchField(search:search,leave:refocus).frame(minWidth:120,idealWidth:170,maxWidth:200).disabled(library.folder==nil)
+            }
         }
     }
 
@@ -892,9 +900,32 @@ struct Workspace: View {
             .onChange(of:dragging) { _,active in if !active, dragged != nil { dragged=nil; library.save(); refocus() } }
             .onChange(of:cursor) { _,u in if let u { reader.scrollTo(u) } }
             .onChange(of:detail) { _,u in if u==nil,let cursor { reader.scrollTo(cursor) } }
-        }.overlay { if library.folder == nil { WelcomeView(choose:choose,photos:{ photosPanel=true }) } else if items.isEmpty { emptyState } }
+        }.safeAreaInset(edge:.top,spacing:0) { searchPlaces }
+        .overlay { if library.folder == nil { WelcomeView(choose:choose,photos:{ photosPanel=true }) } else if items.isEmpty { emptyState } }
+    }
+    @ViewBuilder var searchPlaces: some View {
+        if search.active {
+            let current=library.folder?.standardizedFileURL.path
+            SearchPlaces(folders:sources.paths.filter { $0 != current && search.matches(sources.name($0)) }.map { ($0,sources.name($0)) },books:shelf.books.filter { search.matches($0.name) },
+                         openFolder:{ openFolder(URL(fileURLWithPath:$0,isDirectory:true)) },openBook:openBook)
+        }
+    }
+    /// Setzt den Cursor ins Suchfeld. Aus der Großansicht geht es dafür zurück zur Übersicht.
+    func find() {
+        guard library.folder != nil, !confirming, !help else { return }
+        if detail != nil { inspect(nil) }
+        search.wantsFocus=true
     }
     @ViewBuilder var emptyState: some View {
+        if search.active, !sectionItems.isEmpty {
+            ContentUnavailableView {
+                Label("Keine Fotos gefunden",systemImage:"magnifyingglass")
+            } description:{
+                Text("Unter „\(section.title)“ passt nichts zu „\(search.text)“. Gesucht wird nach Dateiname und nach Orten, die die App schon kennt. Mit „Orte“ in der Leiste lernt sie weitere.")
+            } actions:{ Button("Suche löschen") { search.text=""; refocus() } }
+        } else { emptySection }
+    }
+    @ViewBuilder var emptySection: some View {
         switch section {
         case .all:
             ContentUnavailableView {
@@ -1062,8 +1093,9 @@ struct Workspace: View {
         let t=target
         let available=confirming || help ? [] : Set(SheetCommand.allCases.filter { enabled($0,t) })
         return NavigationSplitView { sidebar.disabled(editor.active) } detail:{ content }
-        .focusedSceneValue(\.windowActions,WindowActions(enabled:available,run:{ run($0) },search:openCommands))
-        .onChange(of:library.files) { _,files in if order == .date { dates.load(files) }; if online { reviews.load(library.allowed(files)) }; sortFiles() }
+        .focusedSceneValue(\.windowActions,WindowActions(enabled:available,run:{ run($0) },search:openCommands,find:find))
+        .onChange(of:placeNames.names) { _,names in search.see(names) }
+        .onChange(of:library.files) { _,files in search.use(files); if order == .date { dates.load(files) }; if online { reviews.load(library.allowed(files)) }; sortFiles() }
         .onChange(of:library.scores) { _,_ in sortFiles() }
         .onChange(of:order) { _,_ in sortFiles() }
         .onChange(of:dates.values) { _,_ in if order == .date { sortFiles() } }

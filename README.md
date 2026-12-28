@@ -38,6 +38,7 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 | J | Neues Fotobuch |
 | M, C | Für den Vergleich markieren, Vergleich öffnen |
 | E oder ⌘E | Auswahl in einen neuen Ordner kopieren |
+| ⌘F | Fotos suchen |
 | ⌘K | Alle Befehle |
 
 ## Eigene Reihenfolge
@@ -46,19 +47,25 @@ Unter „Ausgewählt“ ziehst du die Fotos mit der Maus an die gewünschte Stel
 
 Mit „Ort ins Foto schreiben“ im Export-Fenster steht der Aufnahmeort unten rechts in den Kopien, bei Fotos aus dem Ausland mit Land. Die Schrift entspricht Größe 10, wenn die lange Seite des Fotos 20 cm misst. Mit dem Knopf „Orte“ in der oberen Leiste oder der Taste O siehst du die Orte schon vorher auf den Fotos. Anzeige und Häkchen gehören zusammen: Was du siehst, steht auch in den Kopien. In kleinen Vorschauen ist die Schrift zur besseren Lesbarkeit größer, die Großansicht zeigt das richtige Verhältnis. Fotos ohne gespeicherten Ort bleiben ohne Text. Hast du Orte erst in der Fotos-App ergänzt, importiere die Fotos noch einmal, damit die App sie kennt.
 
+## Suchen
+
+Das Suchfeld oben rechts filtert die Fotos des geöffneten Ordners nach Dateiname und Ort, zum Beispiel „Bergen“ oder „Norwegen“. Orte findet es nur, wenn die App sie schon einmal ermittelt hat, etwa mit dem Knopf „Orte“. Passt der Name eines anderen Ordners oder eines Fotobuchs, erscheint er darüber zum Anklicken. ⌘A wählt beim Suchen nur die gefundenen Fotos aus.
+
 ## Fotobuch gestalten
 
 Links stehen erst deine Fotos, dann die Auswahl, darunter die Fotobücher. Sie funktionieren wie Alben: Mit „Neu …“ legst du ein Buch an, mit der rechten Maustaste und „Zu Fotobuch hinzufügen“ kommen Fotos hinein, auch aus verschiedenen Ordnern. Fotoordner benennst du mit der rechten Maustaste um, auf Wunsch gleich auch im Finder. Nimm dafür die App, denn wenn du Ordner im Finder umbenennst, finden die Fotobücher ihre Fotos nicht mehr. Beim ersten Öffnen verteilt die App die Fotos auf Buchseiten und zeigt sie wie im aufgeschlagenen Buch. Danach bleibt deine Anordnung, neue Fotos warten unten in der Leiste. Klicke auf eine Seite, um eine von 16 Vorlagen mit 1 bis 4 Fotos zu wählen, randlos, mit Rand oder unbeschnitten. Klicke auf ein Foto, um den Ausschnitt zu verschieben oder zu vergrößern. Fotos tauschst du, indem du eins auf das andere ziehst. Alles wird automatisch gespeichert, für jedes Buch einzeln.
 
+Ganz oben gestaltest du das Cover: ein Foto vorne, ein Foto über das ganze Cover, ein Foto mit Rand oder nur einen Titel, dazu Untertitel, Rückseite, Farbe und Buchrücken. Die Breite des Buchrückens richtet sich nach der Seitenzahl (Maße von myposter für das Hardcover mit Standardpapier).
+
 Mit „Orte“ steht der Aufnahmeort in Schriftgröße 10 unter jedem Foto, bei randlosen Fotos unten rechts darin. Ein gelbes Dreieck warnt vor Fotos, die für ihre Größe zu wenig Bildpunkte haben.
 
-„Seiten exportieren“ speichert jede Seite als JPG-Datei mit 300 dpi: `Seite 001.jpg`, `Seite 002.jpg` und so weiter. Bei myposter legst du jedes davon über die ganze Seite. Bisher gibt es das Format A4 quer von myposter im Digitaldruck (27,3 × 21,1 cm, davon werden rundherum 3 mm abgeschnitten). Weitere Formate lassen sich in `BookPages.swift` ergänzen.
+„Seiten exportieren“ speichert jede Seite als JPG-Datei mit 300 dpi: `Seite 001.jpg`, `Seite 002.jpg` und so weiter. Bei myposter legst du jedes davon über die ganze Seite. Gibt es ein Cover, liegt es als `Cover.jpg` dabei: Rückseite, Buchrücken und Vorderseite in einem Bild, das du über das ganze Cover legst. Bisher gibt es das Format A4 quer von myposter im Digitaldruck (27,3 × 21,1 cm, davon werden rundherum 3 mm abgeschnitten). Weitere Formate lassen sich in `BookPages.swift` ergänzen.
 
 ## Fotos bearbeiten
 
 Die Bearbeitung ist aufgebaut wie in Apples Fotos-App: oben „Anpassen“, „Filter“ und „Zuschneiden“, rechts die Regler. „Fertig“ oder die Eingabetaste sichert, Esc bricht ab, M zeigt das Original, solange du die Taste hältst, A, F und C wechseln den Bereich. Der Zauberstab stellt die Regler automatisch ein, noch ein Klick stellt sie zurück.
 
-Die Originaldateien bleiben unverändert. Die App speichert nur die Einstellungen (unter `~/Library/Application Support`) und rechnet sie beim Exportieren in die Kopien ein. Bearbeitete JPEG-, HEIC-, PNG- und TIFF-Fotos behalten ihr Format, andere Formate wie RAW werden zu JPEG. Bewertungen mit KI beziehen sich auf das Original.
+Die Originaldateien bleiben unverändert. Auch der Ausschnitt lässt sich jederzeit ändern: Beim Zuschneiden, Begradigen und Kippen siehst du das ganze Foto und ziehst den Rahmen darauf, wohin du willst. Die App speichert nur die Einstellungen (unter `~/Library/Application Support`) und rechnet sie beim Exportieren in die Kopien ein. Bearbeitete JPEG-, HEIC-, PNG- und TIFF-Fotos behalten ihr Format, andere Formate wie RAW werden zu JPEG. Bewertungen mit KI beziehen sich auf das Original.
 
 ## Fotos aus der Fotos-App
 

@@ -25,14 +25,26 @@ import SwiftUI
     init(shelf: BookShelf) { self.shelf = shelf }
     var format: BookFormat { BookFormat.find(book.format) ?? BookFormat.all[0] }
     var current: BookSheet? { book.pages.first { $0.id == page } }
-    var photo: BookPhoto? { slot.flatMap { s in current.flatMap { s < $0.photos.count ? $0.photos[s] : nil } } }
+    var photo: BookPhoto? { page.flatMap { p in slot.flatMap { book[p, $0] } } }
+    /// Maße des Covers bei der jetzigen Seitenzahl; nil, wenn das Format keins kennt.
+    var shape: CoverShape? { CoverShape(format, pages: book.pages.count) }
+    /// Feld des markierten Fotos in Millimetern.
+    var frame: CGRect? {
+        guard let page, let slot else { return nil }
+        if page == BookCover.id { return shape.flatMap { book.cover?.frames($0)[slot] } }
+        return current.map(frames).flatMap { slot < $0.count ? $0[slot] : nil }
+    }
     var unplaced: [String] { let used = book.used; return picks.filter { !used.contains($0) } }
     func url(_ name: String) -> URL { BookPhoto.url(name) }
     func aspect(_ name: String) -> Double? { sizes[name].map { $0.width/$0.height } }
     func frames(_ sheet: BookSheet) -> [CGRect] { sheet.layout.frames(format, aspects: sheet.photos.map { $0.flatMap { aspect($0.file) } }, captions: book.captions) }
     /// Zu wenig Bildpunkte für einen scharfen Druck in dieser Größe.
     func coarse(_ photo: BookPhoto, _ frame: CGRect) -> Bool { sizes[photo.file].map { BookPrint.resolution($0, photo, frame) < BookPrint.least } ?? false }
-    var coarseCount: Int { book.pages.reduce(0) { sum, p in sum + zip(p.photos, frames(p)).filter { photo, frame in photo.map { coarse($0, frame) } ?? false }.count } }
+    private var coarseCover: Int {
+        guard let cover = book.cover, let shape else { return 0 }
+        return cover.frames(shape).filter { i, frame in cover.shown(i).map { coarse($0, frame) } ?? false }.count
+    }
+    var coarseCount: Int { coarseCover + book.pages.reduce(0) { sum, p in sum + zip(p.photos, frames(p)).filter { photo, frame in photo.map { coarse($0, frame) } ?? false }.count } }
     /// Hinweis, falls die Seitenzahl nicht zum Format passt.
     var pageHint: String? {
         let n = book.pages.count
@@ -55,11 +67,11 @@ import SwiftUI
             return
         }
         self.id = id; active = true
-        let jobs = Set(book.album).union(book.used).map { ($0, url($0), edits(url($0))) }
+        let jobs = Set(book.album).union(book.printed).map { ($0, url($0), edits(url($0))) }
         for (name, _, edit) in jobs { if let known = shelf.sizes[name], known.edit == edit.key { sizes[name] = known.size } }
         // Sind alle Größen schon bekannt, ist das Buch sofort da. Geänderte Dateien werden dann nebenbei neu gemessen.
         loading = book.pages.isEmpty || jobs.contains { shelf.sizes[$0.0]?.edit != $0.2.key }
-        func start() { page = lastPages[id].flatMap { p in book.pages.contains { $0.id == p } ? p : nil } ?? book.pages.first?.id }
+        func start() { page = lastPages[id].flatMap { p in book.has(p) ? p : nil } ?? book.pages.first?.id }
         if !loading { start() }
         opening = Task {
             await measure(jobs, for: id)
@@ -106,6 +118,7 @@ import SwiftUI
     func remove(_ name: String) {
         change { b in
             b.album.removeAll { $0 == name }
+            for s in 0..<b.slots(BookCover.id) where b[BookCover.id, s]?.file == name { b[BookCover.id, s] = nil }
             for i in b.pages.indices { for s in b.pages[i].photos.indices where b.pages[i].photos[s]?.file == name { b.pages[i].photos[s] = nil } }
         }
     }
@@ -136,8 +149,7 @@ import SwiftUI
         guard next != book else { return }
         if same == nil || same != lastChange { past.append(book); if past.count > 60 { past.removeFirst() } }
         lastChange = same; book = next
-        if let page, !next.pages.contains(where: { $0.id == page }) { self.page = nil; slot = nil }
-        if let slot, slot >= (current?.photos.count ?? 0) { self.slot = nil }
+        checkSelection()
         save()
     }
     private func edit(_ id: UUID, _ same: String? = nil, _ body: (inout BookSheet) -> Void) {
@@ -147,8 +159,29 @@ import SwiftUI
         guard var old = past.popLast() else { return }
         old.name = book.name
         book = old; lastChange = nil; swapping = nil
-        if current == nil { page = nil; slot = nil } else if let slot, slot >= (current?.photos.count ?? 0) { self.slot = nil }
+        checkSelection()
         save()
+    }
+    private func checkSelection() {
+        if let page, !book.has(page) { self.page = nil; slot = nil }
+        if let page, let slot, slot >= book.slots(page) { self.slot = nil }
+    }
+
+    // MARK: Cover
+    /// Beginnt mit dem Namen des Buchs und dem ersten Foto, das vorne scharf genug wird.
+    func addCover() {
+        guard book.cover == nil, let shape else { return }
+        var cover = BookCover(title: book.name)
+        let candidates = book.pages.flatMap { $0.photos.compactMap { $0?.file } } + picks
+        let first = candidates.first { name in (aspect(name) ?? 0) > 1.1 && !coarse(BookPhoto(file: name), shape.front) }
+        cover.photos[0] = (first ?? candidates.first).map { BookPhoto(file: $0) }
+        change { $0.cover = cover }
+        page = BookCover.id; slot = nil
+    }
+    func removeCover() { change { $0.cover = nil } }
+    /// `same` fasst Tippen und Ziehen zu einem Schritt für „Rückgängig“ zusammen.
+    func setCover(_ same: String? = nil, _ body: (inout BookCover) -> Void) {
+        change(same.map { "cover-" + $0 }) { b in if var cover = b.cover { body(&cover); b.cover = cover } }
     }
     private func readable(_ names: [String]) -> [(String, Double)] { names.compactMap { n in aspect(n).map { (n, $0) } } }
     func propose() {
@@ -170,17 +203,21 @@ import SwiftUI
         page = spot.page; slot = spot.slot; lastChange = nil
     }
     func swap(_ a: Spot, _ b: Spot) {
-        guard a != b else { return }
+        guard a != b, book.has(b.page), b.slot < book.slots(b.page) else { return }
+        if (a.page == BookCover.id) != (b.page == BookCover.id) {
+            // Zwischen Seiten und Cover wird nicht getauscht: Das Titelfoto soll im Buch bleiben dürfen.
+            if b.page == BookCover.id, let photo = book[a.page, a.slot] { place(photo.file, b) }
+            return
+        }
         change { book in
-            guard let i = book.pages.firstIndex(where: { $0.id == a.page }), let j = book.pages.firstIndex(where: { $0.id == b.page }),
-                  a.slot < book.pages[i].photos.count, b.slot < book.pages[j].photos.count else { return }
-            let old = book.pages[i].photos[a.slot]
-            book.pages[i].photos[a.slot] = book.pages[j].photos[b.slot]; book.pages[j].photos[b.slot] = old
+            guard a.slot < book.slots(a.page), b.slot < book.slots(b.page) else { return }
+            let old = book[a.page, a.slot]
+            book[a.page, a.slot] = book[b.page, b.slot]; book[b.page, b.slot] = old
         }
         page = b.page; slot = b.slot
     }
     func place(_ name: String, _ spot: Spot) {
-        edit(spot.page) { if spot.slot < $0.photos.count { $0.photos[spot.slot] = BookPhoto(file: name) } }
+        change { $0[spot.page, spot.slot] = BookPhoto(file: name) }
         page = spot.page; slot = spot.slot
     }
     /// Füllt erst leere Felder und hängt für den Rest neue Seiten an.
@@ -193,13 +230,13 @@ import SwiftUI
     }
     func adjust(_ body: (inout BookPhoto) -> Void) {
         guard let page, let slot else { return }
-        edit(page, "\(page)-\(slot)") { p in
-            guard slot < p.photos.count, var photo = p.photos[slot] else { return }
-            body(&photo); photo.x = min(1, max(0, photo.x)); photo.y = min(1, max(0, photo.y)); photo.zoom = min(3, max(1, photo.zoom)); p.photos[slot] = photo
+        change("\(page)-\(slot)") { b in
+            guard var photo = b[page, slot] else { return }
+            body(&photo); photo.x = min(1, max(0, photo.x)); photo.y = min(1, max(0, photo.y)); photo.zoom = min(3, max(1, photo.zoom)); b[page, slot] = photo
         }
     }
-    func clear(_ spot: Spot) { edit(spot.page) { if spot.slot < $0.photos.count { $0.photos[spot.slot] = nil } } }
-    func clearSlot() { if let page, let slot { edit(page) { if slot < $0.photos.count { $0.photos[slot] = nil } } } }
+    func clear(_ spot: Spot) { change { $0[spot.page, spot.slot] = nil } }
+    func clearSlot() { if let page, let slot { clear(.init(page: page, slot: slot)) } }
     func addPage() {
         let new = BookSheet(template: "rand1", photos: [nil])
         change { b in b.pages.insert(new, at: (b.pages.firstIndex { $0.id == page } ?? b.pages.count - 1) + 1) }
@@ -216,8 +253,12 @@ import SwiftUI
     }
     func step(_ n: Int) {
         guard !book.pages.isEmpty else { return }
+        slot = nil; swapping = nil
+        // Vor der ersten Seite liegt das Cover.
+        if page == BookCover.id { if n > 0 { page = book.pages[0].id }; return }
         let i = book.pages.firstIndex { $0.id == page } ?? 0
-        page = book.pages[min(book.pages.count - 1, max(0, i + n))].id; slot = nil; swapping = nil
+        if i + n < 0, page != nil, book.cover != nil { page = BookCover.id; return }
+        page = book.pages[min(book.pages.count - 1, max(0, i + n))].id
     }
 }
 
@@ -309,6 +350,7 @@ struct BookPageView: View {
             .contextMenu {
                 if let photo {
                     Button("Tauschen") { design.swapping = nil; design.select(spot); design.swapping = spot }
+                    if design.book.cover != nil { Button("Als Titelfoto auf das Cover") { design.place(photo.file, .init(page: BookCover.id, slot: 0)) } }
                     Button("Von der Seite nehmen") { design.clear(spot) }
                     Button("Aus dem Fotobuch entfernen") { design.remove(photo.file) }
                     Divider()
@@ -364,6 +406,7 @@ struct BookDesignView: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: width*2 + 2), spacing: 28)], spacing: 26) {
+                    if let shape = design.shape { cover(shape).id(-1) }
                     ForEach(Array(design.spreads.enumerated()), id: \.offset) { n, pair in
                         HStack(alignment: .top, spacing: 1) {
                             ForEach(0..<2, id: \.self) { side in sheet(pair[side], number: n*2 + side) }
@@ -376,7 +419,37 @@ struct BookDesignView: View {
                 Color.clear.onAppear { slots.visible = area }.onChange(of: area) { _, now in slots.visible = now }
             } }
             .onAppear { if let i = design.book.pages.firstIndex(where: { $0.id == design.page }), i > 0 { DispatchQueue.main.async { reader.scrollTo((i + 1)/2) } } }
-            .onChange(of: design.page) { _, id in if let i = design.book.pages.firstIndex(where: { $0.id == id }) { reader.scrollTo((i + 1)/2) } }
+            .onChange(of: design.page) { _, id in if id == BookCover.id { reader.scrollTo(-1) } else if let i = design.book.pages.firstIndex(where: { $0.id == id }) { reader.scrollTo((i + 1)/2) } }
+        }
+    }
+    /// Dieselbe Bewegung auf Seiten und Cover: ein Foto auf ein anderes Feld ziehen.
+    private func move(_ page: UUID) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named("book")).updating($dragging) { _, state, _ in state = true }
+            .onChanged { value in
+                if dragged == nil, let spot = spot(value.startLocation, page), let photo = design.book[page, spot.slot] { dragged = photo.file }
+                point = value.location
+            }
+            .onEnded { value in
+                if dragged != nil, let from = spot(value.startLocation, page), let to = slots.spot(at: value.location) { design.swap(from, to) }
+                dragged = nil
+            }
+    }
+    @ViewBuilder private func cover(_ shape: CoverShape) -> some View {
+        let wide = width*2 + 1
+        VStack(spacing: 5) {
+            if let cover = design.book.cover {
+                CoverView(design: design, cover: cover, shape: shape, width: wide, frames: slots)
+                    .overlay { if design.page == BookCover.id { Rectangle().strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5).allowsHitTesting(false) } }
+                    .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                    .simultaneousGesture(move(BookCover.id))
+            } else {
+                Button { design.addCover() } label: {
+                    Label("Cover gestalten", systemImage: "book.closed").font(.callout)
+                        .frame(width: wide, height: wide*shape.trim.height/shape.trim.width).background(Color.gray.opacity(0.08))
+                        .overlay { Rectangle().strokeBorder(.gray.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5])) }.contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Vorderseite, Buchrücken und Rückseite gestalten")
+            }
+            Text("Cover").font(.caption).foregroundStyle(.secondary)
         }
     }
     @ViewBuilder private func sheet(_ page: BookSheet?, number: Int) -> some View {
@@ -385,21 +458,13 @@ struct BookDesignView: View {
                 BookPageView(design: design, sheet: page, width: width, frames: slots)
                     .overlay { if design.page == page.id { Rectangle().strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5).allowsHitTesting(false) } }
                     .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
-                    .simultaneousGesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("book")).updating($dragging) { _, state, _ in state = true }
-                        .onChanged { value in
-                            if dragged == nil, let spot = spot(value.startLocation, page), let photo = page.photos[spot.slot] { dragged = photo.file }
-                            point = value.location
-                        }
-                        .onEnded { value in
-                            if dragged != nil, let from = spot(value.startLocation, page), let to = slots.spot(at: value.location) { design.swap(from, to) }
-                            dragged = nil
-                        })
+                    .simultaneousGesture(move(page.id))
                 Text("\(number)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
         } else { Color.clear.frame(width: width, height: 1) }
     }
-    private func spot(_ p: CGPoint, _ page: BookSheet) -> BookDesign.Spot? {
-        slots.rects.first { $0.key.page == page.id && $0.key.slot < page.photos.count && $0.value.contains(p) }?.key
+    private func spot(_ p: CGPoint, _ page: UUID) -> BookDesign.Spot? {
+        slots.rects.filter { $0.key.page == page && $0.key.slot < design.book.slots(page) && $0.value.contains(p) }.map(\.key).max { $0.slot < $1.slot }
     }
     private var tray: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -457,8 +522,11 @@ struct BookPanel: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if let sheet = design.current, let i = design.book.pages.firstIndex(where: { $0.id == sheet.id }) {
-                    if let photo = design.photo, let slot = design.slot { crop(sheet, photo, slot); Divider() }
+                if design.page == BookCover.id, let cover = design.book.cover, let shape = design.shape {
+                    if let slot = design.slot, let photo = cover.shown(slot) { crop(photo, slot); Divider() }
+                    CoverPanel(design: design, cover: cover, shape: shape)
+                } else if let sheet = design.current, let i = design.book.pages.firstIndex(where: { $0.id == sheet.id }) {
+                    if let photo = design.photo, let slot = design.slot { crop(photo, slot); Divider() }
                     HStack {
                         Text("Seite \(i + 1)").font(.headline); Spacer()
                         Button { design.movePage(-1) } label: { Image(systemName: "arrow.left") }.disabled(i == 0).help("Seite nach vorn").accessibilityLabel("Seite nach vorn")
@@ -480,10 +548,9 @@ struct BookPanel: View {
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
-    @ViewBuilder private func crop(_ sheet: BookSheet, _ photo: BookPhoto, _ slot: Int) -> some View {
-        let frames = design.frames(sheet)
-        if slot < frames.count {
-            let frame = frames[slot], ratio = frame.width/frame.height
+    @ViewBuilder private func crop(_ photo: BookPhoto, _ slot: Int) -> some View {
+        if let frame = design.frame {
+            let ratio = frame.width/frame.height
             let size = ratio > 1.1 ? CGSize(width: 240, height: 240/ratio) : CGSize(width: 218*ratio, height: 218)
             let part = photo.crop(image: design.aspect(photo.file) ?? ratio, slot: ratio)
             Text("Ausschnitt").font(.headline)

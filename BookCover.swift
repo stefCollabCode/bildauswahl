@@ -1,0 +1,319 @@
+import AppKit
+import CoreText
+import SwiftUI
+
+// Cover des Fotobuchs: Rückseite, Buchrücken und Vorderseite als eine Fläche.
+// Alle Maße in Millimetern, Ursprung oben links.
+
+/// Maße des Covers bei einem Buchformat.
+struct CoverSize: Equatable, Sendable {
+    /// Eine Seite des Covers einschließlich Umschlag, aber ohne Buchrücken.
+    let width: Double, height: Double
+    /// Wird rundherum nach innen umgeschlagen und ist am fertigen Buch nicht zu sehen.
+    let bleed: Double
+    /// Breite des Buchrückens, beginnend bei der kleinsten Seitenzahl, dann in Schritten des Formats.
+    let spines: [Double]
+
+    /// Aus den Produktionsdaten von myposter: Digitaldruck, Hardcover, A4 quer, Papier „Standard“.
+    static let myposterA4 = CoverSize(width: 281, height: 224, bleed: 7, spines: [(7.0, 7), (8, 6), (9, 12), (10, 6), (11, 6), (12, 6), (13, 6)].flatMap { Array(repeating: $0.0, count: $0.1) }
+                                      + [15, 14, 15, 14, 15, 14, 16, 15, 16, 15, 16, 15, 16, 16, 18, 16, 18, 17])
+}
+
+/// Lage der Teile für eine bestimmte Seitenzahl.
+struct CoverShape: Equatable {
+    let size: CoverSize, spine: Double
+    init?(_ format: BookFormat, pages: Int) {
+        guard let size = format.cover, !size.spines.isEmpty else { return nil }
+        self.size = size
+        // Eine unpassende Seitenzahl zählt wie die nächste erlaubte.
+        let n = Int((Double(pages - format.pages.lowerBound)/Double(format.step)).rounded(.up))
+        spine = size.spines[min(size.spines.count - 1, max(0, n))]
+    }
+    var whole: CGRect { CGRect(x: 0, y: 0, width: 2*size.width + spine, height: size.height) }
+    /// Was am fertigen Buch zu sehen ist.
+    var trim: CGRect { whole.insetBy(dx: size.bleed, dy: size.bleed) }
+    var back: CGRect { CGRect(x: 0, y: 0, width: size.width, height: size.height) }
+    var back0: CGRect { back.intersection(trim) }
+    var middle: CGRect { CGRect(x: size.width, y: 0, width: spine, height: size.height) }
+    var front: CGRect { CGRect(x: size.width + spine, y: 0, width: size.width, height: size.height) }
+    var front0: CGRect { front.intersection(trim) }
+}
+
+struct BookCover: Codable, Equatable, Sendable {
+    /// Unter dieser Kennung ist das Cover auswählbar wie eine Seite. Feld 0 liegt vorne, Feld 1 hinten.
+    static let id = UUID(uuidString: "C0FE0000-0000-4000-8000-000000000001")!
+    enum Style: String, Codable, CaseIterable, Sendable {
+        case front, wrap, margin, text
+        var title: String {
+            switch self {
+            case .front: return "Foto vorne, randlos"
+            case .wrap: return "Ein Foto über das ganze Cover"
+            case .margin: return "Foto mit Rand, Titel darunter"
+            case .text: return "Nur Titel"
+            }
+        }
+        /// Der Titel steht im Foto.
+        var over: Bool { self == .front || self == .wrap }
+    }
+    enum Face: String, Codable, CaseIterable, Sendable {
+        case modern, classic
+        var title: String { self == .modern ? "Modern" : "Klassisch" }
+    }
+    enum Place: String, Codable, CaseIterable, Sendable {
+        case top, middle, bottom
+        var title: String { self == .top ? "Oben" : self == .middle ? "Mitte" : "Unten" }
+    }
+    static let colors: [(Int, String)] = [(0xFFFFFF, "Weiß"), (0xF4EEE2, "Creme"), (0xD9CBB3, "Sand"), (0xB9C4C9, "Hellgrau"), (0x9C4A33, "Rostrot"), (0x3F5E4B, "Waldgrün"), (0x27435E, "Nachtblau"), (0x2B2B2D, "Anthrazit")]
+
+    var style = Style.front
+    var photos: [BookPhoto?] = [nil, nil]
+    var title = "", subtitle = ""
+    /// Titel auch auf den Buchrücken schreiben.
+    var spine = true
+    var face = Face.modern
+    /// Schriftgröße des Titels in Punkt.
+    var points = 44.0
+    var place = Place.bottom
+    var color = 0xFFFFFF
+
+    var hasBack: Bool { style != .wrap }
+    var hasFront: Bool { style != .text }
+    var files: [String] { photos.compactMap { $0?.file } }
+    /// Fotos, die beim gewählten Aufbau wirklich gedruckt werden.
+    func shown(_ slot: Int) -> BookPhoto? { (slot == 0 ? hasFront : hasBack) && slot < photos.count ? photos[slot] : nil }
+    var cgColor: CGColor { CGColor(srgbRed: Double(color >> 16 & 255)/255, green: Double(color >> 8 & 255)/255, blue: Double(color & 255)/255, alpha: 1) }
+    private var dark: Bool { Double(color >> 16 & 255)*0.299 + Double(color >> 8 & 255)*0.587 + Double(color & 255)*0.114 < 140 }
+    private var ink: NSColor { dark ? .white : NSColor(white: 0.15, alpha: 1) }
+
+    /// Fotofelder in der Reihenfolge 0 = vorne, 1 = hinten.
+    func frames(_ shape: CoverShape) -> [Int: CGRect] {
+        var result = [Int: CGRect]()
+        switch style {
+        case .front: result[0] = shape.front
+        case .wrap: result[0] = shape.whole
+        case .margin:
+            let area = shape.front0.insetBy(dx: 22, dy: 20), foot = textHeight(area.width)
+            result[0] = CGRect(x: area.minX, y: area.minY, width: area.width, height: area.height - (foot > 0 ? foot + 9 : 0))
+        case .text: break
+        }
+        if hasBack { result[1] = CGRect(x: shape.back0.midX - 60, y: shape.back0.midY - 40, width: 120, height: 80) }
+        return result
+    }
+
+    // MARK: Schrift
+    static let mm = 25.4/72
+    private func font(_ size: Double, _ weight: NSFont.Weight) -> NSFont {
+        let base = NSFont.systemFont(ofSize: size, weight: weight)
+        return face == .classic ? base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base : base
+    }
+    /// Titel und Untertitel. Die Schrift rechnet in Punkt, weil Buchstabenabstände von der wirklichen Größe abhängen.
+    /// `width` in Millimetern begrenzt die Größe, damit kein Wort zerteilt wird.
+    private func text(_ width: Double, _ color: NSColor) -> NSAttributedString {
+        let room = width/Self.mm - 2, result = NSMutableAttributedString()
+        for (words, wish, weight, gap) in [(title, points, NSFont.Weight.semibold, 0.0), (subtitle, max(14, points*0.42), .regular, 7)] {
+            let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !words.isEmpty else { continue }
+            var size = wish
+            for _ in 0..<6 {
+                let used = font(size, weight)
+                let widest = words.split(whereSeparator: \.isWhitespace).map { NSAttributedString(string: String($0), attributes: [.font: used]).size().width }.max() ?? 0
+                if widest <= room { break }
+                size *= room/widest*0.995
+            }
+            let style = NSMutableParagraphStyle(); style.alignment = .center; style.lineBreakMode = .byWordWrapping
+            style.paragraphSpacingBefore = result.length > 0 ? gap : 0
+            result.append(NSAttributedString(string: (result.length > 0 ? "\n" : "") + words, attributes: [.font: font(size, weight), .foregroundColor: color, .paragraphStyle: style]))
+        }
+        return result
+    }
+    /// Höhe in Millimetern.
+    private func height(_ text: NSAttributedString, _ width: Double) -> Double {
+        guard text.length > 0 else { return 0 }
+        return (CTFramesetterSuggestFrameSizeWithConstraints(CTFramesetterCreateWithAttributedString(text), CFRange(), nil, CGSize(width: width/Self.mm, height: 10000), nil).height + 1)*Self.mm
+    }
+    private func textHeight(_ width: Double) -> Double { min(height(text(width, .black), width), 90) }
+    /// Zeichnet Titel und Buchrücken. Vorschau und Druck benutzen dieselbe Funktion.
+    /// `c` rechnet in Millimetern mit Ursprung unten links, so hoch wie das Cover.
+    func drawText(_ c: CGContext, _ shape: CoverShape) {
+        let area = shape.front0.insetBy(dx: 22, dy: 20)
+        let onPhoto = style.over && shown(0) != nil, color = onPhoto ? NSColor.white : ink
+        func shadow(_ size: Double) {
+            guard onPhoto else { return }
+            // Schatten rechnet in Bildpunkten, deshalb mit dem Maßstab der Zeichenfläche.
+            let k = abs(c.ctm.a) + abs(c.ctm.b)
+            c.setShadow(offset: .zero, blur: size*0.3*k, color: CGColor(gray: 0, alpha: 0.7))
+        }
+        let words = text(area.width, color)
+        if words.length > 0 {
+            let h = min(height(words, area.width), area.height)
+            let top: Double
+            switch style {
+            case .margin: top = area.maxY - min(h, 90)
+            case .text: top = area.midY - h/2
+            default: top = place == .top ? area.minY : place == .middle ? area.midY - h/2 : area.maxY - h
+            }
+            c.saveGState(); shadow(points*Self.mm); c.scaleBy(x: Self.mm, y: Self.mm); c.textMatrix = .identity
+            let box = CGRect(x: area.minX/Self.mm, y: (shape.size.height - top - h)/Self.mm, width: area.width/Self.mm, height: h/Self.mm)
+            CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(words), CFRange(), CGPath(rect: box, transform: nil), nil), c)
+            c.restoreGState()
+        }
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard spine, !name.isEmpty else { return }
+        // Schmaler als der Rücken, weil sich das Cover beim Binden etwas verschieben kann.
+        let size = min(shape.spine*0.5/Self.mm, 16), room = (shape.trim.height - 24)/Self.mm
+        // Auf dem Rücken liegt nur beim durchgehenden Foto ein Bild.
+        let tint = style == .wrap && onPhoto ? NSColor.white : ink
+        let style: [NSAttributedString.Key: Any] = [.font: font(size, .medium), .foregroundColor: tint]
+        var line = CTLineCreateWithAttributedString(NSAttributedString(string: name, attributes: style))
+        if CTLineGetTypographicBounds(line, nil, nil, nil) > room {
+            line = CTLineCreateTruncatedLine(line, room, .end, CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: style))) ?? line
+        }
+        c.saveGState()
+        if self.style == .wrap { shadow(size*Self.mm) }
+        // Von unten nach oben zu lesen, wie bei deutschen Büchern üblich.
+        c.scaleBy(x: Self.mm, y: Self.mm)
+        c.translateBy(x: shape.middle.midX/Self.mm + size*0.35, y: shape.size.height/2/Self.mm - CTLineGetTypographicBounds(line, nil, nil, nil)/2)
+        c.rotate(by: .pi/2); c.textMatrix = .identity; c.textPosition = .zero
+        CTLineDraw(line, c); c.restoreGState()
+    }
+}
+
+// MARK: Ansicht
+
+/// Das aufgeklappte Cover, so wie es am fertigen Buch aussieht.
+struct CoverView: View {
+    @ObservedObject var design: BookDesign
+    let cover: BookCover, shape: CoverShape, width: Double
+    var frames: SlotFrames?
+    var body: some View {
+        let scale = width/shape.trim.width, slots = cover.frames(shape), bleed = shape.size.bleed
+        ZStack(alignment: .topLeading) {
+            Color(cgColor: cover.cgColor).contentShape(Rectangle()).onTapGesture { design.page = BookCover.id; design.slot = nil; design.swapping = nil }
+            ForEach(slots.keys.sorted(), id: \.self) { i in
+                let slot = slots[i]!, spot = BookDesign.Spot(page: BookCover.id, slot: i)
+                field(spot, slot, scale).frame(width: slot.width*scale, height: slot.height*scale)
+                    .background { if let frames { GeometryReader { geo in
+                        let frame = geo.frame(in: .named("book"))
+                        Color.clear.onAppear { frames.rects[spot] = frame }.onDisappear { frames.rects[spot] = nil }.onChange(of: frame) { _, now in frames.rects[spot] = now }
+                    } } }
+                    .offset(x: slot.minX*scale, y: slot.minY*scale)
+            }
+            Canvas { context, size in
+                context.withCGContext { c in
+                    c.translateBy(x: 0, y: size.height); c.scaleBy(x: scale, y: -scale)
+                    cover.drawText(c, shape)
+                }
+            }.allowsHitTesting(false).accessibilityHidden(true)
+            // Kanten des Buchrückens, nur als Hilfe auf dem Bildschirm.
+            Path { p in for x in [shape.middle.minX, shape.middle.maxX] { p.move(to: CGPoint(x: x*scale, y: 0)); p.addLine(to: CGPoint(x: x*scale, y: shape.whole.height*scale)) } }
+                .stroke(.gray.opacity(0.7), style: StrokeStyle(lineWidth: 0.8, dash: [3])).allowsHitTesting(false)
+        }
+        .frame(width: shape.whole.width*scale, height: shape.whole.height*scale, alignment: .topLeading)
+        .offset(x: -bleed*scale, y: -bleed*scale)
+        .frame(width: width, height: shape.trim.height*scale, alignment: .topLeading).clipped()
+        .environment(\.colorScheme, .light)
+    }
+    @ViewBuilder private func field(_ spot: BookDesign.Spot, _ slot: CGRect, _ scale: Double) -> some View {
+        let photo = cover.shown(spot.slot), size = CGSize(width: slot.width*scale, height: slot.height*scale)
+        ZStack {
+            if let photo {
+                CroppedPhoto(url: design.url(photo.file), crop: photo.crop(image: design.aspect(photo.file) ?? slot.width/slot.height, slot: slot.width/slot.height), size: size).id(photo.file)
+                if design.coarse(photo, slot) {
+                    Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.multicolor).font(.callout).padding(5 + shape.size.bleed*scale)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).help("Zu wenig Bildpunkte für diese Größe. Das Foto kann im Druck unscharf wirken.")
+                }
+            } else {
+                Rectangle().fill(Color.gray.opacity(0.12)).overlay { Rectangle().strokeBorder(.gray.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5])) }
+                Image(systemName: "plus").foregroundStyle(.gray)
+            }
+            if design.swapping == spot || (design.page == spot.page && design.slot == spot.slot) {
+                Rectangle().inset(by: shape.size.bleed*scale*(cover.style.over && spot.slot == 0 ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3)
+            }
+        }.contentShape(Rectangle()).onTapGesture { design.select(spot) }
+            .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel((spot.slot == 0 ? "Cover vorne, " : "Cover hinten, ") + (photo.map { "Foto " + design.url($0.file).lastPathComponent } ?? "leeres Feld"))
+            .contextMenu { if photo != nil { Button("Vom Cover nehmen") { design.clear(spot) } } }
+    }
+}
+
+/// Kleine Zeichnung eines Aufbaus.
+private struct CoverIcon: View {
+    let style: BookCover.Style, shape: CoverShape
+    var body: some View {
+        let k = 108/shape.trim.width, b = shape.size.bleed
+        let frames = BookCover(style: style, title: "Titel").frames(shape)
+        Canvas { c, size in
+            c.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
+            if let f = frames[0] { c.fill(Path(CGRect(x: (f.minX - b)*k, y: (f.minY - b)*k, width: f.width*k, height: f.height*k)), with: .color(Color(white: 0.55))) }
+            let front = shape.front0
+            let y = style == .text ? front.midY : front.maxY - 26
+            c.fill(Path(CGRect(x: (front.midX - 50 - b)*k, y: (y - b)*k, width: 100*k, height: 2.5)), with: .color(style.over ? .white : Color(white: 0.2)))
+            for x in [shape.middle.minX, shape.middle.maxX] { c.stroke(Path { p in p.move(to: CGPoint(x: (x - b)*k, y: 0)); p.addLine(to: CGPoint(x: (x - b)*k, y: size.height)) }, with: .color(Color(white: 0.75)), lineWidth: 0.7) }
+        }.frame(width: 108, height: shape.trim.height*k)
+    }
+}
+
+/// Alle Einstellungen des Covers.
+struct CoverPanel: View {
+    @ObservedObject var design: BookDesign
+    let cover: BookCover, shape: CoverShape
+    @State private var choosing: Int?
+    private func bind<T>(_ key: WritableKeyPath<BookCover, T>, _ name: String) -> Binding<T> {
+        Binding(get: { cover[keyPath: key] }, set: { value in design.setCover(name) { $0[keyPath: key] = value } })
+    }
+    var body: some View {
+        HStack {
+            Text("Cover").font(.headline); Spacer()
+            Button { design.removeCover() } label: { Image(systemName: "trash") }.help("Cover entfernen. Die Fotos bleiben im Fotobuch.").accessibilityLabel("Cover entfernen")
+        }
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(114), spacing: 10), count: 2), alignment: .leading, spacing: 10) {
+            ForEach(BookCover.Style.allCases, id: \.self) { style in
+                let on = cover.style == style
+                Button { design.setCover { $0.style = style }; if design.slot != nil { design.slot = nil } } label: {
+                    CoverIcon(style: style, shape: shape).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
+                }.buttonStyle(.plain).help(style.title).accessibilityLabel(style.title).accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        if cover.hasFront { chooser(0, cover.style == .wrap ? "Foto" : "Foto vorne") }
+        if cover.hasBack { chooser(1, "Foto hinten") }
+        Divider()
+        TextField("Titel", text: bind(\.title, "title"), axis: .vertical).lineLimit(1...3)
+        TextField("Untertitel", text: bind(\.subtitle, "subtitle"), axis: .vertical).lineLimit(1...3)
+        Toggle("Titel auf den Buchrücken", isOn: bind(\.spine, "spine"))
+        Picker("Schrift", selection: bind(\.face, "face")) { ForEach(BookCover.Face.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
+        if cover.style.over { Picker("Lage", selection: bind(\.place, "place")) { ForEach(BookCover.Place.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.segmented) }
+        HStack {
+            Text("Größe")
+            Slider(value: bind(\.points, "points"), in: 18...96).accessibilityLabel("Schriftgröße des Titels")
+            Text("\(Int(cover.points.rounded()))").monospacedDigit().foregroundStyle(.secondary).frame(width: 24, alignment: .trailing)
+        }
+        if cover.style != .wrap {
+            Text("Farbe").font(.callout).foregroundStyle(.secondary)
+            HStack(spacing: 7) {
+                ForEach(BookCover.colors, id: \.0) { value, name in
+                    Button { design.setCover { $0.color = value } } label: {
+                        Circle().fill(Color(cgColor: BookCover(color: value).cgColor)).frame(width: 22, height: 22).overlay { Circle().strokeBorder(cover.color == value ? Color.accentColor : .gray.opacity(0.5), lineWidth: cover.color == value ? 3 : 1) }
+                    }.buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(cover.color == value ? .isSelected : [])
+                }
+            }
+        }
+        Text("Der Buchrücken ist bei \(design.book.pages.count) Seiten \(Int(shape.spine)) mm breit. Ändert sich die Seitenzahl, passt sich das Cover an.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+    private func chooser(_ slot: Int, _ title: String) -> some View {
+        HStack {
+            Text(title); Spacer()
+            if cover.photos[slot] != nil { Button("Entfernen") { design.clear(.init(page: BookCover.id, slot: slot)) } }
+            Button("Wählen …") { choosing = slot }.disabled(design.picks.isEmpty)
+                .popover(isPresented: Binding(get: { choosing == slot }, set: { if !$0 { choosing = nil } }), arrowEdge: .leading) {
+                    ScrollView {
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(104), spacing: 8), count: 4), spacing: 8) {
+                            ForEach(design.picks, id: \.self) { name in
+                                Button { design.place(name, .init(page: BookCover.id, slot: slot)); choosing = nil } label: {
+                                    CroppedPhoto(url: design.url(name), crop: BookPhoto(file: name).crop(image: design.aspect(name) ?? 1.4, slot: 1.4), size: CGSize(width: 104, height: 104/1.4))
+                                }.buttonStyle(.plain).help(design.url(name).lastPathComponent).accessibilityLabel(design.url(name).lastPathComponent)
+                            }
+                        }.padding(12)
+                    }.frame(width: 466, height: 400)
+                }
+        }.controlSize(.small)
+    }
+}

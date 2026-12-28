@@ -16,9 +16,11 @@ struct BookFormat: Identifiable, Equatable, Sendable {
     let pages: ClosedRange<Int>, step: Int
     /// Sichtbarer weißer Rand bei Vorlagen mit Rand.
     var margin = 12.0
+    /// Maße des Covers; ohne diese Angabe lässt sich für das Format keins gestalten.
+    var cover: CoverSize?
 
     /// myposter hat je nach Einband andere Maße. Neue Formate deshalb immer an den Produktionsdaten prüfen.
-    static let all = [BookFormat(id: "myposter-digital-a4-quer", name: "A4 quer · myposter Digitaldruck", width: 273, height: 211, bleed: 3, pages: 24...156, step: 2)]
+    static let all = [BookFormat(id: "myposter-digital-a4-quer", name: "A4 quer · myposter Digitaldruck", width: 273, height: 211, bleed: 3, pages: 24...156, step: 2, cover: .myposterA4)]
     static func find(_ id: String) -> BookFormat? { all.first { $0.id == id } }
 
     var page: CGRect { CGRect(x: 0, y: 0, width: width, height: height) }
@@ -144,12 +146,28 @@ struct BookLayout: Codable, Equatable, Sendable {
     /// Alle Bilder des Buchs in ihrer Reihenfolge, auch solche ohne Platz auf einer Seite.
     var album = [String]()
     var pages = [BookSheet]()
+    var cover: BookCover?
     /// Hängt Bilder an, die noch fehlen, und liefert deren Anzahl.
     mutating func add(_ photos: [String]) -> Int {
         var known = Set(album); let fresh = photos.filter { known.insert($0).inserted }
         album += fresh; return fresh.count
     }
     var used: Set<String> { Set(pages.flatMap { $0.photos.compactMap { $0?.file } }) }
+    /// Alle Fotos, die gedruckt werden, auch die auf dem Cover.
+    var printed: Set<String> { used.union(cover?.files ?? []) }
+    /// Ein Foto auf einer Seite oder, mit `BookCover.id`, auf dem Cover.
+    subscript(page: UUID, slot: Int) -> BookPhoto? {
+        get {
+            let photos = page == BookCover.id ? cover?.photos : pages.first { $0.id == page }?.photos
+            return photos.flatMap { $0.indices.contains(slot) ? $0[slot] : nil }
+        }
+        set {
+            if page == BookCover.id { if cover?.photos.indices.contains(slot) == true { cover?.photos[slot] = newValue } }
+            else if let i = pages.firstIndex(where: { $0.id == page }), pages[i].photos.indices.contains(slot) { pages[i].photos[slot] = newValue }
+        }
+    }
+    func slots(_ page: UUID) -> Int { page == BookCover.id ? cover?.photos.count ?? 0 : pages.first { $0.id == page }?.photos.count ?? 0 }
+    func has(_ page: UUID) -> Bool { page == BookCover.id ? cover != nil : pages.contains { $0.id == page } }
     var empty: Int { pages.reduce(0) { $0 + $1.photos.filter { $0 == nil }.count } }
 
     /// Verteilt Bilder der Reihe nach auf Seiten. Wählt Vorlagen, die wenig abschneiden, und wechselt ab.
@@ -181,6 +199,7 @@ extension BookLayout {
         format = try c.decode(String.self, forKey: .format); captions = try c.decode(Bool.self, forKey: .captions); pages = try c.decode([BookSheet].self, forKey: .pages)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""; created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
         album = try c.decodeIfPresent([String].self, forKey: .album) ?? []
+        cover = try c.decodeIfPresent(BookCover.self, forKey: .cover)
     }
 }
 
@@ -209,32 +228,66 @@ enum BookPrint {
         let visible = slot.intersection(format.trim); return CGPoint(x: visible.maxX - 5, y: visible.maxY - 5)
     }
 
+    private static func missing(_ file: String) -> Error { ReviewError("„\(BookPhoto.url(file).lastPathComponent)“ konnte nicht gelesen werden, deshalb wurden keine Buchseiten erstellt. Lege die Datei wieder an ihren alten Platz oder tausche das Foto im Fotobuch aus. Ihr Platz war: \(BookPhoto.url(file).deletingLastPathComponent().path)") }
+    private static func canvas(_ width: Double, _ height: Double, _ color: CGColor) throws -> CGContext {
+        let k = dpi/25.4, w = Int((width*k).rounded()), h = Int((height*k).rounded())
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw ReviewError("Für die Buchseiten reicht der Arbeitsspeicher nicht.") }
+        c.setFillColor(color); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        c.interpolationQuality = .high
+        return c
+    }
+    /// Zeichnet ein Foto in sein Feld und liefert dessen Lage in Bildpunkten.
+    private static func draw(_ photo: BookPhoto, _ url: URL, _ size: CGSize, in slot: CGRect, on c: CGContext, height h: Int, edit: PhotoEdit) throws -> CGRect {
+        let k = dpi/25.4
+        let box = CGRect(x: slot.minX*k, y: Double(h) - slot.maxY*k, width: slot.width*k, height: slot.height*k)
+        let crop = photo.crop(image: size.width/size.height, slot: slot.width/slot.height)
+        let full = CGSize(width: box.width/crop.width, height: box.height/crop.height)
+        // Bearbeitete Bilder in voller Größe rechnen, weil ein Zuschnitt nur einen Teil übrig lässt.
+        guard let image = preview(url, pixels: edit.isNeutral ? Int(max(full.width, full.height).rounded(.up)) : 20000).flatMap({ Darkroom.render($0, edit) }) else { throw missing(photo.file) }
+        c.saveGState(); c.clip(to: box)
+        c.draw(image, in: CGRect(x: box.minX - crop.minX*full.width, y: box.maxY + crop.minY*full.height - full.height, width: full.width, height: full.height))
+        c.restoreGState()
+        return box
+    }
+    /// Rückseite, Buchrücken und Vorderseite in einem Bild.
+    static func render(_ cover: BookCover, _ shape: CoverShape, edits: [URL: PhotoEdit]) throws -> CGImage {
+        let c = try canvas(shape.whole.width, shape.whole.height, cover.cgColor)
+        for (i, slot) in cover.frames(shape).sorted(by: { $0.key < $1.key }) {
+            guard let photo = cover.shown(i) else { continue }
+            try autoreleasepool {
+                let url = BookPhoto.url(photo.file), edit = edits[url] ?? PhotoEdit()
+                guard let size = photoSize(url, edit) else { throw missing(photo.file) }
+                _ = try draw(photo, url, size, in: slot, on: c, height: c.height, edit: edit)
+            }
+        }
+        c.scaleBy(x: dpi/25.4, y: dpi/25.4); cover.drawText(c, shape)
+        guard let result = c.makeImage() else { throw ReviewError("Das Cover konnte nicht erstellt werden.") }
+        return result
+    }
+    /// Fotobuch-Programme sortieren gern nach Aufnahmezeit. Aufsteigende Zeiten halten die Seiten in der richtigen Reihenfolge.
+    private static func save(_ image: CGImage, _ file: URL, _ time: String) throws {
+        let info: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.95, kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi,
+                                     kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: time, kCGImagePropertyExifDateTimeDigitized: time],
+                                     kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFDateTime: time]]
+        guard let output = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden.") }
+        CGImageDestinationAddImage(output, image, info as CFDictionary)
+        guard CGImageDestinationFinalize(output) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden. Ist genug Speicherplatz frei?") }
+    }
+
     static func render(_ page: BookSheet, format: BookFormat, captions: Bool, edits: [URL: PhotoEdit], labels: [URL: String]) throws -> CGImage {
-        func fail(_ file: String) -> Error { ReviewError("„\(BookPhoto.url(file).lastPathComponent)“ konnte nicht gelesen werden, deshalb wurden keine Buchseiten erstellt. Lege die Datei wieder an ihren alten Platz oder tausche das Foto im Fotobuch aus. Ihr Platz war: \(BookPhoto.url(file).deletingLastPathComponent().path)") }
         let photos = page.photos.map { p in p.map { ($0, BookPhoto.url($0.file)) } }
         let sizes = try photos.map { p -> CGSize? in
             guard let (photo, url) = p else { return nil }
-            guard let size = photoSize(url, edits[url] ?? PhotoEdit()) else { throw fail(photo.file) }
+            guard let size = photoSize(url, edits[url] ?? PhotoEdit()) else { throw missing(photo.file) }
             return size
         }
-        let k = dpi/25.4, w = Int((format.width*k).rounded()), h = Int((format.height*k).rounded())
-        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw ReviewError("Für die Buchseiten reicht der Arbeitsspeicher nicht.") }
-        c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
-        c.interpolationQuality = .high
+        let k = dpi/25.4, c = try canvas(format.width, format.height, CGColor(gray: 1, alpha: 1)), h = c.height
         let slots = page.layout.frames(format, aspects: sizes.map { $0.map { $0.width/$0.height } }, captions: captions)
         for (slot, (entry, size)) in zip(slots, zip(photos, sizes)) {
             guard let (photo, url) = entry, let size else { continue }
             try autoreleasepool {
                 try Task.checkCancellation()
-                let box = CGRect(x: slot.minX*k, y: Double(h) - slot.maxY*k, width: slot.width*k, height: slot.height*k)
-                let crop = photo.crop(image: size.width/size.height, slot: slot.width/slot.height)
-                let full = CGSize(width: box.width/crop.width, height: box.height/crop.height)
-                let edit = edits[url] ?? PhotoEdit()
-                // Bearbeitete Bilder in voller Größe rechnen, weil ein Zuschnitt nur einen Teil übrig lässt.
-                guard let image = preview(url, pixels: edit.isNeutral ? Int(max(full.width, full.height).rounded(.up)) : 20000).flatMap({ Darkroom.render($0, edit) }) else { throw fail(photo.file) }
-                c.saveGState(); c.clip(to: box)
-                c.draw(image, in: CGRect(x: box.minX - crop.minX*full.width, y: box.maxY + crop.minY*full.height - full.height, width: full.width, height: full.height))
-                c.restoreGState()
+                let box = try draw(photo, url, size, in: slot, on: c, height: h, edit: edits[url] ?? PhotoEdit())
                 guard captions, let text = labels[url], !text.isEmpty else { return }
                 let size = points/72*dpi, inside = page.layout.style == .bleed
                 let style: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: inside ? .medium : .regular), .foregroundColor: inside ? NSColor.white : NSColor(white: 0.25, alpha: 1)]
@@ -271,18 +324,16 @@ enum BookPrint {
             try autoreleasepool {
                 let image = try render(page, format: format, captions: book.captions, edits: edits, labels: labels)
                 let file = stage.appendingPathComponent(String(format: "Seite %03d.jpg", i + 1))
-                // Fotobuch-Programme sortieren gern nach Aufnahmezeit. Aufsteigende Zeiten halten die Seiten in der richtigen Reihenfolge.
-                let time = dates.string(from: start.addingTimeInterval(Double(i)*60))
-                let info: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.95, kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi,
-                                             kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: time, kCGImagePropertyExifDateTimeDigitized: time],
-                                             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFDateTime: time]]
-                guard let output = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden.") }
-                CGImageDestinationAddImage(output, image, info as CFDictionary)
-                guard CGImageDestinationFinalize(output) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden. Ist genug Speicherplatz frei?") }
+                try save(image, file, dates.string(from: start.addingTimeInterval(Double(i)*60)))
             }
             progress(i + 1)
         }
         try Task.checkCancellation()
+        if let cover = book.cover, let shape = CoverShape(format, pages: book.pages.count) {
+            try autoreleasepool { try save(render(cover, shape, edits: edits), stage.appendingPathComponent("Cover.jpg"), dates.string(from: start.addingTimeInterval(Double(book.pages.count)*60))) }
+            progress(book.pages.count + 1)
+            try Task.checkCancellation()
+        }
         try fm.moveItem(at: stage, to: target)
     }
 }
