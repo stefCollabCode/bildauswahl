@@ -47,7 +47,13 @@ import SwiftUI
     var unplaced: [String] { let placed = book.placed; return picks.filter { !placed.contains($0) } }
     func url(_ name: String) -> URL { BookPhoto.url(name) }
     func aspect(_ name: String) -> Double? { sizes[name].map { $0.width/$0.height } }
-    func frames(_ sheet: BookSheet) -> [CGRect] { sheet.map != nil ? [] : sheet.layout.frames(format, aspects: sheet.photos.map { $0.flatMap { aspect($0.file) } }, captions: book.captions) }
+    func frames(_ sheet: BookSheet) -> [CGRect] { placed(sheet).frames }
+    /// Fotofelder und wo ein Ortsname steht. Fehlt noch ein Ort der Seite, wartet sie, damit die Fotos nicht mehrmals springen.
+    func placed(_ sheet: BookSheet) -> (frames: [CGRect], named: [Int: String]) {
+        guard sheet.map == nil else { return ([], [:]) }
+        let places = PlaceNames.shared, ready = book.captions && (places.problem || sheet.photos.allSatisfy { $0.map { places.knows(url($0.file)) } ?? true })
+        return sheet.placed(format, aspects: sheet.photos.map { $0.flatMap { aspect($0.file) } }, captions: ready, countries: book.countries) { places.places[url($0)] }
+    }
     /// Zu wenig Bildpunkte für einen scharfen Druck in dieser Größe.
     func coarse(_ photo: BookPhoto, _ frame: CGRect) -> Bool { sizes[photo.file].map { BookPrint.resolution($0, photo, frame) < BookPrint.least } ?? false }
     private var coarseCover: Int {
@@ -130,7 +136,7 @@ import SwiftUI
     }
     func remove(_ name: String) {
         change { b in
-            b.album.removeAll { $0 == name }
+            b.album.removeAll { $0 == name }; b.countries?.removeAll { $0 == name }
             for s in 0..<b.slots(BookCover.id) where b[BookCover.id, s]?.file == name { b[BookCover.id, s] = nil }
             for i in b.pages.indices { for s in b.pages[i].photos.indices where b.pages[i].photos[s]?.file == name { b.pages[i].photos[s] = nil } }
         }
@@ -256,6 +262,11 @@ import SwiftUI
     /// Seitenzahl für später vormerken, solange noch keine Fotos im Buch sind.
     func want(_ count: Int?) { change { $0.wanted = count } }
     func setCaptions(_ on: Bool) { change { $0.captions = on } }
+    /// Schreibt bei einem Foto zum Ort auch das Land dazu.
+    func setCountry(_ file: String, _ on: Bool) { change { $0.countries = ($0.countries ?? []).filter { $0 != file } + (on ? [file] : []) } }
+    func showsCountry(_ file: String) -> Bool { book.countries?.contains(file) ?? false }
+    /// Der Ort eines Fotos, falls Orte eingeschaltet sind und sein Land bekannt ist.
+    func land(_ file: String) -> Place? { book.captions ? PlaceNames.shared.places[url(file)].flatMap { $0.country.isEmpty || $0.country == $0.name ? nil : $0 } : nil }
     /// Überzählige Fotos sind danach nicht mehr platziert.
     func apply(_ template: BookTemplate) {
         guard let page else { return }
@@ -429,11 +440,13 @@ struct CroppedPhoto: View {
 /// Ortsname in der Größe, in der er gedruckt wird.
 private struct BookCaption: View {
     let url: URL, slot: CGRect, inside: Bool, format: BookFormat, scale: Double
+    /// Auch ohne sichtbaren Text fragt die Ansicht nach dem Ort, sonst ließe sich nicht erkennen, ob alle gleich sind.
+    let text: String?
     @ObservedObject private var places = PlaceNames.shared
     var body: some View {
         let size = BookPrint.points*25.4/72*scale, corner = BookPrint.corner(slot, format)
         let right = inside ? corner.x : slot.maxX, bottom = inside ? corner.y + 1 : slot.maxY + BookTemplate.caption - 0.8, wide = max(1, slot.width - (inside ? 10 : 0))
-        Text(places.names[url] ?? "").font(.system(size: size, weight: inside ? .medium : .regular)).lineLimit(1)
+        Text(text ?? "").font(.system(size: size, weight: inside ? .medium : .regular)).lineLimit(1)
             .foregroundStyle(inside ? .white : Color(white: 0.25)).shadow(color: .black.opacity(inside ? 0.85 : 0), radius: size*0.18)
             .frame(width: wide*scale, height: 6*scale, alignment: .bottomTrailing)
             .offset(x: (right - wide)*scale, y: (bottom - 6)*scale).allowsHitTesting(false)
@@ -447,8 +460,9 @@ struct BookPageView: View {
     let sheet: BookSheet, width: Double
     var frames: SlotFrames?
     @Environment(\.bookPlain) private var plain
+    @ObservedObject private var places = PlaceNames.shared
     var body: some View {
-        let format = design.format, scale = width/format.trim.width, slots = design.frames(sheet)
+        let format = design.format, scale = width/format.trim.width, (slots, named) = design.placed(sheet)
         ZStack(alignment: .topLeading) {
             Color.white.contentShape(Rectangle()).onTapGesture { design.page = sheet.id; design.slot = nil; design.swapping = nil }
             if sheet.map != nil { BookMapView(design: design, sheet: sheet, scale: scale) }
@@ -461,7 +475,7 @@ struct BookPageView: View {
                     } } }
                     .offset(x: slot.minX*scale, y: slot.minY*scale)
                 if design.book.captions, i < sheet.photos.count, let photo = sheet.photos[i] {
-                    BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.layout.style == .bleed, format: format, scale: scale)
+                    BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.layout.style == .bleed, format: format, scale: scale, text: named[i])
                 }
             }
         }
@@ -492,6 +506,7 @@ struct BookPageView: View {
                 if let photo {
                     Button("Tauschen") { design.swapping = nil; design.select(spot); design.swapping = spot }
                     if design.book.cover?.hasFront == true { Button("Als Titelfoto auf das Cover") { design.swap(spot, .init(page: BookCover.id, slot: 0)) } }
+                    if design.land(photo.file) != nil { Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(photo.file) }, set: { design.setCountry(photo.file, $0) })) }
                     Button("Von der Seite nehmen") { design.clear(spot) }
                     Button("Aus dem Fotobuch entfernen") { design.remove(photo.file) }
                     Divider()
@@ -650,6 +665,7 @@ struct TemplateIcon: View {
 
 struct BookPanel: View {
     @ObservedObject var design: BookDesign
+    @ObservedObject private var places = PlaceNames.shared
     @State private var start: BookPhoto?
     var body: some View {
         ScrollView {
@@ -708,6 +724,9 @@ struct BookPanel: View {
                 Slider(value: Binding(get: { photo.zoom }, set: { z in design.adjust { $0.zoom = z } }), in: 1...3).accessibilityLabel("Foto vergrößern")
                 Image(systemName: "plus.magnifyingglass").accessibilityHidden(true)
             }.foregroundStyle(.secondary)
+            if design.page != BookCover.id, let place = design.land(photo.file) {
+                Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(photo.file) }, set: { design.setCountry(photo.file, $0) })).help("Im Buch steht dann „\(place.text(country: true))“")
+            }
             if design.coarse(photo, frame) { Label("Zu wenig Bildpunkte für diese Größe. Nimm ein kleineres Feld oder verkleinere den Zoom.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
             HStack {
                 Button(design.swapping == nil ? "Tauschen" : "Abbrechen") { design.swapping = design.swapping == nil ? design.page.map { .init(page: $0, slot: slot) } : nil }.help("Danach auf das andere Foto klicken")

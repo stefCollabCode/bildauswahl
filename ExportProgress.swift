@@ -17,7 +17,7 @@ import SwiftUI
     /// Liefert `false`, wenn abgebrochen wurde. Dann bleibt kein halber Ordner zurück.
     func run(_ photos: [URL], to target: URL, best: URL?, edits: [URL: PhotoEdit], places: PlaceBook? = nil) async throws -> Bool {
         try await start(photos, steps: photos.count, places: places) { labels, report in
-            try copySelection(photos, to: target, best: best, edits: edits, labels: labels, progress: report)
+            try copySelection(photos, to: target, best: best, edits: edits, labels: labels.mapValues { $0.text(home: Place.home) }.filter { !$0.value.isEmpty }, progress: report)
         }
     }
     func run(book: BookLayout, to target: URL, edits: [URL: PhotoEdit], places: PlaceBook? = nil, maps: [UUID: StageMap] = [:]) async throws -> Bool {
@@ -28,14 +28,14 @@ import SwiftUI
             try BookPrint.write(book, to: target, edits: edits, labels: labels, maps: ready, progress: report)
         }
     }
-    private func start(_ photos: [URL], steps: Int, places: PlaceBook?, _ job: @escaping @Sendable ([URL: String], (Int) -> Void) async throws -> Void) async throws -> Bool {
+    private func start(_ photos: [URL], steps: Int, places: PlaceBook?, _ job: @escaping @Sendable ([URL: Place], (Int) -> Void) async throws -> Void) async throws -> Bool {
         guard !running else { return false }
         running = true; stopping = false; done = 0; total = steps; searching = places != nil; named = 0
         defer { running = false; stopping = false; searching = false; work = nil }
         let copy = Task.detached(priority: .userInitiated) {
-            var labels = [URL: String]()
+            var labels = [URL: Place]()
             if let places {
-                labels = try await places.names(photoCoordinates(photos)) { count, all in
+                labels = try await places.places(photoCoordinates(photos)) { count, all in
                     DispatchQueue.main.async { self.done = count; self.total = all }
                 }
                 let found = photos.filter { labels[$0] != nil }.count

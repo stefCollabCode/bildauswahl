@@ -70,7 +70,7 @@ import SwiftUI
         func fix(_ path: String) -> String { FolderRename.moved(path, old, new) ?? path }
         for (id, book) in try contents() {
             var next = book
-            next.album = next.album.map(fix)
+            next.album = next.album.map(fix); next.countries = next.countries?.map(fix)
             if let cover = next.cover { for s in cover.photos.indices { if let file = cover.photos[s]?.file { next.cover?.photos[s]?.file = fix(file) } } }
             for i in next.pages.indices { for s in next.pages[i].photos.indices { if let file = next.pages[i].photos[s]?.file { next.pages[i].photos[s]?.file = fix(file) } } }
             if next != book { try write(id, next) }

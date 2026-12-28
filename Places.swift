@@ -38,13 +38,19 @@ func photoCoordinates(_ photos: [URL]) -> [URL: CLLocationCoordinate2D] {
     return result
 }
 
-struct Place: Codable, Equatable, Sendable {
+struct Place: Codable, Hashable, Sendable {
     var name = "", country = "", code = ""
     /// Im eigenen Land nur der Ort, sonst mit Land.
     func text(home: String) -> String {
         if name.isEmpty { return country }
-        return country.isEmpty || code == home || name == country ? name : name + ", " + country
+        return code == home ? name : text(country: true)
     }
+    /// Für das Fotobuch: das Land nur auf Wunsch. Ohne Ortsnamen bleibt der Text dann leer.
+    func text(country on: Bool) -> String {
+        guard on, !country.isEmpty, name != country else { return name }
+        return name.isEmpty ? country : name + ", " + country
+    }
+    static var home: String { Locale.current.region?.identifier ?? "DE" }
 }
 
 /// Schlägt Orte nach und merkt sie sich, damit jeder Ort nur einmal abgefragt wird.
@@ -68,8 +74,12 @@ actor PlaceBook {
     }
     private static func key(_ c: CLLocationCoordinate2D) -> String { String(format: "%.3f,%.3f", c.latitude, c.longitude) }
 
-    func names(_ spots: [URL: CLLocationCoordinate2D], home: String = Locale.current.region?.identifier ?? "DE",
+    func names(_ spots: [URL: CLLocationCoordinate2D], home: String = Place.home,
                progress: @Sendable (Int, Int) -> Void = { _, _ in }) async throws -> [URL: String] {
+        try await places(spots, progress: progress).mapValues { $0.text(home: home) }.filter { !$0.value.isEmpty }
+    }
+    /// Ort und Land getrennt, nur für Fotos, zu denen etwas gefunden wurde.
+    func places(_ spots: [URL: CLLocationCoordinate2D], progress: @Sendable (Int, Int) -> Void = { _, _ in }) async throws -> [URL: Place] {
         var open = [String: CLLocationCoordinate2D]()
         for spot in spots.values { let c = Self.cell(spot); if known[Self.key(c)] == nil { open[Self.key(c)] = c } }
         defer { save() }
@@ -79,7 +89,7 @@ actor PlaceBook {
             if n % 10 == 9 { save() }
         }
         progress(open.count, open.count)
-        return spots.compactMapValues { known[Self.key(Self.cell($0))]?.text(home: home) }.filter { !$0.value.isEmpty }
+        return spots.compactMapValues { known[Self.key(Self.cell($0))] }.filter { $0.value != Place() }
     }
     /// Ort und Land, soweit schon bekannt. Fragt nicht im Internet nach.
     func remembered(_ spots: [URL: CLLocationCoordinate2D]) -> [URL: String] {
@@ -171,6 +181,8 @@ struct ExportOptions: View {
 @MainActor final class PlaceNames: ObservableObject {
     static let shared = PlaceNames(book: .shared)
     @Published private(set) var names = [URL: String]()
+    /// Dasselbe mit Ort und Land getrennt.
+    private(set) var places = [URL: Place]()
     @Published private(set) var problem = false
     /// Ändert sich beim Zurücksetzen, damit sichtbare Bilder neu fragen.
     @Published private(set) var round = 0
@@ -184,9 +196,11 @@ struct ExportOptions: View {
         if worker == nil { worker = Task { await work() } }
     }
     func drop(_ url: URL) { queue.removeAll { $0 == url } }
+    /// Der Ort ist geklärt, auch wenn das Foto keinen hat.
+    func knows(_ url: URL) -> Bool { done.contains(url) }
     func reset() {
         worker?.cancel(); worker = nil
-        names = [:]; done = []; queue = []; problem = false; round += 1
+        names = [:]; places = [:]; done = []; queue = []; problem = false; round += 1
     }
     private func work() async {
         // Zuletzt gezeigte Bilder zuerst, damit beim Blättern das sichtbare nicht warten muss.
@@ -194,10 +208,12 @@ struct ExportOptions: View {
             let spot = await Loading.run(url) { photoCoordinates([url])[url] }
             if Task.isCancelled { return }
             do {
-                let name = try await book.names(spot.map { [url: $0] } ?? [:])[url]
+                let place = try await book.places(spot.map { [url: $0] } ?? [:])[url]
                 if Task.isCancelled { return }
                 done.insert(url); drop(url)
-                if let name { names[url] = name }
+                // Auch ohne Ort melden, damit Buchseiten nicht weiter auf ihn warten.
+                places[url] = place
+                if let name = place?.text(home: Place.home), !name.isEmpty { names[url] = name } else { objectWillChange.send() }
                 if problem { problem = false }
             } catch {
                 if Task.isCancelled { return }
