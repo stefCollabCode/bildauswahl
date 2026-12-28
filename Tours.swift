@@ -14,6 +14,8 @@ struct StageMapImage: View {
     @State private var bitmap: CGImage?
     @State private var problem: String?
     @State private var round = 0
+    /// Stil des Bildes, das gerade zu sehen ist.
+    @State private var shown: MapStyle?
     var body: some View {
         // Stufen, damit nicht jede kleine Größenänderung neu gezeichnet wird.
         let pixels = [700, 1300, 2000, 2800].first { Double($0) >= width*1.8 } ?? 2800
@@ -26,14 +28,19 @@ struct StageMapImage: View {
                     Button("Noch einmal versuchen") { self.problem = nil; round += 1 }
                 }.padding(20)
             } else if bitmap == nil { ProgressView() }
+            // Der neue Stil lädt noch, bis dahin steht die alte Karte da.
+            else if shown != map.style {
+                if let problem { Label(problem, systemImage: "wifi.exclamationmark").font(.callout).padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)).padding(20) }
+                else { ProgressView().padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)) }
+            }
         }.frame(width: width, height: width*map.format.height/map.format.width)
         .task(id: "\(map.key)|\(pixels)|\(round)") {
             let map = map, store = store
             do {
-                let tiles = try await store.tiles(map.tiles)
-                let work = Task.detached(priority: .userInitiated) { Task.isCancelled ? nil : map.image(tiles, width: pixels, info: false) }
+                let data = try await store.data(map)
+                let work = Task.detached(priority: .userInitiated) { Task.isCancelled ? nil : map.image(data, width: pixels, info: false) }
                 let image = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
-                if !Task.isCancelled, let image { bitmap = image; problem = nil }
+                if !Task.isCancelled, let image { bitmap = image; shown = map.style; problem = nil }
             } catch { if !Task.isCancelled { problem = error.localizedDescription } }
         }
     }
@@ -116,9 +123,10 @@ struct MapPanel: View {
             }.controlSize(.small)
             Divider()
             StageScale(stage: map.stage, common: tours.scale(design.book, design.format) ?? map.scale, format: design.format) { s in tours.change(stage: map.stage.id) { $0.scale = s } }
-            Text("Er gilt für alle Karten in diesem Fotobuch.").font(.caption).foregroundStyle(.secondary)
+            StylePicker(tour: tour) { s in tours.change(tour.id) { $0.style = s } }
+            Text("Der Maßstab gilt nur für diese Etappe, der Stil für alle Karten der Tour.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !Tour.fits(map.stage, map.scale, design.format) { TooBig() }
-            Button("Angaben und Maßstab ändern …") { design.openTour(tour.id) }
+            Button("Angaben ändern …") { design.openTour(tour.id) }
         } else {
             Text("Die Etappe zu dieser Karte wurde unter „Karten“ gelöscht. Du kannst die Seite entfernen.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -136,6 +144,14 @@ struct StageScale: View {
             Divider()
             ForEach(Tour.choices(stage, format), id: \.self) { Text(Tour.text($0)).tag(Double?.some($0)) }
         }.pickerStyle(.menu).help("Nur für diese Etappe. Je kleiner die Zahl hinter dem Doppelpunkt, desto größer ist die Strecke zu sehen.")
+    }
+}
+/// Auswahl des Aussehens für alle Karten einer Tour.
+struct StylePicker: View {
+    let tour: Tour, set: (MapStyle) -> Void
+    var body: some View {
+        Picker("Stil", selection: Binding(get: { tour.style ?? .terrain }, set: set)) { ForEach(MapStyle.allCases, id: \.self) { Text($0.title).tag($0) } }
+            .pickerStyle(.menu).help("Gilt für alle Karten dieser Tour. „Gelände“ zeigt Berge und Täler, „Vereinfacht“ ist hell und ruhig.")
     }
 }
 private struct TooBig: View {
@@ -225,7 +241,7 @@ struct TourView: View {
                     HStack(spacing: 0) {
                         list(tour).frame(width: 250); Divider()
                         if let stage = tour.stages.first(where: { $0.id == chosen }) ?? tour.stages.first {
-                            let map = StageMap(stage: stage, scale: tour.scale(stage, format), format: format)
+                            let map = tour.map(stage, format)
                             preview(map); Divider()
                             details(tour, stage, map).frame(width: 260).id(stage.id)
                         }
@@ -266,12 +282,15 @@ struct TourView: View {
             if !tour.stages.isEmpty {
                 Picker("Ansicht", selection: $single) { Text("Übersicht").tag(false); Text("Einzeln").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-            Button(action: komoot) { Label("Aus komoot laden …", systemImage: "arrow.down.circle") }.disabled(reading).help("Alle Etappen einer komoot-Collection laden")
-            Button { choose() } label: { Label("GPX-Dateien …", systemImage: "plus") }.disabled(reading).help("Strecken als GPX-Dateien hinzufügen")
+            Menu {
+                Button("Aus komoot laden …", action: komoot)
+                Button("GPX-Dateien …") { choose() }
+            } label: { Label("Hinzufügen", systemImage: "plus") }.fixedSize().disabled(reading).help("Etappen aus einer komoot-Collection oder als GPX-Dateien hinzufügen")
             if reading || shelf.naming.contains(id) { ProgressView().controlSize(.small); Text(reading ? "Dateien werden gelesen …" : "Orte werden gesucht …").foregroundStyle(.secondary) }
             else if tour.stages.contains(where: { $0.start.isEmpty || $0.goal.isEmpty }) { Button("Orte suchen") { Task { await shelf.findNames(id) } }.help("Fehlende Start- und Zielorte bei Apple nachschlagen. Dafür gehen gerundete Koordinaten an Apple.") }
             Spacer()
             if !tour.stages.isEmpty {
+                StylePicker(tour: tour) { s in shelf.change(id) { $0.style = s } }.fixedSize()
                 Picker("Maßstab", selection: Binding(get: { tour.scale }, set: { s in shelf.change(id) { $0.scale = s } })) {
                     Text("Automatisch (\(Tour.text(tour.automatic(format))))").tag(Double?.none)
                     Divider()
@@ -302,7 +321,7 @@ struct TourView: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(wide), spacing: gap), count: columns), spacing: gap) {
                     ForEach(tour.stages) { stage in
                         Button { chosen = stage.id; single = true } label: {
-                            StagePhoto(map: StageMap(stage: stage, scale: tour.scale(stage, format), format: format), scale: wide/format.trim.width, store: store).contentShape(Rectangle())
+                            StagePhoto(map: tour.map(stage, format), scale: wide/format.trim.width, store: store).contentShape(Rectangle())
                         }.buttonStyle(.plain).help("Öffnen, um Angaben zu ändern").accessibilityLabel(stage.menuTitle)
                             .contextMenu { bookMenu("Ins Fotobuch einfügen", [stage]); Divider(); Button("Löschen …") { deleting = stage } }
                     }

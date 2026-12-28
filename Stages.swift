@@ -56,6 +56,8 @@ struct Tour: Codable, Equatable, Identifiable, Sendable {
     var name = "", created = Date()
     /// Fester Maßstab, zum Beispiel 250000; nil heißt automatisch.
     var scale: Double?
+    /// Aussehen aller Karten der Tour; nil heißt Gelände.
+    var style: MapStyle?
     /// Kennung der Collection bei komoot, damit ein zweites Laden nur Fehlendes ergänzt.
     var komoot: String?
     var stages = [Stage]()
@@ -76,6 +78,7 @@ struct Tour: Codable, Equatable, Identifiable, Sendable {
     }
     func scale(_ format: BookFormat) -> Double { scale ?? automatic(format) }
     func scale(_ stage: Stage, _ format: BookFormat) -> Double { stage.scale ?? scale(format) }
+    func map(_ stage: Stage, _ format: BookFormat) -> StageMap { StageMap(stage: stage, scale: scale(stage, format), format: format, style: style ?? .terrain) }
     /// Maßstäbe zur Auswahl für eine einzelne Etappe: alle, bei denen sie ganz auf die Seite passt.
     static func choices(_ stage: Stage, _ format: BookFormat) -> [Double] { scales.filter { ($0 <= 2_000_000 && fits(stage, $0, format)) || $0 == stage.scale } }
     static func text(_ scale: Double) -> String { "1:" + StageFacts.whole(scale) }
@@ -319,7 +322,7 @@ enum GPX {
     }
     func map(_ sheet: BookSheet, _ book: BookLayout, _ format: BookFormat) -> StageMap? {
         guard let map = sheet.map, let stage = stage(map.stage), let scale = scale(book, format) else { return nil }
-        return StageMap(stage: stage, scale: stage.scale ?? scale, format: format, spot: map.spot)
+        return StageMap(stage: stage, scale: stage.scale ?? scale, format: format, spot: map.spot, style: tour(of: stage.id)?.style ?? .terrain)
     }
     func maps(_ book: BookLayout) -> [UUID: StageMap] {
         guard let format = BookFormat.find(book.format) else { return [:] }

@@ -139,21 +139,25 @@ actor TileStore {
     private func file(_ k: TileKey) -> URL { folder.appendingPathComponent("\(k.z)/\(k.x)/\(k.y).pbf") }
     private func name(_ k: TileKey) -> NSString { "\(k.z)/\(k.x)/\(k.y)" as NSString }
 
+    /// Woher Höhen kommen: freie Kacheln von Mapzen, abgelegt bei den offenen Daten von Amazon.
+    private static let hills = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+    private func hill(_ k: TileKey) -> URL { folder.appendingPathComponent("Höhen/\(k.z)/\(k.x)/\(k.y).png") }
+
+    func data(_ map: StageMap) async throws -> MapData {
+        let tiles = try await tiles(map.tiles), keys = map.heightTiles
+        guard !keys.isEmpty else { return MapData(tiles: tiles) }
+        try await get(keys.filter { !FileManager.default.fileExists(atPath: hill($0).path) }, hills: true)
+        var raw = [TileKey: Data]()
+        for key in keys { raw[key] = try? Data(contentsOf: hill(key)) }
+        guard raw.count == keys.count, let heights = Heights(raw) else {
+            for (key, data) in raw where Heights.read(data) == nil { try? FileManager.default.removeItem(at: hill(key)) }
+            throw ReviewError("Ein Teil der Karte ist beschädigt. Versuche es noch einmal, dann lädt die App ihn neu.")
+        }
+        return MapData(tiles: tiles, heights: heights)
+    }
     func tiles(_ keys: [TileKey]) async throws -> [TileKey: MapTile] {
         guard keys.count <= Self.limit else { throw ReviewError("Für diese Karte wären zu viele Kartendaten nötig. Wähle einen kleineren Maßstab, also eine größere Zahl hinter dem Doppelpunkt.") }
-        let missing = keys.filter { decoded.object(forKey: name($0)) == nil && !FileManager.default.fileExists(atPath: file($0).path) }
-        if !missing.isEmpty {
-            // Mehrere Karten laden nacheinander, damit es zusammen nie mehr als vier Abfragen sind.
-            let before = turn
-            let job = Task { _ = await before?.value; try Task.checkCancellation(); try await load(missing) }
-            turn = Task { _ = try? await job.value }
-            do { try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() } }
-            catch is CancellationError { throw CancellationError() }
-            catch {
-                try Task.checkCancellation()
-                throw ReviewError("Die Karte konnte nicht geladen werden. Prüfe die Internetverbindung und versuche es noch einmal. Karten, die du schon gesehen hast, brauchen kein Internet.")
-            }
-        }
+        try await get(keys.filter { decoded.object(forKey: name($0)) == nil && !FileManager.default.fileExists(atPath: file($0).path) }, hills: false)
         var result = [TileKey: MapTile]()
         for key in keys {
             try Task.checkCancellation()
@@ -169,16 +173,29 @@ actor TileStore {
         }
         return result
     }
-    private func load(_ keys: [TileKey]) async throws {
-        let keys = keys.filter { !FileManager.default.fileExists(atPath: file($0).path) }
+    private func get(_ missing: [TileKey], hills: Bool) async throws {
+        guard !missing.isEmpty else { return }
+        // Mehrere Karten laden nacheinander, damit es zusammen nie mehr als vier Abfragen sind.
+        let before = turn
+        let job = Task { _ = await before?.value; try Task.checkCancellation(); try await load(missing, hills: hills) }
+        turn = Task { _ = try? await job.value }
+        do { try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() } }
+        catch is CancellationError { throw CancellationError() }
+        catch {
+            try Task.checkCancellation()
+            throw ReviewError("Die Karte konnte nicht geladen werden. Prüfe die Internetverbindung und versuche es noch einmal. Karten, die du schon gesehen hast, brauchen kein Internet.")
+        }
+    }
+    private func load(_ keys: [TileKey], hills: Bool) async throws {
+        let keys = keys.filter { !FileManager.default.fileExists(atPath: (hills ? hill($0) : file($0)).path) }
         guard !keys.isEmpty else { return }
-        if template == nil {
+        if !hills, template == nil {
             struct Index: Decodable { let tiles: [String] }
             let index = try JSONDecoder().decode(Index.self, from: await fetch(URL(string: "https://tiles.openfreemap.org/planet")!))
             guard let found = index.tiles.first, found.hasPrefix("https://tiles.openfreemap.org/") else { throw URLError(.badServerResponse) }
             template = found
         }
-        let template = template!, fetch = fetch
+        let template = hills ? Self.hills : template!, fetch = fetch
         try await withThrowingTaskGroup(of: (TileKey, Data).self) { group in
             var rest = keys[...]
             func next() {
@@ -190,8 +207,8 @@ actor TileStore {
             }
             for _ in 0..<4 { next() }
             while let (key, data) = try await group.next() {
-                _ = try MapTile(data)
-                let target = file(key)
+                if hills { guard Heights.read(data) != nil else { throw URLError(.cannotDecodeContentData) } } else { _ = try MapTile(data) }
+                let target = hills ? hill(key) : file(key)
                 try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: target, options: .atomic)
                 next()

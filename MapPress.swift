@@ -11,11 +11,15 @@ struct BookMap: Codable, Equatable, Sendable {
     var spot: CGPoint?
 }
 
+/// Alles, was zum Zeichnen einer Karte geladen sein muss.
+struct MapData: Sendable { var tiles = [TileKey: MapTile](), heights: Heights? }
+
 struct StageMap: Equatable, Sendable {
     let stage: Stage, scale: Double, format: BookFormat
     var spot: CGPoint?
+    var style = MapStyle.terrain
     /// Alles, wovon der Kartenhintergrund abhängt.
-    var key: String { "\(stage.id)|\(stage.start)|\(stage.goal)|\(scale)|\(format.id)|\(infoFrame)" }
+    var key: String { "\(stage.id)|\(stage.start)|\(stage.goal)|\(scale)|\(format.id)|\(infoFrame)|\(style)" }
 
     // MARK: Lage
     /// Millimeter je Welteinheit.
@@ -96,7 +100,7 @@ struct StageMap: Equatable, Sendable {
 
     // MARK: Zeichnen
     /// `c` rechnet in Millimetern mit Ursprung oben links.
-    func draw(_ c: CGContext, _ tiles: [TileKey: MapTile]) { drawMap(c, tiles); drawInfo(c, at: infoFrame.origin) }
+    func draw(_ c: CGContext, _ data: MapData) { drawMap(c, data); drawInfo(c, at: infoFrame.origin) }
 
     func drawInfo(_ c: CGContext, at origin: CGPoint) {
         let box = CGRect(origin: origin, size: infoSize)
@@ -112,18 +116,16 @@ struct StageMap: Equatable, Sendable {
         c.restoreGState()
     }
 
-    private static func rgb(_ v: Int) -> CGColor { CGColor(srgbRed: Double(v >> 16 & 255)/255, green: Double(v >> 8 & 255)/255, blue: Double(v & 255)/255, alpha: 1) }
-    private static let land = rgb(0xF7F4EC), sea = rgb(0xB5D6E6), deep = rgb(0x8DBBD1)
-
     /// Alles außer dem Infofeld. Namen halten Abstand dazu, damit keiner halb verdeckt ist.
-    func drawMap(_ c: CGContext, _ tiles: [TileKey: MapTile]) {
-        let side = unit/Double(1 << zoom), sorted = tiles.sorted { ($0.key.x, $0.key.y) < ($1.key.x, $1.key.y) }
+    func drawMap(_ c: CGContext, _ data: MapData) {
+        let look = MapLook.of(style), rgb = { (v: Int) in MapLook.rgb(v) }
+        let side = unit/Double(1 << zoom), sorted = data.tiles.sorted { ($0.key.x, $0.key.y) < ($1.key.x, $1.key.y) }
         let placed = sorted.map { key, tile -> (CGAffineTransform, MapTile) in
             let o = point(Double(key.x)/Double(1 << zoom), Double(key.y)/Double(1 << zoom))
             return (CGAffineTransform(a: side, b: 0, c: 0, d: side, tx: o.x, ty: o.y), tile)
         }
         c.saveGState(); c.clip(to: format.page)
-        c.setFillColor(Self.land); c.fill(format.page)
+        c.setFillColor(rgb(look.land)); c.fill(format.page)
         func each(_ layer: String, _ body: (MapTile.Feature) -> Void) {
             for (t, tile) in placed { for f in tile.layers[layer] ?? [] { c.saveGState(); c.concatenate(t); c.addPath(f.path); c.restoreGState(); body(f); c.beginPath() } }
         }
@@ -132,32 +134,25 @@ struct StageMap: Equatable, Sendable {
             c.setLineJoin(.round); c.setLineWidth(max(seam, 0.01))
             each(layer) { f in if f.kind == .area, let color = color(f) { c.setFillColor(color); c.setStrokeColor(color); c.drawPath(using: seam > 0 ? .fillStroke : .fill) } }
         }
-        areas("landcover", seam: 0.12) { f in
-            switch f["class"] {
-            case "wood": return Self.rgb(0xD5E3C3); case "grass": return Self.rgb(0xE6ECD3); case "wetland": return Self.rgb(0xDDE8DC)
-            case "ice": return Self.rgb(0xF3FAFD); case "rock": return Self.rgb(0xE9E6DF); case "sand": return Self.rgb(0xF5EBCB); case "farmland": return Self.rgb(0xF3EFDA)
-            default: return nil
-            }
-        }
-        areas("landuse", seam: 0.12) { ["residential", "commercial", "industrial", "retail", "suburb", "quarter", "neighbourhood"].contains($0["class"]) ? Self.rgb(0xE8E0D6) : nil }
-        areas("aeroway") { _ in Self.rgb(0xDEDBE0) }
+        areas("landcover", seam: 0.12) { look.cover[$0["class"]].map(rgb) }
+        areas("landuse", seam: 0.12) { ["residential", "commercial", "industrial", "retail", "suburb", "quarter", "neighbourhood"].contains($0["class"]) ? rgb(look.built) : nil }
+        if let aero = look.aero { areas("aeroway") { _ in rgb(aero) } }
+        if let heights = data.heights { relief(c, heights, look.contours) }
         each("waterway") { f in
-            guard f.kind == .line, f["brunnel"] != "tunnel" else { return }
-            c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(Self.deep)
+            guard f.kind == .line, f["brunnel"] != "tunnel", !look.calm || f["class"] == "river" else { return }
+            c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(rgb(look.river))
             c.setLineWidth(f["class"] == "river" ? 0.3 : 0.12); c.strokePath()
         }
-        areas("water", seam: 0.06) { _ in Self.sea }
+        areas("water", seam: 0.06) { _ in rgb(look.sea) }
+        if let shore = look.shore { coast(c, placed, rgb(shore)) }
 
         // Erst alle Ränder, dann alle Füllungen, sonst schneiden sich Straßen an Kreuzungen.
         struct Road { let classes: Set<String>, width: Double, edge: Double, fill: CGColor, rim: CGColor }
-        let fine = zoom >= 11
+        let fine = zoom >= 11 && !look.calm
+        func road(_ classes: Set<String>, _ width: Double, _ edge: Double, _ color: (Int, Int)) -> Road { Road(classes: classes, width: look.calm ? width*0.6 : width, edge: look.calm ? 0 : edge, fill: rgb(color.0), rim: rgb(color.1)) }
         let roads = [
-            Road(classes: ["path", "track"], width: fine ? 0.1 : 0, edge: 0, fill: Self.rgb(0xCFC4AE), rim: Self.rgb(0xCFC4AE)),
-            Road(classes: ["minor", "service", "busway"], width: fine ? 0.22 : 0.14, edge: 0.08, fill: Self.rgb(0xFFFFFF), rim: Self.rgb(0xCBC3B5)),
-            Road(classes: ["tertiary"], width: 0.38, edge: 0.1, fill: Self.rgb(0xFFFFFF), rim: Self.rgb(0xB9AF9E)),
-            Road(classes: ["secondary"], width: 0.5, edge: 0.1, fill: Self.rgb(0xFDF1B8), rim: Self.rgb(0xC2AE74)),
-            Road(classes: ["primary"], width: 0.62, edge: 0.12, fill: Self.rgb(0xFBDD94), rim: Self.rgb(0xC29A52)),
-            Road(classes: ["trunk", "motorway"], width: 0.8, edge: 0.13, fill: Self.rgb(0xF6BE7E), rim: Self.rgb(0xBC7F42)),
+            road(["path", "track"], fine ? 0.1 : 0, 0, (look.path, look.path)), road(["minor", "service", "busway"], look.calm ? 0 : fine ? 0.22 : 0.14, 0.08, look.minor),
+            road(["tertiary"], 0.38, 0.1, look.tertiary), road(["secondary"], 0.5, 0.1, look.secondary), road(["primary"], 0.62, 0.12, look.primary), road(["trunk", "motorway"], 0.8, 0.13, look.trunk),
         ]
         func strokes(_ classes: Set<String>, _ width: Double, _ color: CGColor, tunnel: Bool, dash: [CGFloat] = []) {
             each("transportation") { f in
@@ -169,11 +164,11 @@ struct StageMap: Equatable, Sendable {
         for road in roads where road.width > 0 { strokes(road.classes, road.width, road.rim, tunnel: true, dash: [0.7, 0.5]) }
         for road in roads where road.edge > 0 { strokes(road.classes, road.width + 2*road.edge, road.rim, tunnel: false) }
         for road in roads where road.width > 0 { strokes(road.classes, road.width, road.fill, tunnel: false) }
-        strokes(["rail"], 0.22, Self.rgb(0x8F8A88), tunnel: false); strokes(["rail"], 0.18, Self.rgb(0xB8B3B0), tunnel: true, dash: [0.6, 0.6])
-        strokes(["ferry"], 0.2, Self.rgb(0x5E93B0), tunnel: false, dash: [1.2, 0.8])
+        strokes(["rail"], 0.22, rgb(look.rail), tunnel: false); strokes(["rail"], 0.18, MapLook.rgb(look.rail, 0.6), tunnel: true, dash: [0.6, 0.6])
+        strokes(["ferry"], 0.2, rgb(look.river), tunnel: false, dash: [1.2, 0.8])
         each("boundary") { f in
             guard f.kind == .line, f["admin_level"] == "2", f["maritime"] != "1" else { return }
-            c.setLineCap(.butt); c.setLineDash(phase: 0, lengths: [2.2, 0.8, 0.5, 0.8]); c.setLineWidth(0.4); c.setStrokeColor(Self.rgb(0x9A7FA0)); c.strokePath()
+            c.setLineCap(.butt); c.setLineDash(phase: 0, lengths: [2.2, 0.8, 0.5, 0.8]); c.setLineWidth(0.4); c.setStrokeColor(rgb(look.border)); c.strokePath()
         }
         c.setLineDash(phase: 0, lengths: [])
 
@@ -191,16 +186,58 @@ struct StageMap: Equatable, Sendable {
                 marks.append(dot.insetBy(dx: -1, dy: -1))
             }
         }
-        labels(c, placed, route, marks)
+        labels(c, placed, route, marks, look)
         drawFoot(c)
         c.restoreGState()
+    }
+
+    // MARK: Gelände
+    /// Stufe der Höhendaten: etwa ein Punkt je 0,2 mm auf dem Papier.
+    var heightZoom: Int { min(14, max(5, Int(log2(unit/(256*0.2)).rounded()))) }
+    var heightTiles: [TileKey] {
+        guard style.hilly else { return [] }
+        let n = 1 << heightZoom, side = unit/Double(n), o = point(0, 0), p = format.page
+        func range(_ from: Double, _ to: Double) -> ClosedRange<Int> { let a = min(n - 1, max(0, Int((from/side).rounded(.down)))); return a...min(n - 1, max(a, Int((to/side).rounded(.down)))) }
+        let xs = range(p.minX - o.x, p.maxX - o.x), ys = range(p.minY - o.y, p.maxY - o.y)
+        return xs.flatMap { x in ys.map { TileKey(z: heightZoom, x: x, y: $0) } }
+    }
+    private func relief(_ c: CGContext, _ heights: Heights, _ contours: Int?) {
+        let n = Double(1 << heights.zoom), o = point(Double(heights.x0)/n, Double(heights.y0)/n), dot = unit/n/256, cell = stage.box.meters/n/256
+        let rect = CGRect(x: o.x, y: o.y, width: Double(heights.w)*dot, height: Double(heights.h)*dot)
+        // Flache Maßstäbe überhöhen, sonst sieht man aus großer Entfernung keine Berge.
+        let boost = min(3.2, max(1.3, pow(scale/25_000, 0.33)*1.3))
+        if let shade = heights.smoothed(1).shade(cell: cell, boost: boost, dark: 0x3E4A5C, light: 0xFFFDF2) {
+            c.saveGState(); c.interpolationQuality = .high; c.translateBy(x: rect.minX, y: rect.maxY); c.scaleBy(x: 1, y: -1); c.draw(shade, in: CGRect(origin: .zero, size: rect.size)); c.restoreGState()
+        }
+        if let color = contours, scale <= 100_000 {
+            let (thin, bold) = heights.smoothed(2).lines(scale <= 30_000 ? 20 : scale <= 60_000 ? 40 : 100)
+            for (path, width, alpha) in [(thin, 0.09, 0.55), (bold, 0.18, 0.7)] {
+                c.saveGState(); c.translateBy(x: rect.minX, y: rect.minY); c.scaleBy(x: dot, y: dot); c.addPath(path); c.restoreGState()
+                c.setLineWidth(width); c.setLineCap(.round); c.setStrokeColor(MapLook.rgb(color, alpha)); c.strokePath()
+            }
+        }
+    }
+    /// Dunkler Saum innen am Ufer, wie mit dem Pinsel gezogen.
+    private func coast(_ c: CGContext, _ placed: [(CGAffineTransform, MapTile)], _ color: CGColor) {
+        let k = 8.0, w = Int(format.width*k), h = Int(format.height*k), gray = CGColorSpaceCreateDeviceGray()
+        guard let m = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: gray, bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+        m.setFillColor(gray: 0, alpha: 1); m.fill(CGRect(x: 0, y: 0, width: w, height: h)); m.translateBy(x: 0, y: Double(h)); m.scaleBy(x: k, y: -k)
+        m.setFillColor(gray: 1, alpha: 1); m.setStrokeColor(gray: 1, alpha: 1); m.setLineWidth(0.06)
+        for (t, tile) in placed { for f in tile.layers["water"] ?? [] where f.kind == .area { m.saveGState(); m.concatenate(t); m.addPath(f.path); m.restoreGState(); m.drawPath(using: .fillStroke) } }
+        guard let water = m.makeImage() else { return }
+        let ci = CIImage(cgImage: water), soft = ci.clampedToExtent().applyingGaussianBlur(sigma: 0.55*k).cropped(to: ci.extent)
+        // Wasser × (1 − weich): am Ufer hell, zur Mitte hin null.
+        let rim = soft.applyingFilter("CIColorInvert").applyingFilter("CIMultiplyCompositing", parameters: ["inputBackgroundImage": ci])
+        guard let mask = CIContext(options: [.workingColorSpace: NSNull()]).createCGImage(rim, from: ci.extent, format: .L8, colorSpace: gray) else { return }
+        c.saveGState(); c.translateBy(x: 0, y: format.height); c.scaleBy(x: 1, y: -1); let r = CGRect(x: 0, y: 0, width: format.width, height: format.height)
+        c.clip(to: r, mask: mask); c.setFillColor(color); c.fill(r); c.restoreGState()
     }
 
     // MARK: Namen
     private struct Label { let text: String, size: Double, weight: NSFont.Weight, italic: Bool, color: NSColor, at: CGPoint, order: Double, dot: Bool; var end = false }
 
-    private func labels(_ c: CGContext, _ placed: [(CGAffineTransform, MapTile)], _ route: CGPath, _ marks: [CGRect]) {
-        let area = format.trim.insetBy(dx: 3, dy: 3), brown = NSColor(srgbRed: 0.42, green: 0.33, blue: 0.24, alpha: 1), blue = NSColor(srgbRed: 0.16, green: 0.42, blue: 0.56, alpha: 1)
+    private func labels(_ c: CGContext, _ placed: [(CGAffineTransform, MapTile)], _ route: CGPath, _ marks: [CGRect], _ look: MapLook) {
+        let area = format.trim.insetBy(dx: 3, dy: 3), brown = NSColor(srgbRed: 0.42, green: 0.33, blue: 0.24, alpha: 1), blue = MapLook.ns(look.water), ink = MapLook.ns(look.ink), halo = MapLook.ns(look.halo)
         // Orte nah an der Strecke sind wichtiger als gleich große weiter weg.
         let near = route.copy(strokingWithWidth: 12, lineCap: .round, lineJoin: .round, miterLimit: 1)
         var all = [Label]()
@@ -208,7 +245,7 @@ struct StageMap: Equatable, Sendable {
         for (spot, name) in [(stage.first, stage.start), (stage.last, stage.goal)] {
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let spot, !name.isEmpty, !all.contains(where: { $0.text == name }) else { continue }
-            all.append(Label(text: name, size: 12, weight: .bold, italic: false, color: Self.ink, at: point(WorldBox.x(spot.longitude), WorldBox.y(spot.latitude)), order: -20, dot: true, end: true))
+            all.append(Label(text: name, size: 12, weight: .bold, italic: false, color: ink, at: point(WorldBox.x(spot.longitude), WorldBox.y(spot.latitude)), order: -20, dot: true, end: true))
         }
         for (t, tile) in placed {
             func add(_ layer: String, _ make: (MapTile.Feature, String, CGPoint) -> Label?) {
@@ -219,13 +256,13 @@ struct StageMap: Equatable, Sendable {
             }
             add("place") { f, name, p in
                 let styles: [String: (Double, NSFont.Weight, Double)] = ["city": (14, .bold, 0), "town": (11, .semibold, 10), "village": (9, .medium, 20), "suburb": (7.5, .regular, 45), "hamlet": (7.5, .regular, 40), "island": (8, .regular, 35)]
-                guard let (size, weight, order) = styles[f["class"]] else { return nil }
+                guard let (size, weight, order) = styles[f["class"]], !look.calm || order < 25 else { return nil }
                 let small = f["class"] == "hamlet" || f["class"] == "suburb" || f["class"] == "island"
-                return Label(text: name, size: size, weight: weight, italic: f["class"] == "island", color: Self.ink, at: p, order: order + Double(min(f.rank, 30))/10 - (near.contains(p) ? 15 : 0), dot: !small || f["class"] == "hamlet")
+                return Label(text: name, size: size, weight: weight, italic: f["class"] == "island", color: ink, at: p, order: order + Double(min(f.rank, 30))/10 - (near.contains(p) ? 15 : 0), dot: !small || f["class"] == "hamlet")
             }
-            add("water_name") { f, name, p in Label(text: name, size: f["class"] == "ocean" || f["class"] == "sea" ? 11 : 7.5, weight: .regular, italic: true, color: blue, at: p, order: 30, dot: false) }
+            add("water_name") { f, name, p in look.calm && f["class"] == "lake" && !near.contains(p) ? nil : Label(text: name, size: f["class"] == "ocean" || f["class"] == "sea" ? 11 : 7.5, weight: .regular, italic: true, color: blue, at: p, order: 30, dot: false) }
             add("mountain_peak") { f, name, p in
-                guard f["class"] == "peak" || f["class"] == "volcano" else { return nil }
+                guard !look.calm, f["class"] == "peak" || f["class"] == "volcano" else { return nil }
                 return Label(text: "▲ " + name + (Double(f["ele"]).map { " " + StageFacts.whole($0) } ?? ""), size: 6.5, weight: .regular, italic: false, color: brown, at: p, order: 50 + Double(min(f.rank, 30))/10, dot: false)
             }
         }
@@ -255,18 +292,18 @@ struct StageMap: Equatable, Sendable {
             let covered = marks.contains { $0.contains(l.at) }
             if l.dot, !l.end, !covered {
                 let r = l.size > 10 ? 0.65 : 0.45, dot = CGRect(x: l.at.x - r, y: l.at.y - r, width: 2*r, height: 2*r)
-                c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fillEllipse(in: dot.insetBy(dx: -0.25, dy: -0.25)); c.setFillColor(Self.ink.cgColor); c.fillEllipse(in: dot)
+                c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fillEllipse(in: dot.insetBy(dx: -0.25, dy: -0.25)); c.setFillColor(ink.cgColor); c.fillEllipse(in: dot)
                 taken.append(dot.insetBy(dx: -0.4, dy: -0.4))
             }
-            write(c, l.text, font, l.color, p, halo: true)
+            write(c, l.text, font, l.color, p, halo: halo)
         }
     }
-    private func write(_ c: CGContext, _ text: String, _ font: NSFont, _ color: NSColor, _ p: CGPoint, halo: Bool) {
+    private func write(_ c: CGContext, _ text: String, _ font: NSFont, _ color: NSColor, _ p: CGPoint, halo: NSColor? = nil) {
         c.saveGState(); c.translateBy(x: p.x, y: p.y); c.scaleBy(x: Self.mm, y: -Self.mm); c.textMatrix = .identity
-        if halo {
+        if let halo {
             // Heller Rand, damit der Name auch über Straßen lesbar bleibt.
             c.setLineJoin(.round); c.textPosition = .zero
-            let style: [NSAttributedString.Key: Any] = [.font: font, .strokeWidth: 260/font.pointSize, .strokeColor: NSColor(white: 1, alpha: 0.9)]
+            let style: [NSAttributedString.Key: Any] = [.font: font, .strokeWidth: 260/font.pointSize, .strokeColor: halo.withAlphaComponent(0.9)]
             CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: style)), c)
         }
         c.textPosition = .zero; CTLineDraw(CTLineCreateWithAttributedString(Self.string(text, font, color)), c)
@@ -274,14 +311,14 @@ struct StageMap: Equatable, Sendable {
     }
 
     // MARK: Maßstab und Quelle
-    static let credit = "© OpenMapTiles  © OpenStreetMap-Mitwirkende · openstreetmap.org/copyright"
+    var credit: String { "© OpenMapTiles  © OpenStreetMap-Mitwirkende · openstreetmap.org/copyright" + (style.hilly ? " · Höhen: Mapzen, © Kartverket, Copernicus (EU-DEM), USGS" : "") }
     /// Länge des Maßstabsbalkens in Kilometern, rund und zwischen 2 und 5 cm lang.
     var bar: Double { [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].last { $0*1_000_000/scale <= 50 } ?? 0.5 }
     private var footY: Double { format.trim.maxY - 5 }
     private static func wide(_ s: String, _ f: NSFont) -> Double { CTLineGetTypographicBounds(CTLineCreateWithAttributedString(string(s, f, .black)), nil, nil, nil)*mm }
     private var footParts: (String, Double, Double) {
         let km = bar < 1 ? "500 m" : "\(Int(bar)) km", text = km + "  ·  Maßstab " + Tour.text(scale)
-        return (text, Self.wide(text, Self.font(7, .medium)), Self.wide(Self.credit, Self.font(5.5, .regular)))
+        return (text, Self.wide(text, Self.font(7, .medium)), Self.wide(credit, Self.font(5.5, .regular)))
     }
     private var feet: [CGRect] {
         let (_, a, b) = footParts, t = format.trim
@@ -292,16 +329,16 @@ struct StageMap: Equatable, Sendable {
         for f in feet { c.setFillColor(CGColor(gray: 1, alpha: 0.75)); c.addPath(CGPath(roundedRect: f, cornerWidth: 0.8, cornerHeight: 0.8, transform: nil)); c.fillPath() }
         c.setStrokeColor(Self.ink.cgColor); c.setLineWidth(0.35); c.setLineCap(.butt); c.setLineJoin(.miter)
         c.move(to: CGPoint(x: x, y: footY - 1.8)); c.addLine(to: CGPoint(x: x, y: footY)); c.addLine(to: CGPoint(x: x + long, y: footY)); c.addLine(to: CGPoint(x: x + long, y: footY - 1.8)); c.strokePath()
-        write(c, text, Self.font(7, .medium), Self.ink, CGPoint(x: x + long + 1.5, y: footY), halo: false)
-        write(c, Self.credit, Self.font(5.5, .regular), Self.ink, CGPoint(x: t.maxX - 6 - wide, y: footY), halo: false)
+        write(c, text, Self.font(7, .medium), Self.ink, CGPoint(x: x + long + 1.5, y: footY))
+        write(c, credit, Self.font(5.5, .regular), Self.ink, CGPoint(x: t.maxX - 6 - wide, y: footY))
     }
 
     /// Fertiges Bild der ganzen Druckfläche. `info: false` lässt das Infofeld weg, damit es sich in der Vorschau verschieben lässt.
-    func image(_ tiles: [TileKey: MapTile], width: Int, info: Bool = true) -> CGImage? {
+    func image(_ data: MapData, width: Int, info: Bool = true) -> CGImage? {
         let k = Double(width)/format.width, height = Int((format.height*k).rounded())
         guard let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         c.translateBy(x: 0, y: Double(height)); c.scaleBy(x: k, y: -Double(height)/format.height)
-        if info { draw(c, tiles) } else { drawMap(c, tiles) }
+        if info { draw(c, data) } else { drawMap(c, data) }
         return c.makeImage()
     }
 }
@@ -338,12 +375,12 @@ extension BookSheet {
 
 /// Karte samt geladener Kartendaten, bereit zum Drucken.
 struct PreparedMap: Sendable {
-    let map: StageMap, tiles: [TileKey: MapTile]
+    let map: StageMap, data: MapData
     static func all(_ book: BookLayout, _ maps: [UUID: StageMap], store: TileStore = .shared) async throws -> [UUID: PreparedMap] {
         var result = [UUID: PreparedMap]()
         for (i, page) in book.pages.enumerated() where page.map != nil {
             guard let map = maps[page.id] else { throw ReviewError("Die Etappe zur Karte auf Seite \(i + 1) gibt es nicht mehr, deshalb wurden keine Buchseiten erstellt. Entferne die Seite aus dem Fotobuch.") }
-            result[page.id] = PreparedMap(map: map, tiles: try await store.tiles(map.tiles))
+            result[page.id] = PreparedMap(map: map, data: try await store.data(map))
         }
         return result
     }

@@ -383,7 +383,7 @@ enum BookPrint {
 
     static func render(_ page: BookSheet, format: BookFormat, captions: Bool, countries: [String]? = nil, edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil) throws -> CGImage {
         if page.map != nil {
-            guard let image = map?.map.image(map!.tiles, width: Int((format.width*dpi/25.4).rounded())) else { throw ReviewError("Eine Karte konnte nicht gezeichnet werden.") }
+            guard let image = map?.map.image(map!.data, width: Int((format.width*dpi/25.4).rounded())) else { throw ReviewError("Eine Karte konnte nicht gezeichnet werden.") }
             return image
         }
         let photos = page.photos.map { p in p.map { ($0, BookPhoto.url($0.file)) } }
