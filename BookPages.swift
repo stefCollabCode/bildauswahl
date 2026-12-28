@@ -39,7 +39,7 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
     /// `whole` zeigt Bilder unbeschnitten, `margin` lässt einen weißen Rand, `bleed` geht bis über die Schnittkante.
     enum Style: Sendable { case whole, margin, bleed }
     let id: String, name: String, style: Style
-    /// Anteile der Fläche; bei `whole` zählt nur die Anzahl.
+    /// Anteile der Fläche; bei `whole` mit mehreren Fotos zählt nur die Anzahl.
     let cells: [CGRect]
     var count: Int { cells.count }
 
@@ -47,11 +47,14 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
     private static func t(_ id: String, _ name: String, _ style: Style, _ cells: [[Double]]) -> BookTemplate {
         .init(id: id, name: name, style: style, cells: cells.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) })
     }
+    /// Bei A4 quer 12 × 8 cm, so groß wie das Foto auf der Rückseite des Covers.
+    private static let small = [[0.5 - 60.0/243, 0.5 - 40.0/181, 120.0/243, 80.0/181]]
     private static let one = [[0.0, 0, 1, 1]], beside = [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]], third = 1.0/3
     private static let left3 = [[0, 0, 2*third, 1], [2*third, 0, third, 0.5], [2*third, 0.5, third, 0.5]]
     private static let quad = [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]]
     static let all = [
         t("voll1", "Randlos", .bleed, one), t("rand1", "Mit Rand", .margin, one), t("ganz1", "Unbeschnitten", .whole, one),
+        t("mitte1", "Klein in der Mitte", .whole, small),
         t("voll2", "Zwei randlos", .bleed, beside), t("rand2", "Zwei nebeneinander", .margin, beside),
         t("rand2u", "Zwei übereinander", .margin, [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]]),
         t("rand2g", "Groß und schmal", .margin, [[0, 0, 0.64, 1], [0.64, 0, 0.36, 1]]), t("ganz2", "Zwei unbeschnitten", .whole, beside),
@@ -66,7 +69,13 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
 
     /// Die Bildfelder auf der Seite. `aspects` ist Breite durch Höhe je Bild, leere Felder zählen als 3:2.
     func frames(_ format: BookFormat, aspects: [Double?], captions: Bool) -> [CGRect] {
-        if style == .whole { return Self.whole((0..<count).map { ($0 < aspects.count ? aspects[$0] : nil) ?? 1.5 }, in: format.inner, foot: captions ? Self.caption : 0) }
+        if style == .whole {
+            let foot = captions ? Self.caption : 0
+            var room = format.inner
+            // Der Ortsname steht unter dem kleinen Foto, ohne es zu verschieben oder zu verkleinern.
+            if count == 1, cells[0].width < 0.999 { room = CGRect(x: room.minX + cells[0].minX*room.width, y: room.minY + cells[0].minY*room.height, width: cells[0].width*room.width, height: cells[0].height*room.height + foot) }
+            return Self.whole((0..<count).map { ($0 < aspects.count ? aspects[$0] : nil) ?? 1.5 }, in: room, foot: foot)
+        }
         let area = style == .bleed ? format.page : format.inner
         let half = (style == .bleed ? Self.bleedGap : Self.gap)/2, foot = style == .margin && captions ? Self.caption : 0
         return cells.map { cell in
