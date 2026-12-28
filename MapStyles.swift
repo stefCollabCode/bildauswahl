@@ -15,7 +15,7 @@ struct MapLook: Sendable {
     var land = 0xF1EDDF, sea = 0xA9CFE2, river = 0x7FB2CC
     var cover = ["wood": 0xC5D9AE, "grass": 0xDDE6C2, "wetland": 0xD3E1D2, "ice": 0xF4FAFD, "rock": 0xE2DDD2, "sand": 0xF2E6C0, "farmland": 0xEFEACF]
     var built = 0xE8E0D6, aero: Int? = 0xDEDBE0
-    var path = 0xCFC4AE, minor = (0xFFFFFF, 0xCBC3B5), tertiary = (0xFFFFFF, 0xB9AF9E), secondary = (0xFDF1B8, 0xC2AE74), primary = (0xFBDD94, 0xC29A52), trunk = (0xF6BE7E, 0xBC7F42)
+    var path = 0xCFC4AE, minor = (0xFFFFFF, 0xCBC3B5), tertiary = (0xFFFFFF, 0xBDB5A8), secondary = (0xFFFFFF, 0xB3ACA0), primary = (0xFFFFFF, 0xA69F94), trunk = (0xFFFFFF, 0x958E84)
     var rail = 0x8F8A88, border = 0x9A7FA0, ink = 0x212930, water = 0x296B8F, halo = 0xFFFFFF
     /// Saum am Ufer und Höhenlinien; nil lässt sie weg.
     var shore: Int? = 0x5E9DBE, contours: Int? = 0xA9835A

@@ -234,7 +234,11 @@ struct StageMap: Equatable, Sendable {
     }
 
     // MARK: Namen
-    private struct Label { let text: String, size: Double, weight: NSFont.Weight, italic: Bool, color: NSColor, at: CGPoint, order: Double, dot: Bool; var end = false }
+    private struct Label { let text: String, size: Double, weight: NSFont.Weight, italic: Bool, color: NSColor, at: CGPoint, order: Double, dot: Bool; var end = false, water = false, small = false }
+    /// Je kleiner der Maßstab, desto weniger Namen: `air` ist der Abstand in Millimetern, `big` lässt Weiler, Ortsteile und Inseln abseits der Strecke weg.
+    private var thinning: (air: Double, peaks: Int, waters: Int, big: Bool) {
+        scale <= 60_000 ? (8, 10, 10, false) : scale <= 125_000 ? (16, 8, 7, true) : scale <= 250_000 ? (22, 6, 5, true) : (28, 5, 4, true)
+    }
 
     private func labels(_ c: CGContext, _ placed: [(CGAffineTransform, MapTile)], _ route: CGPath, _ marks: [CGRect], _ look: MapLook) {
         let area = format.trim.insetBy(dx: 3, dy: 3), brown = NSColor(srgbRed: 0.42, green: 0.33, blue: 0.24, alpha: 1), blue = MapLook.ns(look.water), ink = MapLook.ns(look.ink), halo = MapLook.ns(look.halo)
@@ -258,20 +262,27 @@ struct StageMap: Equatable, Sendable {
                 let styles: [String: (Double, NSFont.Weight, Double)] = ["city": (14, .bold, 0), "town": (11, .semibold, 10), "village": (9, .medium, 20), "suburb": (7.5, .regular, 45), "hamlet": (7.5, .regular, 40), "island": (8, .regular, 35)]
                 guard let (size, weight, order) = styles[f["class"]], !look.calm || order < 25 else { return nil }
                 let small = f["class"] == "hamlet" || f["class"] == "suburb" || f["class"] == "island"
-                return Label(text: name, size: size, weight: weight, italic: f["class"] == "island", color: ink, at: p, order: order + Double(min(f.rank, 30))/10 - (near.contains(p) ? 15 : 0), dot: !small || f["class"] == "hamlet")
+                return Label(text: name, size: size, weight: weight, italic: f["class"] == "island", color: ink, at: p, order: order + Double(min(f.rank, 30))/10 - (near.contains(p) ? 15 : 0), dot: !small || f["class"] == "hamlet", small: small)
             }
-            add("water_name") { f, name, p in look.calm && f["class"] == "lake" && !near.contains(p) ? nil : Label(text: name, size: f["class"] == "ocean" || f["class"] == "sea" ? 11 : 7.5, weight: .regular, italic: true, color: blue, at: p, order: 30, dot: false) }
+            add("water_name") { f, name, p in look.calm && f["class"] == "lake" && !near.contains(p) ? nil : Label(text: name, size: f["class"] == "ocean" || f["class"] == "sea" ? 11 : 7.5, weight: .regular, italic: true, color: blue, at: p, order: 30, dot: false, water: true) }
             add("mountain_peak") { f, name, p in
                 guard !look.calm, f["class"] == "peak" || f["class"] == "volcano" else { return nil }
                 return Label(text: "▲ " + name + (Double(f["ele"]).map { " " + StageFacts.whole($0) } ?? ""), size: 6.5, weight: .regular, italic: false, color: brown, at: p, order: 50 + Double(min(f.rank, 30))/10, dot: false)
             }
         }
         all.sort { ($0.order, $0.text, $0.at.x) < ($1.order, $1.text, $1.at.x) }
-        var taken = marks + [infoFrame.insetBy(dx: -1.5, dy: -1.5)] + feet, ends = [CGRect](), seen = [String: [CGPoint]](), quiet = 0
+        var taken = marks + [infoFrame.insetBy(dx: -1.5, dy: -1.5)] + feet, ends = [CGRect](), seen = [String: [CGPoint]](), quiet = 0, waters = 0, set = [CGPoint]()
+        let few = thinning
         for l in all {
             // Dieselbe Stelle steckt oft in zwei benachbarten Kacheln.
             if seen[l.text]?.contains(where: { hypot($0.x - l.at.x, $0.y - l.at.y) < 40 }) == true { continue }
-            if l.order >= 50 { if quiet >= 14 { continue } }
+            if l.order >= 50, quiet >= few.peaks { continue }
+            if l.water, waters >= few.waters { continue }
+            // Orte an der Strecke dürfen dichter stehen als die übrigen.
+            let close = near.contains(l.at)
+            if !l.end, !close, few.big && l.small { continue }
+            let air = close ? few.air*0.4 : few.air
+            if !l.end, set.contains(where: { hypot($0.x - l.at.x, $0.y - l.at.y) < air }) { continue }
             let font = Self.font(l.size, l.weight, italic: l.italic)
             let line = CTLineCreateWithAttributedString(Self.string(l.text, font, l.color))
             let w = CTLineGetTypographicBounds(line, nil, nil, nil)*Self.mm, up = Double(font.capHeight)*Self.mm, h = l.size*Self.mm*1.05, gap = l.end ? 3.4 : l.dot ? 1.3 : 0
@@ -287,7 +298,7 @@ struct StageMap: Equatable, Sendable {
             let free = options.filter { p in let b = box(p); return area.contains(b) && !taken.contains { $0.intersects(b) } }
             // Lieber neben der Strecke als darauf.
             guard let p = free.first(where: { !route.crosses(box($0)) }) ?? (l.order < 25 ? free.first : nil) ?? (l.end ? options.first { let b = box($0); return area.contains(b) && !ends.contains { $0.intersects(b) } } : nil) else { continue }
-            if l.order >= 50 { quiet += 1 }
+            if l.order >= 50 { quiet += 1 }; if l.water { waters += 1 }; set.append(l.at)
             seen[l.text, default: []].append(l.at); taken.append(box(p)); if l.end { ends.append(box(p)) }
             let covered = marks.contains { $0.contains(l.at) }
             if l.dot, !l.end, !covered {
