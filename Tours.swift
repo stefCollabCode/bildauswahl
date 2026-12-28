@@ -115,7 +115,7 @@ struct MapPanel: View {
                 Button("Automatisch") { design.moveInfo(sheet.id, nil) }.disabled(sheet.map?.spot == nil).help("Die Ecke, in der am wenigsten Strecke verdeckt ist")
             }.controlSize(.small)
             Divider()
-            LabeledContent("Maßstab", value: Tour.text(map.scale))
+            StageScale(stage: map.stage, common: tours.scale(design.book, design.format) ?? map.scale, format: design.format) { s in tours.change(stage: map.stage.id) { $0.scale = s } }
             Text("Er gilt für alle Karten in diesem Fotobuch.").font(.caption).foregroundStyle(.secondary)
             if !Tour.fits(map.stage, map.scale, design.format) { TooBig() }
             Button("Angaben und Maßstab ändern …") { design.openTour(tour.id) }
@@ -125,6 +125,17 @@ struct MapPanel: View {
     }
     private func corner(_ map: StageMap, _ c: StageMap.Corner, _ icon: String, _ name: String) -> some View {
         Button { design.moveInfo(sheet.id, map.corner(c)) } label: { Image(systemName: icon) }.help(name).accessibilityLabel("Infofeld " + name.lowercased())
+    }
+}
+/// Auswahl des Maßstabs für eine einzelne Etappe.
+struct StageScale: View {
+    let stage: Stage, common: Double, format: BookFormat, set: (Double?) -> Void
+    var body: some View {
+        Picker("Maßstab", selection: Binding(get: { stage.scale }, set: set)) {
+            Text("Wie die Tour (\(Tour.text(common)))").tag(Double?.none)
+            Divider()
+            ForEach(Tour.choices(stage, format), id: \.self) { Text(Tour.text($0)).tag(Double?.some($0)) }
+        }.pickerStyle(.menu).help("Nur für diese Etappe. Je kleiner die Zahl hinter dem Doppelpunkt, desto größer ist die Strecke zu sehen.")
     }
 }
 private struct TooBig: View {
@@ -214,7 +225,7 @@ struct TourView: View {
                     HStack(spacing: 0) {
                         list(tour).frame(width: 250); Divider()
                         if let stage = tour.stages.first(where: { $0.id == chosen }) ?? tour.stages.first {
-                            let map = StageMap(stage: stage, scale: tour.scale(format), format: format)
+                            let map = StageMap(stage: stage, scale: tour.scale(stage, format), format: format)
                             preview(map); Divider()
                             details(tour, stage, map).frame(width: 260).id(stage.id)
                         }
@@ -265,7 +276,7 @@ struct TourView: View {
                     Text("Automatisch (\(Tour.text(tour.automatic(format))))").tag(Double?.none)
                     Divider()
                     ForEach(Tour.scales, id: \.self) { Text(Tour.text($0)).tag(Double?.some($0)) }
-                }.fixedSize().help("Gilt für alle Karten dieser Tour. Automatisch heißt: so genau wie möglich, ohne dass eine Etappe über die Seite hinausragt.")
+                }.fixedSize().help("Gilt für alle Karten dieser Tour, außer für Etappen mit eigenem Maßstab. Automatisch heißt: so genau wie möglich, ohne dass eine Etappe über die Seite hinausragt.")
                 bookMenu(tour.stages.count == 1 ? "Karte ins Fotobuch" : "Alle \(tour.stages.count) ins Fotobuch", tour.stages).fixedSize()
             }
         }.lineLimit(1).padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
@@ -291,7 +302,7 @@ struct TourView: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(wide), spacing: gap), count: columns), spacing: gap) {
                     ForEach(tour.stages) { stage in
                         Button { chosen = stage.id; single = true } label: {
-                            StagePhoto(map: StageMap(stage: stage, scale: tour.scale(format), format: format), scale: wide/format.trim.width, store: store).contentShape(Rectangle())
+                            StagePhoto(map: StageMap(stage: stage, scale: tour.scale(stage, format), format: format), scale: wide/format.trim.width, store: store).contentShape(Rectangle())
                         }.buttonStyle(.plain).help("Öffnen, um Angaben zu ändern").accessibilityLabel(stage.menuTitle)
                             .contextMenu { bookMenu("Ins Fotobuch einfügen", [stage]); Divider(); Button("Löschen …") { deleting = stage } }
                     }
@@ -306,7 +317,7 @@ struct TourView: View {
                     HStack {
                         Text("Etappe \(stage.number)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         Spacer()
-                        if !Tour.fits(stage, tour.scale(format), format) { Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.multicolor).font(.caption).help("Passt bei diesem Maßstab nicht ganz auf die Seite") }
+                        if !Tour.fits(stage, tour.scale(stage, format), format) { Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.multicolor).font(.caption).help("Passt bei diesem Maßstab nicht ganz auf die Seite") }
                     }
                     Text(stage.title.isEmpty ? "Ohne Ortsnamen" : stage.title).fontWeight(.medium).lineLimit(2)
                     Text(StageMap.values(stage.facts).joined(separator: "  ")).font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -340,6 +351,9 @@ struct TourView: View {
                 Button(stage.komoot == nil ? "Werte aus der Datei" : "Werte von komoot") { change { $0.facts = $0.measured } }.disabled(stage.facts == stage.measured).help("Eigene Korrekturen bei km, Höhenmetern und Fahrzeit zurücknehmen")
                 Text(stage.komoot == nil ? "Die Werte sind aus der GPX-Datei berechnet, die Fahrzeit ohne Pausen. komoot rechnet etwas anders. Vergleiche sie deshalb kurz und trage bei Bedarf die Zahlen von komoot ein." : "Die Werte stammen von komoot, die Fahrzeit ohne Pausen.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Divider()
+                Text("Karte").font(.headline)
+                StageScale(stage: stage, common: tour.scale(format), format: format) { s in change { $0.scale = s } }
+                if stage.scale != nil { Text("Diese Karte hat einen eigenen Maßstab. Er steht unten links auf der Karte.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 if !Tour.fits(stage, map.scale, format) { TooBig() }
                 bookMenu("Diese Karte ins Fotobuch", [stage])
                 Text("Dort lässt sich das Infofeld mit der Maus verschieben.").font(.caption).foregroundStyle(.secondary)

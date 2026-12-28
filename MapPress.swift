@@ -230,7 +230,7 @@ struct StageMap: Equatable, Sendable {
             }
         }
         all.sort { ($0.order, $0.text, $0.at.x) < ($1.order, $1.text, $1.at.x) }
-        var taken = marks + [infoFrame.insetBy(dx: -1.5, dy: -1.5)] + feet, seen = [String: [CGPoint]](), quiet = 0
+        var taken = marks + [infoFrame.insetBy(dx: -1.5, dy: -1.5)] + feet, ends = [CGRect](), seen = [String: [CGPoint]](), quiet = 0
         for l in all {
             // Dieselbe Stelle steckt oft in zwei benachbarten Kacheln.
             if seen[l.text]?.contains(where: { hypot($0.x - l.at.x, $0.y - l.at.y) < 40 }) == true { continue }
@@ -239,14 +239,19 @@ struct StageMap: Equatable, Sendable {
             let line = CTLineCreateWithAttributedString(Self.string(l.text, font, l.color))
             let w = CTLineGetTypographicBounds(line, nil, nil, nil)*Self.mm, up = Double(font.capHeight)*Self.mm, h = l.size*Self.mm*1.05, gap = l.end ? 3.4 : l.dot ? 1.3 : 0
             // Rechts, links, oben, unten: die erste freie Stelle gewinnt.
-            let options: [CGPoint] = l.dot ? [CGPoint(x: l.at.x + gap, y: l.at.y + up/2), CGPoint(x: l.at.x - gap - w, y: l.at.y + up/2), CGPoint(x: l.at.x - w/2, y: l.at.y - gap), CGPoint(x: l.at.x - w/2, y: l.at.y + gap + up)]
+            var options: [CGPoint] = l.dot ? [CGPoint(x: l.at.x + gap, y: l.at.y + up/2), CGPoint(x: l.at.x - gap - w, y: l.at.y + up/2), CGPoint(x: l.at.x - w/2, y: l.at.y - gap), CGPoint(x: l.at.x - w/2, y: l.at.y + gap + up)]
                 : [CGPoint(x: l.at.x - w/2, y: l.at.y + up/2)]
+            if l.end {
+                // Bei Rundtouren liegen Start und Ziel aufeinander. Dann rückt ein Name am Rand nach innen oder eine Zeile weiter.
+                let x = min(max(l.at.x - w/2, area.minX + 0.6), area.maxX - w - 0.6)
+                for row in [0.0, 1] { options += [CGPoint(x: x, y: l.at.y - gap - row*(h + 1)), CGPoint(x: x, y: l.at.y + gap + up + row*(h + 1))] }
+            }
             func box(_ p: CGPoint) -> CGRect { CGRect(x: p.x - 0.5, y: p.y - up - 0.6, width: w + 1, height: h + 0.8) }
             let free = options.filter { p in let b = box(p); return area.contains(b) && !taken.contains { $0.intersects(b) } }
             // Lieber neben der Strecke als darauf.
-            guard let p = free.first(where: { !route.crosses(box($0)) }) ?? (l.order < 25 ? free.first : nil) ?? (l.end ? options.first { area.contains(box($0)) } : nil) else { continue }
+            guard let p = free.first(where: { !route.crosses(box($0)) }) ?? (l.order < 25 ? free.first : nil) ?? (l.end ? options.first { let b = box($0); return area.contains(b) && !ends.contains { $0.intersects(b) } } : nil) else { continue }
             if l.order >= 50 { quiet += 1 }
-            seen[l.text, default: []].append(l.at); taken.append(box(p))
+            seen[l.text, default: []].append(l.at); taken.append(box(p)); if l.end { ends.append(box(p)) }
             let covered = marks.contains { $0.contains(l.at) }
             if l.dot, !l.end, !covered {
                 let r = l.size > 10 ? 0.65 : 0.45, dot = CGRect(x: l.at.x - r, y: l.at.y - r, width: 2*r, height: 2*r)

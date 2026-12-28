@@ -42,6 +42,8 @@ struct Stage: Codable, Equatable, Hashable, Identifiable, Sendable {
     /// Je Abschnitt abwechselnd Breite und Länge. Lücken, etwa eine Fähre ohne Aufzeichnung, trennen Abschnitte.
     var track = [[Double]]()
     var box = WorldBox(minX: 0, minY: 0, maxX: 1, maxY: 1)
+    /// Eigener Maßstab, etwa für eine kurze Wanderung zwischen langen Radetappen; nil heißt wie die ganze Tour.
+    var scale: Double?
     var title: String { [start, goal].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " – ") }
     var first: CLLocationCoordinate2D? { track.first.flatMap { $0.count > 1 ? .init(latitude: $0[0], longitude: $0[1]) : nil } }
     var last: CLLocationCoordinate2D? { track.last.flatMap { $0.count > 1 ? .init(latitude: $0[$0.count - 2], longitude: $0[$0.count - 1]) : nil } }
@@ -60,16 +62,22 @@ struct Tour: Codable, Equatable, Identifiable, Sendable {
     mutating func sort() { stages.sort { ($0.number, $0.date ?? .distantPast) < ($1.number, $1.date ?? .distantPast) } }
 
     /// Runde Maßstäbe, wie sie auf Landkarten üblich sind.
-    static let scales = [25, 50, 75, 100, 125, 150, 200, 250, 300, 350, 400, 500, 600, 750, 1000, 1250, 1500, 2000, 3000, 4000, 5000, 7500, 10000, 15000, 20000].map { Double($0)*1000 }
+    static let scales = [10, 15, 20, 25, 30, 40, 50, 75, 100, 125, 150, 200, 250, 300, 350, 400, 500, 600, 750, 1000, 1250, 1500, 2000, 3000, 4000, 5000, 7500, 10000, 15000, 20000].map { Double($0)*1000 }
     /// Ohne diesen Rand würde die Strecke an der Schnittkante kleben.
     static func room(_ format: BookFormat) -> CGSize { CGSize(width: format.trim.width - 24, height: format.trim.height - 28) }
     static func fits(_ stage: Stage, _ scale: Double, _ format: BookFormat) -> Bool {
         let room = room(format), k = stage.box.meters*1000/scale
         return (stage.box.maxX - stage.box.minX)*k <= room.width && (stage.box.maxY - stage.box.minY)*k <= room.height
     }
-    /// Der genaueste runde Maßstab, bei dem jede Etappe ganz auf die Seite passt.
-    func automatic(_ format: BookFormat) -> Double { Self.scales.first { s in stages.allSatisfy { Self.fits($0, s, format) } } ?? Self.scales.last! }
+    /// Der genaueste runde Maßstab, bei dem jede Etappe ganz auf die Seite passt. Etappen mit eigenem Maßstab zählen nicht mit.
+    func automatic(_ format: BookFormat) -> Double {
+        let shared = stages.filter { $0.scale == nil }, all = shared.isEmpty ? stages : shared
+        return Self.scales.first { s in all.allSatisfy { Self.fits($0, s, format) } } ?? Self.scales.last!
+    }
     func scale(_ format: BookFormat) -> Double { scale ?? automatic(format) }
+    func scale(_ stage: Stage, _ format: BookFormat) -> Double { stage.scale ?? scale(format) }
+    /// Maßstäbe zur Auswahl für eine einzelne Etappe: alle, bei denen sie ganz auf die Seite passt.
+    static func choices(_ stage: Stage, _ format: BookFormat) -> [Double] { scales.filter { ($0 <= 2_000_000 && fits(stage, $0, format)) || $0 == stage.scale } }
     static func text(_ scale: Double) -> String { "1:" + StageFacts.whole(scale) }
 }
 
@@ -304,14 +312,14 @@ enum GPX {
     }
 
     // MARK: Für das Fotobuch
-    /// Ein Maßstab für das ganze Buch. Enthält es Etappen aus mehreren Touren, gilt der kleinste, damit alles passt.
+    /// Der gemeinsame Maßstab des Buchs, für alle Etappen ohne eigenen. Enthält es Etappen aus mehreren Touren, gilt der kleinste, damit alles passt.
     func scale(_ book: BookLayout, _ format: BookFormat) -> Double? {
         let ids = Set(book.pages.compactMap { $0.map?.stage })
         return ids.isEmpty ? nil : tours.filter { $0.stages.contains { ids.contains($0.id) } }.map { $0.scale(format) }.max()
     }
     func map(_ sheet: BookSheet, _ book: BookLayout, _ format: BookFormat) -> StageMap? {
         guard let map = sheet.map, let stage = stage(map.stage), let scale = scale(book, format) else { return nil }
-        return StageMap(stage: stage, scale: scale, format: format, spot: map.spot)
+        return StageMap(stage: stage, scale: stage.scale ?? scale, format: format, spot: map.spot)
     }
     func maps(_ book: BookLayout) -> [UUID: StageMap] {
         guard let format = BookFormat.find(book.format) else { return [:] }
