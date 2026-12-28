@@ -14,6 +14,11 @@ struct BookFormat: Identifiable, Equatable, Sendable {
     /// Wird nach dem Druck rundherum abgeschnitten.
     let bleed: Double
     let pages: ClosedRange<Int>, step: Int
+    /// Nächste Seitenzahl, die sich drucken lässt.
+    func allowed(_ n: Int) -> Int {
+        let n = min(pages.upperBound, max(pages.lowerBound, n))
+        return pages.lowerBound + (n - pages.lowerBound + step - 1)/step*step
+    }
     /// Sichtbarer weißer Rand bei Vorlagen mit Rand.
     var margin = 12.0
     /// Maße des Covers; ohne diese Angabe lässt sich für das Format keins gestalten.
@@ -135,6 +140,8 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
     var template: String
     var photos: [BookPhoto?]
+    static func blank() -> BookSheet { BookSheet(template: "rand1", photos: [nil]) }
+    var isBlank: Bool { photos.allSatisfy { $0 == nil } }
     var layout: BookTemplate { BookTemplate.find(template) ?? BookTemplate.all[0] }
 }
 struct BookLayout: Codable, Equatable, Sendable {
@@ -147,6 +154,8 @@ struct BookLayout: Codable, Equatable, Sendable {
     var album = [String]()
     var pages = [BookSheet]()
     var cover: BookCover?
+    /// Gewünschte Seitenzahl für den Vorschlag; nil richtet sich nach der Anzahl der Fotos.
+    var wanted: Int?
     /// Hängt Bilder an, die noch fehlen, und liefert deren Anzahl.
     mutating func add(_ photos: [String]) -> Int {
         var known = Set(album); let fresh = photos.filter { known.insert($0).inserted }
@@ -171,8 +180,10 @@ struct BookLayout: Codable, Equatable, Sendable {
     var empty: Int { pages.reduce(0) { $0 + $1.photos.filter { $0 == nil }.count } }
 
     /// Verteilt Bilder der Reihe nach auf Seiten. Wählt Vorlagen, die wenig abschneiden, und wechselt ab.
-    static func suggest(_ files: [(String, Double)], format: BookFormat, captions: Bool) -> [BookSheet] {
-        let rhythm = [1, 2, 3, 1, 4, 2]
+    /// `count` legt die Seitenzahl fest. Dann bleiben bei zu vielen Fotos welche übrig, bei zu wenigen sind die letzten Seiten leer.
+    static func suggest(_ files: [(String, Double)], format: BookFormat, captions: Bool, count: Int? = nil) -> [BookSheet] {
+        let rhythm = count.map { amounts(files.count, pages: $0) } ?? rhythm
+        let files = count.map { Array(files.prefix($0*most)) } ?? files
         var next = 0, pages = [BookSheet](), last = [Int: String]()
         while next < files.count {
             let group = Array(files[next..<min(files.count, next + rhythm[pages.count % rhythm.count])])
@@ -188,7 +199,24 @@ struct BookLayout: Codable, Equatable, Sendable {
             pages.append(BookSheet(template: best.id, photos: group.map { BookPhoto(file: $0.0) }))
             next += group.count
         }
+        if let count { while pages.count < count { pages.append(.blank()) } }
         return pages
+    }
+    /// So viele Fotos passen höchstens auf eine Seite.
+    static let most = BookTemplate.all.map(\.count).max() ?? 1
+    static let rhythm = [1, 2, 3, 1, 4, 2]
+    /// Wie viele Fotos auf welche Seite kommen: abwechslungsreich, aber über das Buch gleichmäßig verteilt.
+    static func amounts(_ photos: Int, pages: Int) -> [Int] {
+        guard photos > 0, pages > 0 else { return [1] }
+        if photos <= pages { return Array(repeating: 1, count: photos) }
+        var result = (0..<pages).map { rhythm[$0 % rhythm.count] }
+        let goal = min(photos, pages*most)
+        while true {
+            let rest = goal - result.reduce(0, +)
+            if rest == 0 { return result }
+            let open = result.indices.filter { rest > 0 ? result[$0] < most : result[$0] > 1 }, n = min(abs(rest), open.count)
+            for i in 0..<n { result[open[i*open.count/n]] += rest > 0 ? 1 : -1 }
+        }
     }
 }
 
@@ -200,6 +228,7 @@ extension BookLayout {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""; created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
         album = try c.decodeIfPresent([String].self, forKey: .album) ?? []
         cover = try c.decodeIfPresent(BookCover.self, forKey: .cover)
+        wanted = try c.decodeIfPresent(Int.self, forKey: .wanted)
     }
 }
 

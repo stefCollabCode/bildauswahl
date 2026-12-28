@@ -151,18 +151,33 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
     private var worker: Task<Void, Never>?
     private var selectionKey = ""
 
-    /// Stand vor der letzten Sammeländerung, damit ein falscher Klick keine Auswahl kostet.
-    private var pickBackup: (key: String, picks: [URL], best: URL?)?
-    var canRestorePicks: Bool { pickBackup?.key == selectionKey }
+    /// Frühere Auswahlen dieses Ordners, die neueste zuerst. Gemerkt vor jeder Sammeländerung, auch über das Beenden hinaus.
+    struct PastPicks: Codable, Equatable, Identifiable {
+        var names: [String], best: String?, date = Date()
+        var id: Date { date }
+    }
+    @Published private(set) var pastPicks = [PastPicks]()
+    private var pastKey: String { selectionKey + ".past" }
+    /// Ohne den Stand, der gerade gilt.
+    var earlierPicks: [PastPicks] { let now = picks.map(\.lastPathComponent); return pastPicks.filter { $0.names != now } }
+    var canRestorePicks: Bool { !earlierPicks.isEmpty }
+    private func rememberPicks() {
+        // Eine leere Auswahl verdrängt nichts.
+        guard !picks.isEmpty else { return }
+        let entry = PastPicks(names: picks.map(\.lastPathComponent), best: best?.lastPathComponent)
+        pastPicks = Array(([entry] + pastPicks.filter { $0.names != entry.names }).prefix(6))
+        UserDefaults.standard.set(try? JSONEncoder().encode(pastPicks), forKey: pastKey)
+    }
+    private func loadPastPicks() { pastPicks = UserDefaults.standard.data(forKey: pastKey).flatMap { try? JSONDecoder().decode([PastPicks].self, from: $0) } ?? [] }
     func replacePicks(_ next: [URL], best nextBest: URL?) {
-        pickBackup = (selectionKey, picks, best)
+        rememberPicks()
         best = nextBest; picks = next; save()
     }
-    /// Tauscht mit dem gemerkten Stand; ein zweiter Aufruf macht es also wieder rückgängig.
-    func restorePicks() {
-        guard canRestorePicks, let old = pickBackup else { return }
-        let available = Set(visibleFiles)
-        replacePicks(old.picks.filter(available.contains), best: old.best.flatMap { available.contains($0) ? $0 : nil })
+    /// Holt eine frühere Auswahl zurück, ohne Angabe die letzte. Die jetzige wird dabei selbst gemerkt.
+    func restorePicks(_ entry: PastPicks? = nil) {
+        guard let old = entry ?? earlierPicks.first else { return }
+        let available = Dictionary(visibleFiles.map { ($0.lastPathComponent, $0) }, uniquingKeysWith: { a, _ in a })
+        replacePicks(old.names.compactMap { available[$0] }, best: old.best.flatMap { available[$0] })
     }
     func save() { UserDefaults.standard.set(best?.lastPathComponent,forKey:selectionKey+".best"); UserDefaults.standard.set(picks.map(\.lastPathComponent), forKey: selectionKey) }
     func toggle(_ url: URL) {
@@ -183,6 +198,7 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
         bookID=UserDefaults.standard.string(forKey:base+".bookID") ?? "original"
         selectionKey=bookID == "original" ? base : base+"."+bookID
         rejected=UserDefaults.standard.stringArray(forKey:selectionKey+".rejected") ?? []
+        loadPastPicks()
         exportFolder=UserDefaults.standard.string(forKey:selectionKey+".export").flatMap { FileManager.default.fileExists(atPath:$0) ? URL(fileURLWithPath:$0,isDirectory:true) : nil }
         best=nil
         if let vision { UserDefaults.standard.set(vision,forKey:selectionKey+".vision") }

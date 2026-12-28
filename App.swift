@@ -131,6 +131,7 @@ struct Workspace: View {
     @State private var newBook: NewBook?
     @State private var deleting: BookShelf.Info?
     @State private var asksPropose = false
+    @State private var asksPages = false
     @State private var notice: String?
     @State private var sourcePanel = false
     /// Nächster Schritt nach „Neue Fotos“, sobald das Fenster zu ist.
@@ -405,7 +406,7 @@ struct Workspace: View {
         case .pickAll: pickAll()
         case .pickDates: dates.load(library.files); datePanel=true
         case .dateOrder: selectOrder(.date)
-        case .pickNone: changePicks { library.replacePicks([],best:nil) }
+        case .pickNone: changePicks { library.replacePicks([],best:nil) }; notice="Auswahl aufgehoben. Mit ⌥⌘A holst du sie zurück."
         case .pickUndo: changePicks { library.restorePicks() }
         case .pick: if let u { toggle(u) }
         case .pickNext:
@@ -478,9 +479,9 @@ struct Workspace: View {
             : (added == 1 ? "1 Foto" : "\(added) Fotos")+" zu „\(name)“ hinzugefügt"+(known > 0 ? ", \(known) schon vorhanden" : "")
         refocus()
     }
-    func createBook(_ request:NewBook,_ name:String,_ format:String,_ photos:[String]) {
+    func createBook(_ request:NewBook,_ name:String,_ format:String,_ photos:[String],_ pages:Int?) {
         newBook=nil
-        guard let id=shelf.create(name,photos:photos,format:format,captions:showPlaces) else { return }
+        guard let id=shelf.create(name,photos:photos,format:format,captions:showPlaces,pages:pages) else { return }
         if request.open { openBook(id) } else { notice="Fotobuch „\(name)“ angelegt" }
     }
     /// Untermenü wie „Zu Album hinzufügen“ in der Fotos-App.
@@ -540,6 +541,9 @@ struct Workspace: View {
         }
         ToolbarItemGroup(placement:.primaryAction) {
             Slider(value:$bookPageWidth,in:110...620) { Text("Seitengröße") }.labelsHidden().frame(width:110).help("Seiten größer oder kleiner anzeigen")
+            Button { asksPages=true } label:{ Label(design.book.pages.isEmpty ? "Seitenzahl" : design.book.pages.count == 1 ? "1 Seite" : "\(design.book.pages.count) Seiten",systemImage:"book.pages").labelStyle(.titleAndIcon) }
+                .disabled(design.loading).help("Anzahl der Seiten festlegen")
+                .popover(isPresented:$asksPages,arrowEdge:.bottom) { PageCountPanel(design:design,close:{ asksPages=false; refocus() }) }
             Button { design.undo() } label:{ Label("Rückgängig",systemImage:"arrow.uturn.backward") }.disabled(design.past.isEmpty).help("Letzte Änderung am Buch zurücknehmen")
             Button { if design.book.pages.isEmpty { design.propose() } else { asksPropose=true } } label:{ Label("Neuer Vorschlag",systemImage:"wand.and.stars") }.disabled(design.loading || design.picks.isEmpty).help("Alle Fotos dieses Buchs neu verteilen. Mit Rückgängig kommst du zurück.")
             Toggle(isOn:Binding(get:{ design.book.captions },set:{ design.setCaptions($0) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
@@ -645,7 +649,14 @@ struct Workspace: View {
                 Section("Auswahl") {
                     ForEach(PhotoSection.allCases) { s in
                         Label(s.title,systemImage:s.icon).badge(count(s)).tag(SidebarItem.section(s))
-                            .contextMenu { if s == .picks { bookMenu("Zu Fotobuch hinzufügen",library.picks).disabled(library.picks.isEmpty) } }
+                            .contextMenu {
+                                if s == .picks {
+                                    bookMenu("Zu Fotobuch hinzufügen",library.picks).disabled(library.picks.isEmpty)
+                                    Divider()
+                                    Button("Vorherige Auswahl wiederherstellen") { run(.pickUndo) }.disabled(!enabled(.pickUndo))
+                                    pastMenu
+                                }
+                            }
                     }
                 }
             }
@@ -670,6 +681,14 @@ struct Workspace: View {
     func check(_ title:String,_ on:Bool,_ cmd:SheetCommand) -> some View {
         Toggle(title,isOn:Binding(get:{ on },set:{ _ in run(cmd) })).disabled(!enabled(cmd))
     }
+    /// Alle gemerkten Auswahlen, falls die letzte nicht die gesuchte ist.
+    var pastMenu: some View {
+        Menu("Frühere Auswahl") {
+            ForEach(library.earlierPicks) { old in
+                Button((old.names.count == 1 ? "1 Foto" : "\(old.names.count) Fotos")+" · "+old.date.formatted(date:.abbreviated,time:.shortened)) { changePicks { library.restorePicks(old) } }
+            }
+        }.disabled(!library.canRestorePicks)
+    }
     var pickMenu: some View {
         Menu {
             Button("Alle Fotos auswählen  ⌘A") { run(.pickAll) }.disabled(!enabled(.pickAll))
@@ -677,6 +696,7 @@ struct Workspace: View {
             Button("Auswahl aufheben  ⇧⌘A") { run(.pickNone) }.disabled(!enabled(.pickNone))
             Divider()
             Button("Vorherige Auswahl wiederherstellen  ⌥⌘A") { run(.pickUndo) }.disabled(!enabled(.pickUndo))
+            pastMenu
         } label:{ Label("Auswählen",systemImage:"checkmark.circle") }.help("Alle Fotos auswählen oder Auswahl aufheben").disabled(library.folder==nil)
     }
     var sortMenu: some View {
@@ -936,7 +956,12 @@ struct Workspace: View {
         case .picks:
             ContentUnavailableView {
                 Label("Noch nichts ausgewählt",systemImage:"checkmark.circle")
-            } description:{ Text("Markiere Fotos mit P oder X. Hier bringst du sie dann in deine Reihenfolge.") } actions:{ Button("Alle Fotos zeigen") { show(.all) } }
+            } description:{ Text("Markiere Fotos mit P oder X. Hier bringst du sie dann in deine Reihenfolge.") } actions:{
+                if let old=library.earlierPicks.first {
+                    Button("Vorherige Auswahl wiederherstellen (\(old.names.count == 1 ? "1 Foto" : "\(old.names.count) Fotos"))") { run(.pickUndo) }.buttonStyle(.borderedProminent)
+                }
+                Button("Alle Fotos zeigen") { show(.all) }
+            }
         case .rejected:
             ContentUnavailableView("Nichts aussortiert",systemImage:"eye.slash",description:Text("Mit H sortierst du Fotos aus. Die Dateien bleiben dabei erhalten."))
         }
@@ -1114,7 +1139,7 @@ struct Workspace: View {
             },close:{ photosPanel=false })
         }
         .sheet(item:$newBook,onDismiss:{focused=true}) { request in
-            NewBookPanel(request:request,create:{ createBook(request,$0,$1,$2) },close:{ newBook=nil })
+            NewBookPanel(request:request,create:{ createBook(request,$0,$1,$2,$3) },close:{ newBook=nil })
         }
         .sheet(isPresented:$sourcePanel,onDismiss:{
             focused=true

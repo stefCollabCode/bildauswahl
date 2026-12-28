@@ -29,7 +29,7 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 | ⌘A, ⇧⌘A | Alle Fotos auswählen, Auswahl aufheben |
 | T | Fotos nach Aufnahmetagen auswählen |
 | A | Nach Aufnahmedatum sortieren |
-| ⌥⌘A | Vorherige Auswahl wiederherstellen |
+| ⌥⌘A | Vorherige Auswahl wiederherstellen, auch nach einem Neustart |
 | Eingabetaste | Foto bearbeiten |
 | ⇧⌘C, ⇧⌘V | Änderungen kopieren, in ein anderes Foto einsetzen |
 | H, Z | Foto aussortieren, zurückholen |
@@ -58,6 +58,8 @@ Links stehen erst deine Fotos, dann die Auswahl, darunter die Fotobücher. Sie f
 Ganz oben gestaltest du das Cover: ein Foto vorne, ein Foto über das ganze Cover, ein Foto mit Rand oder nur einen Titel, dazu Untertitel, Rückseite, Farbe und Buchrücken. Die Breite des Buchrückens richtet sich nach der Seitenzahl (Maße von myposter für das Hardcover mit Standardpapier).
 
 Mit „Orte“ steht der Aufnahmeort in Schriftgröße 10 unter jedem Foto, bei randlosen Fotos unten rechts darin. Ein gelbes Dreieck warnt vor Fotos, die für ihre Größe zu wenig Bildpunkte haben.
+
+Oben in der Leiste legst du die Anzahl der Seiten fest, beim Anlegen eines Buchs auch gleich im Fenster. Du kannst leere Seiten anhängen, ohne dass sich etwas verschiebt, oder alle Fotos auf genau so viele Seiten verteilen lassen.
 
 „Seiten exportieren“ speichert jede Seite als JPG-Datei mit 300 dpi: `Seite 001.jpg`, `Seite 002.jpg` und so weiter. Bei myposter legst du jedes davon über die ganze Seite. Gibt es ein Cover, liegt es als `Cover.jpg` dabei: Rückseite, Buchrücken und Vorderseite in einem Bild, das du über das ganze Cover legst. Bisher gibt es das Format A4 quer von myposter im Digitaldruck (27,3 × 21,1 cm, davon werden rundherum 3 mm abgeschnitten). Weitere Formate lassen sich in `BookPages.swift` ergänzen.
 

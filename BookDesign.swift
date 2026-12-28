@@ -185,10 +185,27 @@ import SwiftUI
     }
     private func readable(_ names: [String]) -> [(String, Double)] { names.compactMap { n in aspect(n).map { (n, $0) } } }
     func propose() {
-        let pages = BookLayout.suggest(readable(picks), format: format, captions: book.captions)
-        change { $0.pages = pages }
+        distribute(book.wanted)
+    }
+    /// Verteilt alle Fotos neu; `count` nil heißt automatische Seitenzahl.
+    func distribute(_ count: Int?) {
+        let pages = BookLayout.suggest(readable(picks), format: format, captions: book.captions, count: count)
+        change { $0.pages = pages; $0.wanted = count }
         page = book.pages.first?.id; slot = nil
     }
+    /// Leere Seiten am Ende.
+    var spare: Int { book.pages.reversed().prefix { $0.isBlank }.count }
+    /// Ändert nur die Länge des Buchs, die Anordnung bleibt. Entfernt werden ausschließlich leere Seiten am Ende.
+    func resize(_ count: Int) {
+        guard count >= book.pages.count - spare else { return }
+        change { b in
+            b.wanted = count
+            if b.pages.count > count { b.pages.removeLast(b.pages.count - count) }
+            while b.pages.count < count { b.pages.append(.blank()) }
+        }
+    }
+    /// Seitenzahl für später vormerken, solange noch keine Fotos im Buch sind.
+    func want(_ count: Int?) { change { $0.wanted = count } }
     func setCaptions(_ on: Bool) { change { $0.captions = on } }
     /// Überzählige Bilder wandern in die Leiste der übrigen Bilder.
     func apply(_ template: BookTemplate) {
@@ -379,7 +396,7 @@ struct BookDesignView: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 if design.loading { ProgressView("Fotobuch wird geöffnet …").frame(maxWidth: .infinity, maxHeight: .infinity) }
-                else if design.book.pages.isEmpty { empty } else { pages }
+                else if design.book.pages.isEmpty { empty.frame(maxWidth: .infinity, maxHeight: .infinity) } else { pages }
                 if !design.loading, !design.unplaced.isEmpty, !design.book.pages.isEmpty { Divider(); tray }
                 if !design.loading, !design.book.pages.isEmpty { Divider(); status }
             }
@@ -387,7 +404,7 @@ struct BookDesignView: View {
             .overlay { if let dragged { CroppedPhoto(url: design.url(dragged), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: thumb(dragged, 100)).shadow(radius: 6).position(point).allowsHitTesting(false) } }
             Divider()
             BookPanel(design: design).frame(width: 270)
-        }.onChange(of: dragging) { _, on in if !on { dragged = nil } }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).onChange(of: dragging) { _, on in if !on { dragged = nil } }
     }
     private func thumb(_ name: String, _ height: Double) -> CGSize { CGSize(width: height*min(2.5, max(0.4, design.aspect(name) ?? 1.5)), height: height) }
     private func drag(_ name: String, _ drop: @escaping (BookDesign.Spot) -> Void) -> some Gesture {
@@ -577,4 +594,64 @@ struct BookPanel: View {
             if design.swapping != nil { Text("Klicke jetzt auf das Foto, mit dem du tauschen willst.").font(.callout).foregroundStyle(.orange) }
         }
     }
+}
+
+/// Eingabe einer Seitenzahl, die sich drucken lässt.
+struct PageCountField: View {
+    @Binding var count: Int
+    let format: BookFormat
+    @State private var text = ""
+    var body: some View {
+        HStack(spacing: 6) {
+            // Zählt schon beim Tippen, weil ein Klick auf einen Knopf das Feld sonst nicht übernimmt.
+            TextField("Seiten", text: $text).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 56)
+                .onChange(of: text) { _, now in if let n = Int(now), n != count { count = n } }
+                .onChange(of: count) { _, now in if Int(text) != now { text = String(now) } }
+                .onAppear { text = String(count) }.onSubmit { count = format.allowed(count) }
+            Stepper("Seiten", value: Binding(get: { format.allowed(count) }, set: { count = format.allowed($0) }), in: format.pages, step: format.step).labelsHidden()
+        }
+    }
+    /// Was die Zahl für die Fotos bedeutet.
+    static func hint(_ photos: Int, _ pages: Int) -> String {
+        guard photos > 0 else { return "Die App verteilt die Fotos auf so viele Seiten, sobald welche im Buch sind." }
+        let room = pages*BookLayout.most
+        if photos > room { return "Auf \(pages) Seiten passen höchstens \(room) Fotos. \(photos - room == 1 ? "1 Foto bleibt" : "\(photos - room) Fotos bleiben") übrig und \(photos - room == 1 ? "wartet" : "warten") unten in der Leiste." }
+        if photos < pages { return "Mit \(photos == 1 ? "1 Foto" : "\(photos) Fotos") \(pages - photos == 1 ? "bleibt die letzte Seite" : "bleiben die letzten \(pages - photos) Seiten") leer." }
+        return "Das sind im Schnitt \((Double(photos)/Double(pages)).formatted(.number.precision(.fractionLength(0...1)))) Fotos je Seite."
+    }
+}
+
+/// Seitenzahl des geöffneten Buchs ändern.
+struct PageCountPanel: View {
+    @ObservedObject var design: BookDesign
+    let close: () -> Void
+    @State private var count: Int
+    init(design: BookDesign, close: @escaping () -> Void) {
+        self.design = design; self.close = close
+        _count = State(initialValue: design.format.allowed(design.book.pages.isEmpty ? design.book.wanted ?? design.format.pages.lowerBound : design.book.pages.count))
+    }
+    private func run(_ action: (Int) -> Void) { action(design.format.allowed(count)); close() }
+    var body: some View {
+        let now = design.book.pages.count, next = design.format.allowed(count)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack { Text("Anzahl der Seiten").font(.headline); Spacer(); PageCountField(count: $count, format: design.format) }
+            Text("Möglich sind \(design.format.pages.lowerBound) bis \(design.format.pages.upperBound) Seiten. " + PageCountField.hint(design.picks.count, next)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            if design.picks.isEmpty && now == 0 {
+                Button("Übernehmen") { run { design.want($0) } }.keyboardShortcut(.defaultAction)
+            } else {
+                if next > now, now > 0 {
+                    Button(next - now == 1 ? "1 leere Seite anhängen" : "\(next - now) leere Seiten anhängen") { run(design.resize) }
+                    note("Deine Anordnung bleibt, wie sie ist.")
+                } else if next < now, next >= now - design.spare {
+                    Button(now - next == 1 ? "1 leere Seite am Ende entfernen" : "\(now - next) leere Seiten am Ende entfernen") { run(design.resize) }
+                    note("Deine Anordnung bleibt, wie sie ist.")
+                }
+                Button("Alle Fotos auf \(next) Seiten verteilen") { run { design.distribute($0) } }.disabled(design.picks.isEmpty)
+                Button("Seitenzahl automatisch wählen") { design.distribute(nil); close() }.disabled(design.picks.isEmpty)
+                if now > 0 { note("Beides ordnet alle Seiten neu an. Mit „Rückgängig“ kommst du zurück, solange das Buch offen ist.") }
+            }
+        }.padding(16).frame(width: 330)
+    }
+    private func note(_ text: String) -> some View { Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
 }

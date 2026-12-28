@@ -40,8 +40,8 @@ import SwiftUI
     @discardableResult private func attempt<T>(_ body: () throws -> T) -> T? {
         do { return try body() } catch { self.error = "Das Fotobuch konnte nicht gespeichert oder gelesen werden.\n\n" + error.localizedDescription; return nil }
     }
-    func create(_ name: String, photos: [String], format: String = BookFormat.all[0].id, captions: Bool) -> UUID? {
-        attempt { let id = UUID(); try write(id, BookLayout(name: name, format: format, captions: captions, album: photos)); return id }
+    func create(_ name: String, photos: [String], format: String = BookFormat.all[0].id, captions: Bool, pages: Int? = nil) -> UUID? {
+        attempt { let id = UUID(); try write(id, BookLayout(name: name, format: format, captions: captions, album: photos, wanted: pages)); return id }
     }
     /// Hängt neue Bilder hinten an, die Seiten bleiben unverändert. Liefert die Anzahl der wirklich neuen Bilder.
     func add(_ photos: [String], to id: UUID) -> Int? {
@@ -123,11 +123,15 @@ struct NewBook: Identifiable {
 }
 struct NewBookPanel: View {
     let request: NewBook
-    let create: (String, String, [String]) -> Void
+    /// Name, Format, Fotos und Seitenzahl; nil heißt automatisch.
+    let create: (String, String, [String], Int?) -> Void
     let close: () -> Void
     @State private var name = ""
     @State private var format = BookFormat.all[0].id
     @State private var fill = true
+    @State private var fixed = false
+    @State private var count = BookFormat.all[0].pages.lowerBound
+    private var chosen: BookFormat { BookFormat.find(format) ?? BookFormat.all[0] }
     private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -135,13 +139,18 @@ struct NewBookPanel: View {
             TextField("Name, zum Beispiel „Italien 2026“", text: $name).textFieldStyle(.roundedBorder)
             if BookFormat.all.count > 1 { Picker("Format", selection: $format) { ForEach(BookFormat.all) { Text($0.name).tag($0.id) } } }
             else { LabeledContent("Format", value: BookFormat.all[0].name) }
+            HStack {
+                Picker("Seiten", selection: $fixed) { Text("Automatisch").tag(false); Text("Feste Anzahl").tag(true) }.fixedSize()
+                if fixed { PageCountField(count: $count, format: chosen) }
+            }
+            if fixed { Text(PageCountField.hint(fill ? request.photos.count : 0, chosen.allowed(count))).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             if request.photos.isEmpty {
                 Text("Das Buch ist zuerst leer. Fotos fügst du später mit der rechten Maustaste über „Zu Fotobuch hinzufügen“ ein.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else { Toggle(request.photos.count == 1 ? "Das Foto gleich einfügen" : "Die \(request.photos.count) ausgewählten Fotos gleich einfügen", isOn: $fill) }
             HStack {
                 Spacer()
                 Button("Abbrechen", action: close).keyboardShortcut(.cancelAction)
-                Button("Anlegen") { create(title, format, fill ? request.photos : []) }.keyboardShortcut(.defaultAction).disabled(title.isEmpty)
+                Button("Anlegen") { create(title, format, fill ? request.photos : [], fixed ? chosen.allowed(count) : nil) }.keyboardShortcut(.defaultAction).disabled(title.isEmpty)
             }
         }.padding(24).frame(width: 420)
     }
