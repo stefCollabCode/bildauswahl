@@ -53,7 +53,7 @@ struct ExportCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(job.stopping ? "Export wird abgebrochen …" : job.searching ? "Orte werden gesucht …" : job.paging ? "Buchseiten werden erstellt …" : job.total == 1 ? "Bild wird exportiert …" : "Bilder werden exportiert …").font(.headline)
+                Text(job.stopping ? "Export wird abgebrochen …" : job.searching ? "Orte werden gesucht …" : job.paging ? "Buchseiten werden erstellt …" : job.total == 1 ? "Foto wird exportiert …" : "Fotos werden exportiert …").font(.headline)
                 Spacer()
                 if job.total > 1 { Text("\(job.done) von \(job.total)").monospacedDigit().foregroundStyle(.secondary) }
             }

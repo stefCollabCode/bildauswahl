@@ -211,7 +211,7 @@ struct CroppedPhoto: View {
                 Image(decorative: bitmap, scale: 1).resizable().interpolation(.high).frame(width: full.width, height: full.height)
                     .offset(x: -crop.minX*full.width, y: -crop.minY*full.height)
             } else if failed {
-                Label("Bild fehlt", systemImage: "photo.badge.exclamationmark").font(.caption).foregroundStyle(.secondary).frame(width: size.width, height: size.height)
+                Label("Foto fehlt", systemImage: "photo.badge.exclamationmark").font(.caption).foregroundStyle(.secondary).frame(width: size.width, height: size.height)
             }
         }.frame(width: size.width, height: size.height, alignment: .topLeading).clipped()
         .task(id: "\(url.path)|\(pixels)|\(edits[url].key)") {
@@ -272,7 +272,7 @@ struct BookPageView: View {
                 CroppedPhoto(url: design.url(photo.file), crop: photo.crop(image: design.aspect(photo.file) ?? slot.width/slot.height, slot: slot.width/slot.height), size: size).id(photo.file)
                 if design.coarse(photo, slot) {
                     Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.multicolor).font(.callout).padding(5 + format.bleed*scale)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).help("Zu wenig Bildpunkte für diese Größe. Das Bild kann im Druck unscharf wirken.")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).help("Zu wenig Bildpunkte für diese Größe. Das Foto kann im Druck unscharf wirken.")
                 }
             } else {
                 Rectangle().fill(Color.gray.opacity(0.12)).overlay { Rectangle().strokeBorder(.gray.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5])) }
@@ -280,7 +280,7 @@ struct BookPageView: View {
             }
             if chosen || design.swapping == spot { Rectangle().inset(by: format.bleed*scale*(sheet.layout.style == .bleed ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3) }
         }.contentShape(Rectangle()).onTapGesture { design.select(spot) }
-            .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(photo.map { "Bild " + design.url($0.file).lastPathComponent } ?? "Leeres Feld")
+            .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(photo.map { "Foto " + design.url($0.file).lastPathComponent } ?? "Leeres Feld")
             .contextMenu {
                 if let photo {
                     Button("Tauschen") { design.swapping = nil; design.select(spot); design.swapping = spot }
@@ -311,7 +311,7 @@ struct BookDesignView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
-                if design.loading { ProgressView("Bilder werden vorbereitet …").frame(maxWidth: .infinity, maxHeight: .infinity) }
+                if design.loading { ProgressView("Fotos werden vorbereitet …").frame(maxWidth: .infinity, maxHeight: .infinity) }
                 else if design.book.pages.isEmpty { empty } else { pages }
                 if !design.loading, !design.unplaced.isEmpty, !design.book.pages.isEmpty { Divider(); tray }
                 if !design.loading, !design.book.pages.isEmpty { Divider(); status }
@@ -332,7 +332,7 @@ struct BookDesignView: View {
         ContentUnavailableView {
             Label(design.picks.isEmpty ? "Dieses Fotobuch ist noch leer" : "Noch keine Seiten", systemImage: "book.pages")
         } description: {
-            Text(design.picks.isEmpty ? "Öffne links deine Fotos, klicke ein Bild oder deine Auswahl mit der rechten Maustaste an und wähle „Zu Fotobuch hinzufügen“." : "Die App kann die Bilder dieses Buchs automatisch auf Seiten verteilen.")
+            Text(design.picks.isEmpty ? "Öffne links deine Fotos, klicke ein Foto oder deine Auswahl mit der rechten Maustaste an und wähle „Zu Fotobuch hinzufügen“." : "Die App kann die Fotos dieses Buchs automatisch auf Seiten verteilen.")
         } actions: { if !design.picks.isEmpty { Button("Vorschlag erstellen") { design.propose() } } }
     }
     private var pages: some View {
@@ -378,7 +378,7 @@ struct BookDesignView: View {
     private var tray: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(design.unplaced.count == 1 ? "1 Bild ist noch auf keiner Seite" : "\(design.unplaced.count) Bilder sind noch auf keiner Seite").font(.callout.weight(.semibold))
+                Text(design.unplaced.count == 1 ? "1 Foto ist noch auf keiner Seite" : "\(design.unplaced.count) Fotos sind noch auf keiner Seite").font(.callout.weight(.semibold))
                 Spacer()
                 Button("Alle einsetzen") { design.placeAll() }.help("Füllt leere Felder und hängt neue Seiten an")
             }
@@ -388,7 +388,7 @@ struct BookDesignView: View {
                         CroppedPhoto(url: design.url(name), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: thumb(name, 64)).contentShape(Rectangle())
                             .onTapGesture { if let page = design.page, let slot = design.slot { design.place(name, .init(page: page, slot: slot)) } }
                             .gesture(drag(name) { design.place(name, $0) })
-                            .help(design.slot == nil ? "In ein Feld ziehen" : "Klicken setzt das Bild in das markierte Feld")
+                            .help(design.slot == nil ? "In ein Feld ziehen" : "Klicken setzt das Foto in das markierte Feld")
                             .accessibilityAddTraits(.isButton).accessibilityLabel(design.url(name).lastPathComponent)
                             .contextMenu { Button("Aus dem Fotobuch entfernen") { design.remove(name) } }
                     }
@@ -438,10 +438,10 @@ struct BookPanel: View {
                         Button { design.movePage(-1) } label: { Image(systemName: "arrow.left") }.disabled(i == 0).help("Seite nach vorn").accessibilityLabel("Seite nach vorn")
                         Button { design.movePage(1) } label: { Image(systemName: "arrow.right") }.disabled(i == design.book.pages.count - 1).help("Seite nach hinten").accessibilityLabel("Seite nach hinten")
                         Button { design.addPage() } label: { Image(systemName: "plus") }.help("Neue Seite dahinter").accessibilityLabel("Neue Seite dahinter")
-                        Button { design.deletePage() } label: { Image(systemName: "trash") }.help("Seite entfernen. Ihre Bilder bleiben im Fotobuch.").accessibilityLabel("Seite entfernen")
+                        Button { design.deletePage() } label: { Image(systemName: "trash") }.help("Seite entfernen. Ihre Fotos bleiben im Fotobuch.").accessibilityLabel("Seite entfernen")
                     }
                     ForEach(1...4, id: \.self) { n in
-                        Text(n == 1 ? "1 Bild" : "\(n) Bilder").font(.callout).foregroundStyle(.secondary)
+                        Text(n == 1 ? "1 Foto" : "\(n) Fotos").font(.callout).foregroundStyle(.secondary)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
                             ForEach(BookTemplate.all.filter { $0.count == n }) { t in
                                 Button { design.apply(t) } label: {
@@ -450,7 +450,7 @@ struct BookPanel: View {
                             }
                         }
                     }
-                } else { Text("Klicke auf eine Seite, um ihre Vorlage zu ändern, oder auf ein Bild, um den Ausschnitt anzupassen.").foregroundStyle(.secondary) }
+                } else { Text("Klicke auf eine Seite, um ihre Vorlage zu ändern, oder auf ein Foto, um den Ausschnitt anzupassen.").foregroundStyle(.secondary) }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -469,19 +469,19 @@ struct BookPanel: View {
                     design.adjust { p in if restX > 0.5 { p.x = from.x - value.translation.width/restX }; if restY > 0.5 { p.y = from.y - value.translation.height/restY } }
                 }.onEnded { _ in start = nil })
                 .frame(maxWidth: .infinity).help("Mit der Maus ziehen, um den Ausschnitt zu verschieben")
-            Text(part.width > 0.995 && part.height > 0.995 ? "Das ganze Bild ist zu sehen." : "Ziehe das Bild, um den Ausschnitt zu verschieben.").font(.caption).foregroundStyle(.secondary)
+            Text(part.width > 0.995 && part.height > 0.995 ? "Das ganze Foto ist zu sehen." : "Ziehe das Foto, um den Ausschnitt zu verschieben.").font(.caption).foregroundStyle(.secondary)
             HStack {
                 Image(systemName: "minus.magnifyingglass").accessibilityHidden(true)
-                Slider(value: Binding(get: { photo.zoom }, set: { z in design.adjust { $0.zoom = z } }), in: 1...3).accessibilityLabel("Bild vergrößern")
+                Slider(value: Binding(get: { photo.zoom }, set: { z in design.adjust { $0.zoom = z } }), in: 1...3).accessibilityLabel("Foto vergrößern")
                 Image(systemName: "plus.magnifyingglass").accessibilityHidden(true)
             }.foregroundStyle(.secondary)
             if design.coarse(photo, frame) { Label("Zu wenig Bildpunkte für diese Größe. Nimm ein kleineres Feld oder verkleinere den Zoom.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
             HStack {
-                Button(design.swapping == nil ? "Tauschen" : "Abbrechen") { design.swapping = design.swapping == nil ? design.page.map { .init(page: $0, slot: slot) } : nil }.help("Danach auf das andere Bild klicken")
+                Button(design.swapping == nil ? "Tauschen" : "Abbrechen") { design.swapping = design.swapping == nil ? design.page.map { .init(page: $0, slot: slot) } : nil }.help("Danach auf das andere Foto klicken")
                 Button("Herausnehmen") { design.clearSlot() }
                 Button("Mitte") { design.adjust { $0.x = 0.5; $0.y = 0.5; $0.zoom = 1 } }.disabled(photo.x == 0.5 && photo.y == 0.5 && photo.zoom == 1).help("Ausschnitt zurücksetzen")
             }.controlSize(.small)
-            if design.swapping != nil { Text("Klicke jetzt auf das Bild, mit dem du tauschen willst.").font(.callout).foregroundStyle(.orange) }
+            if design.swapping != nil { Text("Klicke jetzt auf das Foto, mit dem du tauschen willst.").font(.callout).foregroundStyle(.orange) }
         }
     }
 }

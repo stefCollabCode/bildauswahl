@@ -81,7 +81,7 @@ struct DatePanel: View {
         let added = days.filter { chosen.contains($0.id) }.flatMap(\.photos).filter { !picked($0) }
         return VStack(alignment: .leading, spacing: 14) {
             Text("Nach Aufnahmedatum auswählen").font(.title2.bold())
-            Text("Alle Bilder der angekreuzten Tage kommen zu deiner Auswahl dazu.").foregroundStyle(.secondary)
+            Text("Alle Fotos der angekreuzten Tage kommen zu deiner Auswahl dazu.").foregroundStyle(.secondary)
             if dates.loading {
                 ProgressView("Aufnahmedaten werden gelesen …").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -93,7 +93,7 @@ struct DatePanel: View {
                 }.disabled(dates.loading || days.isEmpty)
                 Spacer()
                 Button("Abbrechen", action: close).keyboardShortcut(.cancelAction)
-                Button(added.count == 1 ? "1 Bild hinzufügen" : "\(added.count) Bilder hinzufügen") { accept(added) }
+                Button(added.count == 1 ? "1 Foto hinzufügen" : "\(added.count) Fotos hinzufügen") { accept(added) }
                     .keyboardShortcut(.defaultAction).disabled(dates.loading || added.isEmpty)
             }
         }.padding(24).frame(width: 480, height: 460)
@@ -106,7 +106,7 @@ struct DatePanel: View {
                 Text(entry.title)
                 Spacer()
                 if already > 0 { Text("\(already) schon gewählt").foregroundStyle(.secondary) }
-                Text(entry.photos.count == 1 ? "1 Bild" : "\(entry.photos.count) Bilder").monospacedDigit()
+                Text(entry.photos.count == 1 ? "1 Foto" : "\(entry.photos.count) Fotos").monospacedDigit()
             }
         }.toggleStyle(.checkbox).padding(.vertical, 2)
     }

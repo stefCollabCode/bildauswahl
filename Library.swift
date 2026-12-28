@@ -143,7 +143,7 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
         didSet { pickPositions.removeAll(keepingCapacity:true); for (i,u) in picks.enumerated() { pickPositions[u]=i } }
     }
     @Published var scores = [String: Int]()
-    @Published var status = "Öffne einen Bildordner."
+    @Published var status = "Öffne einen Fotoordner."
     @Published var error: String?
     @Published var visionProcessed=0
     @Published var visionTotal=0
@@ -177,7 +177,7 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
         picks = []
         files = []
         visionProcessed=0; visionTotal=0; busy = true
-        status = "Lese Bildordner …"
+        status = "Lese Fotoordner …"
         let base = Self.folderKey(url)
         books=UserDefaults.standard.data(forKey:base+".books").flatMap { try? JSONDecoder().decode([Book].self,from:$0) } ?? [Book(id:"original",name:url.lastPathComponent,goal:"")]
         bookID=UserDefaults.standard.string(forKey:base+".bookID") ?? "original"
@@ -225,7 +225,7 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
                 await MainActor.run { if self?.folder == url && !Task.isCancelled {
                     self?.visionProcessed=urls.count; self?.scores = finished
                     self?.busy = false
-                    self?.status = urls.isEmpty ? "Dieser Ordner enthält keine Bilddateien." : "\(finished.count) von \(urls.count) Bildern lokal bewertet"
+                    self?.status = urls.isEmpty ? "Dieser Ordner enthält keine Fotodateien." : "\(finished.count) von \(urls.count) Fotos lokal bewertet"
                 }}
             } catch {
                 await MainActor.run { if self?.folder == url && !Task.isCancelled { self?.busy = false; self?.status = "Ordner konnte nicht gelesen werden."; self?.error = error.localizedDescription } }

@@ -56,7 +56,7 @@ struct Photograph: View {
                         .rotationEffect(.degrees(Double(turns)*90))
                         .frame(width:max(geo.size.width,CGFloat(sideways ? bitmap.height : bitmap.width)*scale),height:max(geo.size.height,CGFloat(sideways ? bitmap.width : bitmap.height)*scale))
                     if zoom > 1 { ScrollView([.vertical, .horizontal]) { picture } } else { picture }
-                } else { Image(systemName: failed ? "photo.badge.exclamationmark" : "photo").foregroundStyle(failed ? .secondary : .tertiary).accessibilityLabel(failed ? "Bild nicht lesbar" : "Bild wird geladen") }
+                } else { Image(systemName: failed ? "photo.badge.exclamationmark" : "photo").foregroundStyle(failed ? .secondary : .tertiary).accessibilityLabel(failed ? "Foto nicht lesbar" : "Foto wird geladen") }
             }
         }.task(id: "\(url.path)|\(pixels)|\(edits[url].key)") {
             let edit=edits[url], mark=edit.key
@@ -192,7 +192,7 @@ struct Workspace: View {
     }
     func choose() {
         let p=NSOpenPanel(); p.canChooseFiles=false; p.canChooseDirectories=true
-        p.prompt="Bildordner öffnen"
+        p.prompt="Fotoordner öffnen"
         if p.runModal() == .OK, let u=p.url { openFolder(u); namePhotos(u) }
     }
     /// Klicks in Seitenleiste und Menüs nehmen dem Bildbereich den Fokus; danach sollen die Tasten wieder dort wirken.
@@ -228,7 +228,7 @@ struct Workspace: View {
         guard !exporter.running, !library.picks.isEmpty, let source=library.folder else { return }
         let photos=library.picks, best=library.best, bookID=library.bookID
         let changes=Dictionary(uniqueKeysWithValues:Set(photos).filter(edits.isEdited).map { ($0,edits[$0]) })
-        let message=(photos.count==1 ? "Ein Bild wird" : "\(photos.count) Bilder werden")+" in deiner Reihenfolge in einen neuen Ordner kopiert und nummeriert."
+        let message=(photos.count==1 ? "Ein Foto wird" : "\(photos.count) Fotos werden")+" in deiner Reihenfolge in einen neuen Ordner kopiert und nummeriert."
         guard let chosen=chooseTarget(title:"Auswahl exportieren",message:message,name:"Fotobuch-Auswahl",source:source,options:NSHostingView(rootView:ExportOptions())) else { return }
         let places=UserDefaults.standard.bool(forKey:ExportOptions.key)
         Task {
@@ -239,7 +239,7 @@ struct Workspace: View {
                 guard try await exporter.run(photos,to:destination,best:best,edits:changes,places:places ? .shared : nil) else { return }
                 library.rememberExport(destination,from:source,bookID:bookID)
                 NSWorkspace.shared.open(destination)
-                if places && exporter.named==0 { library.error="Der Export ist fertig, aber zu keinem der Bilder ließ sich ein Ort finden. Deshalb stehen keine Ortsnamen dabei." }
+                if places && exporter.named==0 { library.error="Der Export ist fertig, aber zu keinem der Fotos ließ sich ein Ort finden. Deshalb stehen keine Ortsnamen dabei." }
             } catch { library.error=error.localizedDescription }
         }
     }
@@ -461,7 +461,7 @@ struct Workspace: View {
         // Bearbeitungen auch für Bilder aus Ordnern laden, die gerade nicht offen sind.
         do {
             for folder in Set(((try? shelf.read(id))?.album ?? []).map { BookPhoto.url($0).deletingLastPathComponent() }) { try edits.prepare(folder) }
-        } catch { library.error="Die Bearbeitungen einiger Bilder sind nicht lesbar. Im Fotobuch erscheinen diese Bilder unbearbeitet.\n\n"+error.localizedDescription }
+        } catch { library.error="Die Bearbeitungen einiger Fotos sind nicht lesbar. Im Fotobuch erscheinen diese Fotos unbearbeitet.\n\n"+error.localizedDescription }
         design.open(id) { edits[$0] }
         refocus()
     }
@@ -469,8 +469,8 @@ struct Workspace: View {
         let paths=bookPaths(photos), name=shelf.books.first { $0.id == id }?.name ?? ""
         guard !paths.isEmpty, let added=design.id == id ? design.add(paths,edits:{ edits[$0] }) : shelf.add(paths,to:id) else { return }
         let known=paths.count-added
-        notice=added == 0 ? (known == 1 ? "Das Bild ist schon in „\(name)“" : "Alle Bilder sind schon in „\(name)“")
-            : (added == 1 ? "1 Bild" : "\(added) Bilder")+" zu „\(name)“ hinzugefügt"+(known > 0 ? ", \(known) schon vorhanden" : "")
+        notice=added == 0 ? (known == 1 ? "Das Foto ist schon in „\(name)“" : "Alle Fotos sind schon in „\(name)“")
+            : (added == 1 ? "1 Foto" : "\(added) Fotos")+" zu „\(name)“ hinzugefügt"+(known > 0 ? ", \(known) schon vorhanden" : "")
         refocus()
     }
     func createBook(_ request:NewBook,_ name:String,_ format:String,_ photos:[String]) {
@@ -508,10 +508,10 @@ struct Workspace: View {
         guard !exporter.running, design.active, !design.book.pages.isEmpty else { return }
         design.flush()
         let book=design.book
-        var notes=["\(book.pages.count == 1 ? "Eine Seite wird" : "\(book.pages.count) Seiten werden") als Bilder in einen neuen Ordner gespeichert."]
+        var notes=["\(book.pages.count == 1 ? "Eine Seite wird" : "\(book.pages.count) Seiten werden") als JPG-Datei in einen neuen Ordner gespeichert."]
         if let hint=design.pageHint { notes.append(hint) }
         if book.empty>0 { notes.append(book.empty==1 ? "Ein Feld ist leer und bleibt weiß." : "\(book.empty) Felder sind leer und bleiben weiß.") }
-        if design.coarseCount>0 { notes.append(design.coarseCount==1 ? "Ein Bild hat zu wenig Bildpunkte für seine Größe." : "\(design.coarseCount) Bilder haben zu wenig Bildpunkte für ihre Größe.") }
+        if design.coarseCount>0 { notes.append(design.coarseCount==1 ? "Ein Foto hat zu wenig Bildpunkte für seine Größe." : "\(design.coarseCount) Fotos haben zu wenig Bildpunkte für ihre Größe.") }
         guard let chosen=chooseTarget(title:"Fotobuch exportieren",message:notes.joined(separator:"\n"),name:book.name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")+" – Seiten",source:library.folder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")) else { return }
         let changes=Dictionary(uniqueKeysWithValues:book.used.map(BookPhoto.url).filter(edits.isEdited).map { ($0,edits[$0]) })
         Task {
@@ -530,13 +530,13 @@ struct Workspace: View {
         ToolbarItemGroup(placement:.primaryAction) {
             Slider(value:$bookPageWidth,in:110...620) { Text("Seitengröße") }.labelsHidden().frame(width:110).help("Seiten größer oder kleiner anzeigen")
             Button { design.undo() } label:{ Label("Rückgängig",systemImage:"arrow.uturn.backward") }.disabled(design.past.isEmpty).help("Letzte Änderung am Buch zurücknehmen")
-            Button { if design.book.pages.isEmpty { design.propose() } else { asksPropose=true } } label:{ Label("Neuer Vorschlag",systemImage:"wand.and.stars") }.disabled(design.loading || design.picks.isEmpty).help("Alle Bilder dieses Buchs neu verteilen. Mit Rückgängig kommst du zurück.")
+            Button { if design.book.pages.isEmpty { design.propose() } else { asksPropose=true } } label:{ Label("Neuer Vorschlag",systemImage:"wand.and.stars") }.disabled(design.loading || design.picks.isEmpty).help("Alle Fotos dieses Buchs neu verteilen. Mit Rückgängig kommst du zurück.")
             Toggle(isOn:Binding(get:{ design.book.captions },set:{ design.setCaptions($0) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
-                .disabled(design.loading).help("Ortsnamen zu den Bildern schreiben. Dafür gehen die Koordinaten der Bilder an Apple.")
+                .disabled(design.loading).help("Ortsnamen zu den Fotos schreiben. Dafür gehen die Koordinaten der Fotos an Apple.")
         }
         ToolbarItem(placement:.primaryAction) {
             Button(action:exportBook) { Label("Seiten exportieren",systemImage:"square.and.arrow.up").labelStyle(.titleAndIcon) }
-                .disabled(design.loading || design.book.pages.isEmpty || exporter.running).help("Alle Seiten als Bilder in Druckgröße speichern")
+                .disabled(design.loading || design.book.pages.isEmpty || exporter.running).help("Alle Seiten als JPG-Dateien in Druckgröße speichern")
         }
     }
     // MARK: Bearbeiten
@@ -589,13 +589,13 @@ struct Workspace: View {
     var scopedFiles: [URL] {
         switch scope {
         case "Ordner": return library.allowed(library.files)
-        case "Einzelbild": return library.allowed(target.map { [$0] } ?? [])
+        case "Einzelfoto": return library.allowed(target.map { [$0] } ?? [])
         default: return library.allowed(library.picks)
         }
     }
     func begin(_ p: Provider) {
         pending=p
-        scope=detail != nil ? "Einzelbild" : (library.picks.isEmpty ? "Ordner" : "Auswahl")
+        scope=detail != nil ? "Einzelfoto" : (library.picks.isEmpty ? "Ordner" : "Auswahl")
 
     }
 
@@ -628,7 +628,7 @@ struct Workspace: View {
                             Button("Aus der Liste entfernen") { sources.remove(path) }
                         }
                 }
-                sidebarButton("Neu …","plus") { photoSource=nil; sourcePanel=true }.help("Ordner öffnen oder Bilder aus der Fotos-App holen")
+                sidebarButton("Neu …","plus") { photoSource=nil; sourcePanel=true }.help("Ordner öffnen oder Fotos aus der Fotos-App holen")
             }
             if library.folder != nil {
                 Section("Auswahl") {
@@ -642,7 +642,7 @@ struct Workspace: View {
                 ForEach(shelf.books) { book in
                     Label(book.name,systemImage:"book.closed").badge(book.count).tag(SidebarItem.book(book.id))
                         .contextMenu {
-                            Button(library.picks.count == 1 ? "Ausgewähltes Bild hinzufügen" : "\(library.picks.count) ausgewählte Bilder hinzufügen") { addToBook(library.picks,book.id) }.disabled(library.picks.isEmpty)
+                            Button(library.picks.count == 1 ? "Ausgewähltes Foto hinzufügen" : "\(library.picks.count) ausgewählte Fotos hinzufügen") { addToBook(library.picks,book.id) }.disabled(library.picks.isEmpty)
                             Divider()
                             Button("Umbenennen …") { draft=book.name; renaming = .book(book.id) }
                             Button("Duplizieren") { design.flush(); shelf.duplicate(book.id) }
@@ -661,12 +661,12 @@ struct Workspace: View {
     }
     var pickMenu: some View {
         Menu {
-            Button("Alle Bilder auswählen  ⌘A") { run(.pickAll) }.disabled(!enabled(.pickAll))
+            Button("Alle Fotos auswählen  ⌘A") { run(.pickAll) }.disabled(!enabled(.pickAll))
             Button("Nach Aufnahmedatum …") { run(.pickDates) }.disabled(!enabled(.pickDates))
             Button("Auswahl aufheben  ⇧⌘A") { run(.pickNone) }.disabled(!enabled(.pickNone))
             Divider()
             Button("Vorherige Auswahl wiederherstellen  ⌥⌘A") { run(.pickUndo) }.disabled(!enabled(.pickUndo))
-        } label:{ Label("Auswählen",systemImage:"checkmark.circle") }.help("Alle Bilder auswählen oder Auswahl aufheben").disabled(library.folder==nil)
+        } label:{ Label("Auswählen",systemImage:"checkmark.circle") }.help("Alle Fotos auswählen oder Auswahl aufheben").disabled(library.folder==nil)
     }
     var sortMenu: some View {
         Menu {
@@ -685,7 +685,7 @@ struct Workspace: View {
                 Button("Als eigene Reihenfolge übernehmen") { library.replacePicks(items,best:library.best); bookOrder=true; refocus() }
                     .disabled(library.picks.isEmpty || (order == .date && dates.loading))
             }
-        } label:{ Label("Sortieren",systemImage:"arrow.up.arrow.down") }.help("Bilder sortieren").disabled(library.folder==nil || section == .rejected)
+        } label:{ Label("Sortieren",systemImage:"arrow.up.arrow.down") }.help("Fotos sortieren").disabled(library.folder==nil || section == .rejected)
     }
     var viewMenu: some View {
         Menu {
@@ -695,7 +695,7 @@ struct Workspace: View {
             }
             Section("Ansicht") {
                 check("Kopfüber betrachten",inverted,.invert)
-                Button("Bild drehen") { run(.rotate) }.disabled(!enabled(.rotate))
+                Button("Foto drehen") { run(.rotate) }.disabled(!enabled(.rotate))
             }
         } label:{ Label("Hilfslinien",systemImage:"squareshape.split.3x3") }.help("Hilfslinien und Ansicht").disabled(library.folder==nil)
     }
@@ -712,7 +712,7 @@ struct Workspace: View {
             }
             Divider()
             SettingsLink { Text("Schlüssel und Modelle …") }
-        } label:{ Label("Bewerten",systemImage:"sparkles") }.help("Bilder mit KI bewerten").disabled(library.folder==nil || reviews.running)
+        } label:{ Label("Bewerten",systemImage:"sparkles") }.help("Fotos mit KI bewerten").disabled(library.folder==nil || reviews.running)
     }
     @ToolbarContentBuilder var editorItems: some ToolbarContent {
         ToolbarItem(placement:.navigation) {
@@ -723,7 +723,7 @@ struct Workspace: View {
         }
         ToolbarItemGroup(placement:.primaryAction) {
             Button("Zurück zum Original") { editor.resetFrame(); editor.edit=PhotoEdit() }
-                .disabled(editor.edit.isNeutral).help("Alle Bearbeitungen dieses Bildes entfernen")
+                .disabled(editor.edit.isNeutral).help("Alle Bearbeitungen dieses Fotos entfernen")
             Button {} label:{ Label("Original zeigen",systemImage:"square.split.2x1").labelStyle(.iconOnly) }
                 .buttonStyle(HoldStyle { editor.showOriginal=$0 }).help("Gedrückt halten, um das Original zu sehen · M")
             Toggle(isOn:Binding(get:{ editor.edit.wandOn },set:{ _ in editor.wave() })) { Label("Automatisch verbessern",systemImage:"wand.and.stars") }
@@ -741,20 +741,20 @@ struct Workspace: View {
                 Button { inspect(nil) } label:{ Label("Zurück zur Übersicht",systemImage:"chevron.left") }.help("Zurück zur Übersicht · Esc")
             }
             ToolbarItemGroup(placement:.primaryAction) {
-                Button { step(-1) } label:{ Label("Voriges Bild",systemImage:"arrow.left") }.disabled(items.first==u).help("Voriges Bild · ←")
-                Button { step(1) } label:{ Label("Nächstes Bild",systemImage:"arrow.right") }.disabled(items.last==u).help("Nächstes Bild · →")
-                Button("Bearbeiten") { run(.edit) }.disabled(!enabled(.edit)).help("Bild bearbeiten · ↩")
+                Button { step(-1) } label:{ Label("Voriges Foto",systemImage:"arrow.left") }.disabled(items.first==u).help("Voriges Foto · ←")
+                Button { step(1) } label:{ Label("Nächstes Foto",systemImage:"arrow.right") }.disabled(items.last==u).help("Nächstes Foto · →")
+                Button("Bearbeiten") { run(.edit) }.disabled(!enabled(.edit)).help("Foto bearbeiten · ↩")
             }
         }
         ToolbarItemGroup(placement:.primaryAction) { pickMenu; sortMenu; viewMenu; rateMenu }
         ToolbarItem(placement:.primaryAction) {
             // Mit Beschriftung, weil das Symbol allein leicht übersehen wird.
             Toggle(isOn:Binding(get:{ showPlaces },set:{ _ in run(.places) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
-                .disabled(!enabled(.places)).help(showPlaces ? "Ortsnamen auf den Bildern ausblenden · O" : "Ortsnamen auf den Bildern anzeigen und mit exportieren · O")
+                .disabled(!enabled(.places)).help(showPlaces ? "Ortsnamen auf den Fotos ausblenden · O" : "Ortsnamen auf den Fotos anzeigen und mit exportieren · O")
         }
         ToolbarItem(placement:.primaryAction) {
             Menu {
-                Section(library.picks.isEmpty ? "Noch keine Bilder ausgewählt" : library.picks.count == 1 ? "1 ausgewähltes Bild hinzufügen zu" : "\(library.picks.count) ausgewählte Bilder hinzufügen zu") {
+                Section(library.picks.isEmpty ? "Noch keine Fotos ausgewählt" : library.picks.count == 1 ? "1 ausgewähltes Foto hinzufügen zu" : "\(library.picks.count) ausgewählte Fotos hinzufügen zu") {
                     ForEach(shelf.books) { book in Button(book.name) { addToBook(library.picks,book.id) }.disabled(library.picks.isEmpty) }
                 }
                 Divider()
@@ -820,8 +820,8 @@ struct Workspace: View {
             Divider()
             Button(picked ? "Aus der Auswahl entfernen" : "Auswählen") { toggle(u) }
             if picked && library.picks.count > 1 {
-                bookMenu("Auswahl (\(library.picks.count) Bilder) zu Fotobuch hinzufügen",library.picks)
-                bookMenu("Nur dieses Bild zu Fotobuch hinzufügen",[u])
+                bookMenu("Auswahl (\(library.picks.count) Fotos) zu Fotobuch hinzufügen",library.picks)
+                bookMenu("Nur dieses Foto zu Fotobuch hinzufügen",[u])
             } else { bookMenu("Zu Fotobuch hinzufügen",[u]) }
             Divider()
             Button(library.best==u ? "Best Shot aufheben" : "Als Best Shot markieren") { library.bestShot(u) }
@@ -890,16 +890,16 @@ struct Workspace: View {
         switch section {
         case .all:
             ContentUnavailableView {
-                Label(library.busy ? "Bilder werden gelesen" : "Keine Bilder",systemImage:"photo.on.rectangle")
+                Label(library.busy ? "Fotos werden gelesen" : "Keine Fotos",systemImage:"photo.on.rectangle")
             } description:{
-                Text(library.busy ? library.status : library.files.isEmpty ? "In diesem Ordner liegen keine Bilddateien." : "Alle Bilder dieses Ordners sind aussortiert.")
+                Text(library.busy ? library.status : library.files.isEmpty ? "In diesem Ordner liegen keine Fotodateien." : "Alle Fotos dieses Ordners sind aussortiert.")
             } actions:{ if !library.busy { Button("Anderen Ordner öffnen …",action:choose) } }
         case .picks:
             ContentUnavailableView {
                 Label("Noch nichts ausgewählt",systemImage:"checkmark.circle")
-            } description:{ Text("Markiere Bilder mit P oder X. Hier bringst du sie dann in deine Reihenfolge.") } actions:{ Button("Alle Bilder zeigen") { show(.all) } }
+            } description:{ Text("Markiere Fotos mit P oder X. Hier bringst du sie dann in deine Reihenfolge.") } actions:{ Button("Alle Fotos zeigen") { show(.all) } }
         case .rejected:
-            ContentUnavailableView("Nichts aussortiert",systemImage:"eye.slash",description:Text("Mit H sortierst du Bilder aus. Die Dateien bleiben dabei erhalten."))
+            ContentUnavailableView("Nichts aussortiert",systemImage:"eye.slash",description:Text("Mit H sortierst du Fotos aus. Die Dateien bleiben dabei erhalten."))
         }
     }
 
@@ -969,15 +969,15 @@ struct Workspace: View {
                 }.padding(14)
             }
         } else {
-            ContentUnavailableView("Kein Bild markiert",systemImage:"info.circle")
+            ContentUnavailableView("Kein Foto markiert",systemImage:"info.circle")
         }
     }
 
     // MARK: Statusleiste
     var statusText: String {
         if showPlaces && placeNames.problem { return "Die Ortsnamen sind gerade nicht abrufbar. Die App versucht es gleich noch einmal." }
-        if section == .rejected { return "Die Dateien bleiben im Ordner. Z holt ein Bild zurück." }
-        if manualSequence && !library.picks.isEmpty { return "Bilder ziehen, um die Reihenfolge zu ändern. Oder mit ⌥← und ⌥→ verschieben." }
+        if section == .rejected { return "Die Dateien bleiben im Ordner. Z holt ein Foto zurück." }
+        if manualSequence && !library.picks.isEmpty { return "Fotos ziehen, um die Reihenfolge zu ändern. Oder mit ⌥← und ⌥→ verschieben." }
         if order == .ai { return "\(provider.rawValue) · \(reviews.values.count) bewertet" }
         return library.useVision ? "Apple Vision · "+library.status : ""
     }
@@ -1044,7 +1044,7 @@ struct Workspace: View {
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in editor.showOriginal=false }
         .onCommand(#selector(NSResponder.selectAll(_:))) { if !confirming, !help { run(.pickAll) } }
         .navigationTitle(design.active ? design.book.name : library.folder == nil ? "Bildauswahl" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
-        .navigationSubtitle(design.active ? (design.picks.count == 1 ? "1 Bild" : "\(design.picks.count) Bilder") : library.folder.map { sources.name($0.standardizedFileURL.path)+" · "+(items.count==1 ? "1 Bild" : "\(items.count) Bilder") } ?? "")
+        .navigationSubtitle(design.active ? (design.picks.count == 1 ? "1 Foto" : "\(design.picks.count) Fotos") : library.folder.map { sources.name($0.standardizedFileURL.path)+" · "+(items.count==1 ? "1 Foto" : "\(items.count) Fotos") } ?? "")
         .toolbar { toolbarItems }
         .inspector(isPresented:Binding(get:{ showInfo && library.folder != nil && !editor.active && !design.active },set:{ if library.folder != nil, !editor.active, !design.active { showInfo=$0 } })) {
             infoPanel.inspectorColumnWidth(min:220,ideal:250,max:360)
@@ -1070,7 +1070,7 @@ struct Workspace: View {
             PhotosImportPanel(done:{ result in
                 photosPanel=false
                 openFolder(result.folder); namePhotos(result.folder)
-                if result.failed>0 { library.error="\(result.failed) von \(result.total) Bildern konnten nicht kopiert werden. Du kannst den Import noch einmal versuchen.\n\n"+(result.reason ?? "") }
+                if result.failed>0 { library.error="\(result.failed) von \(result.total) Fotos konnten nicht kopiert werden. Du kannst den Import noch einmal versuchen.\n\n"+(result.reason ?? "") }
             },close:{ photosPanel=false })
         }
         .sheet(item:$newBook,onDismiss:{focused=true}) { request in
@@ -1092,13 +1092,13 @@ struct Workspace: View {
         .confirmationDialog("Fotobuch „\(deleting?.name ?? "")“ löschen?",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting=nil } }),presenting:deleting) { book in
             Button("Löschen",role:.destructive) { if design.id == book.id { design.close(keep:false) }; shelf.delete(book.id); refocus() }
             Button("Abbrechen",role:.cancel) {}
-        } message:{ _ in Text("Die Gestaltung geht verloren. Deine Bilder bleiben erhalten.") }
+        } message:{ _ in Text("Die Gestaltung geht verloren. Deine Fotos bleiben erhalten.") }
         .confirmationDialog("Alle Seiten neu anordnen?",isPresented:$asksPropose) {
             Button("Neu anordnen") { design.propose(); refocus() }
             Button("Abbrechen",role:.cancel) {}
-        } message:{ Text("Die App verteilt alle Bilder dieses Buchs neu. Deine bisherige Anordnung bekommst du mit „Rückgängig“ zurück, solange das Buch offen ist.") }
+        } message:{ Text("Die App verteilt alle Fotos dieses Buchs neu. Deine bisherige Anordnung bekommst du mit „Rückgängig“ zurück, solange das Buch offen ist.") }
         .alert("Fotobuch",isPresented:Binding(get:{ shelf.error != nil },set:{ if !$0 { shelf.error=nil } })) { Button("OK") {} } message:{ Text(shelf.error ?? "") }
-        .confirmationDialog("Änderungen an diesem Bild sichern?",isPresented:$editor.asking) {
+        .confirmationDialog("Änderungen an diesem Foto sichern?",isPresented:$editor.asking) {
             Button("Sichern",action:finishEditing)
             Button("Verwerfen",role:.destructive) { editor.close(); refocus() }
             Button("Weiter bearbeiten",role:.cancel) { refocus() }
@@ -1117,11 +1117,11 @@ struct Workspace: View {
             VStack(alignment:.leading,spacing:14) {
                 Label("Mit "+pending.rawValue+" bewerten",systemImage:pending.icon).font(.title2.bold())
                 Text(pending.model).font(.subheadline.monospaced()).foregroundStyle(.secondary)
-                Picker("Bilder",selection:$scope) {
-                    Text("Einzelbild").tag("Einzelbild"); Text("Auswahl").tag("Auswahl"); Text("Ordner").tag("Ordner")
+                Picker("Fotos",selection:$scope) {
+                    Text("Einzelfoto").tag("Einzelfoto"); Text("Auswahl").tag("Auswahl"); Text("Ordner").tag("Ordner")
                 }.pickerStyle(.segmented)
                 Text(pending == .local ? "Freigegebene Vorschauen werden auf diesem Mac mit LM Studio bewertet." : "Freigegebene Vorschauen werden an "+pending.rawValue+" gesendet. Es gelten die Kosten deines API-Projekts.")
-                Text("Freigegebene Bilder: "+String(scopedFiles.count)).font(.headline)
+                Text("Freigegebene Fotos: "+String(scopedFiles.count)).font(.headline)
                 HStack { Spacer(); Button("Abbrechen") { self.pending=nil }.keyboardShortcut(.cancelAction)
                     Button("Bewertung starten") {
                         requested=scopedFiles; provider=pending; online=true; bookOrder=false; order = .ai

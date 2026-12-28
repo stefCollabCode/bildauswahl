@@ -149,9 +149,9 @@ struct ExportOptions: View {
     @AppStorage(Self.key) private var places = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Toggle("Ort ins Bild schreiben (unten rechts)", isOn: $places)
+            Toggle("Ort ins Foto schreiben (unten rechts)", isOn: $places)
                 .onChange(of: places) { PlaceNames.shared.reset() }
-            Text("Nur in die Kopien. Für die Ortsnamen gehen die Koordinaten der Bilder an Apple, die Bilder selbst nicht.")
+            Text("Nur in die Kopien. Für die Ortsnamen gehen die Koordinaten der Fotos an Apple, die Fotos selbst nicht.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.leading, 20)
         }.frame(width: 380, alignment: .leading).padding(12)
     }

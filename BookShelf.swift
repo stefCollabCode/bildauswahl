@@ -70,7 +70,7 @@ import SwiftUI
                 else { error = "Ein älteres Fotobuch ist nicht lesbar und konnte nicht übernommen werden. Die Datei bleibt erhalten." }
             }
             for i in book.pages.indices { for s in book.pages[i].photos.indices { if let name = book.pages[i].photos[s]?.file { book.pages[i].photos[s]?.file = path(name) } } }
-            book.name = entry.name; book.album = []
+            book.name = entry.id == "original" ? "Fotobuch " + entry.name : entry.name; book.album = []
             _ = book.add(picks.map(path)); _ = book.add(book.pages.flatMap { $0.photos.compactMap { $0?.file } })
             if !book.album.isEmpty, attempt({ try write(UUID(), book) }) == nil { continue }
             moved.append(base + "." + entry.id)
@@ -101,8 +101,8 @@ struct NewBookPanel: View {
             if BookFormat.all.count > 1 { Picker("Format", selection: $format) { ForEach(BookFormat.all) { Text($0.name).tag($0.id) } } }
             else { LabeledContent("Format", value: BookFormat.all[0].name) }
             if request.photos.isEmpty {
-                Text("Das Buch ist zuerst leer. Bilder fügst du später mit der rechten Maustaste über „Zu Fotobuch hinzufügen“ ein.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else { Toggle(request.photos.count == 1 ? "Das Bild gleich einfügen" : "Die \(request.photos.count) ausgewählten Bilder gleich einfügen", isOn: $fill) }
+                Text("Das Buch ist zuerst leer. Fotos fügst du später mit der rechten Maustaste über „Zu Fotobuch hinzufügen“ ein.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else { Toggle(request.photos.count == 1 ? "Das Foto gleich einfügen" : "Die \(request.photos.count) ausgewählten Fotos gleich einfügen", isOn: $fill) }
             HStack {
                 Spacer()
                 Button("Abbrechen", action: close).keyboardShortcut(.cancelAction)
@@ -122,8 +122,8 @@ struct NewPhotosPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Neue Fotos", systemImage: "photo.badge.plus").font(.title2.bold())
             TextField("Name in der App (freiwillig)", text: $name).textFieldStyle(.roundedBorder)
-            option("Ordner auf diesem Mac", "Die Bilder bleiben, wo sie sind.", "folder", .folder)
-            option("Aus der Fotos-App", "Album, einzelne Bilder oder Zeitraum. Den Speicherort wählst du im nächsten Schritt.", "photo.on.rectangle.angled", .photos)
+            option("Ordner auf diesem Mac", "Die Fotos bleiben, wo sie sind.", "folder", .folder)
+            option("Aus der Fotos-App", "Album, einzelne Fotos oder Zeitraum. Den Speicherort wählst du im nächsten Schritt.", "photo.on.rectangle.angled", .photos)
             HStack { Spacer(); Button("Abbrechen", action: close).keyboardShortcut(.cancelAction) }
         }.padding(24).frame(width: 420)
     }

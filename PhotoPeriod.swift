@@ -50,7 +50,7 @@ struct PeriodPicker: View {
                 if searching { ProgressView().controlSize(.small) }
             }.fixedSize(horizontal: false, vertical: true)
             HStack {
-                Text(searching ? "Suche Bilder …" : found.isEmpty ? "Keine Bilder in diesem Zeitraum" : "\(ids.count) von \(found.count) Bildern gewählt").font(.headline)
+                Text(searching ? "Suche Fotos …" : found.isEmpty ? "Keine Fotos in diesem Zeitraum" : "\(ids.count) von \(found.count) Fotos gewählt").font(.headline)
                 Spacer()
                 Button("Alle") { choice.skipped = []; update() }.disabled(searching || ids.count == found.count)
                 Button("Keine") { choice.skipped = Set(found.map(\.id)); update() }.disabled(searching || ids.isEmpty)
@@ -67,12 +67,12 @@ struct PeriodPicker: View {
                                         .background(Circle().fill(.black.opacity(0.35)).padding(2)).padding(5)
                                 }
                         }.buttonStyle(.plain)
-                            .accessibilityLabel(photo.asset.creationDate?.formatted(date: .long, time: .shortened) ?? "Bild")
+                            .accessibilityLabel(photo.asset.creationDate?.formatted(date: .long, time: .shortened) ?? "Foto")
                             .accessibilityValue(on ? "Gewählt" : "Nicht gewählt")
                     }
                 }.padding(2)
             }.frame(height: 320)
-            Text("Klicke Bilder an, die du nicht importieren möchtest.").font(.caption).foregroundStyle(.secondary)
+            Text("Klicke Fotos an, die du nicht importieren möchtest.").font(.caption).foregroundStyle(.secondary)
         }
         .task(id: choice.range) {
             searching = true; ids = []

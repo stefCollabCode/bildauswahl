@@ -121,6 +121,10 @@ enum PhotosImport {
     static var defaultRoot: URL {
         FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("Bildauswahl", isDirectory: true)
     }
+    /// Der Ordner hieß früher „Einzelne Bilder“. Gibt es ihn schon, kommen neue Fotos weiter dorthin.
+    static var singlesName: String {
+        FileManager.default.fileExists(atPath: defaultRoot.appendingPathComponent("Einzelne Bilder").path) ? "Einzelne Bilder" : "Einzelne Fotos"
+    }
     /// Ein selbst gewählter Ordner muss vorhanden sein, sonst fehlt vielleicht nur die externe Festplatte.
     static func customRoot() throws -> URL? {
         guard let path = UserDefaults.standard.string(forKey: rootKey), !path.isEmpty else { return nil }
@@ -171,14 +175,14 @@ enum PhotosImport {
     static func run(picked ids: [String], progress: @escaping @MainActor (Int, Int) -> Void) async throws -> ImportResult {
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: imagesOnly)
         guard assets.count > 0 else {
-            throw ReviewError("Bildauswahl hat auf die gewählten Bilder keinen Zugriff. Erlaube in den Systemeinstellungen unter „Datenschutz & Sicherheit“ → „Fotos“ den vollen Zugriff.")
+            throw ReviewError("Bildauswahl hat auf die gewählten Fotos keinen Zugriff. Erlaube in den Systemeinstellungen unter „Datenschutz & Sicherheit“ → „Fotos“ den vollen Zugriff.")
         }
-        let (folder, index) = try destination(for: Album(id: "einzelne-bilder", name: "Einzelne Bilder", count: assets.count))
+        let (folder, index) = try destination(for: Album(id: "einzelne-bilder", name: singlesName, count: assets.count))
         let result = try await copy(assets, to: folder, index: index, progress: progress)
         let missing = ids.count - assets.count
         guard missing > 0 else { return result }
         return ImportResult(folder: folder, total: ids.count, failed: result.failed + missing,
-                            reason: result.reason ?? "Auf einige Bilder hat Bildauswahl keinen Zugriff.")
+                            reason: result.reason ?? "Auf einige Fotos hat Bildauswahl keinen Zugriff.")
     }
 
     /// Ein selbst gewählter Zielordner nimmt alle Bilder direkt auf, ohne Unterordner.
@@ -214,7 +218,7 @@ enum PhotosImport {
             let original = resources.first { $0.type == .photo }
             // fullSizePhoto ist die in der Fotos-App bearbeitete Fassung.
             guard let source = resources.first(where: { $0.type == .fullSizePhoto }) ?? original else {
-                failed += 1; reason = reason ?? "Zu einem Foto fehlt die Bilddatei."; continue
+                failed += 1; reason = reason ?? "Zu einem Foto fehlt die Datei."; continue
             }
             let part = folder.appendingPathComponent(".import-" + UUID().uuidString)
             defer { try? fm.removeItem(at: part) }
@@ -288,12 +292,12 @@ struct PhotosImportPanel: View {
                 }
             case .list:
                 HStack {
-                    Text("Einzelne Bilder aus der ganzen Mediathek")
+                    Text("Einzelne Fotos aus der ganzen Mediathek")
                     Spacer()
-                    Button("Bilder auswählen …") { picking = true }
+                    Button("Fotos auswählen …") { picking = true }
                 }
                 HStack {
-                    Text("Bilder aus einem Zeitraum")
+                    Text("Fotos aus einem Zeitraum")
                     Spacer()
                     Button("Zeitraum wählen …") { message = nil; phase = .period }
                 }
@@ -303,27 +307,27 @@ struct PhotosImportPanel: View {
                 List(shown, selection: $chosen) { a in
                     HStack { Text(a.name).lineLimit(1); Spacer(); Text("\(a.count)").foregroundStyle(.secondary).monospacedDigit() }
                 }.frame(height: 260).overlay {
-                    if shown.isEmpty { Text(albums.isEmpty ? "Keine Alben mit Bildern gefunden." : "Kein passendes Album").foregroundStyle(.secondary) }
+                    if shown.isEmpty { Text(albums.isEmpty ? "Keine Alben mit Fotos gefunden." : "Kein passendes Album").foregroundStyle(.secondary) }
                 }
                 Divider()
                 targetRow
-                Text((customRoot.isEmpty ? "Für jedes Album entsteht dort ein eigener Ordner." : "Die Bilder kommen direkt in diesen Ordner, zu den schon vorhandenen.") + " Deine Fotos-App bleibt unverändert.")
+                Text((customRoot.isEmpty ? "Für jedes Album entsteht dort ein eigener Ordner." : "Die Fotos kommen direkt in diesen Ordner, zu den schon vorhandenen.") + " Deine Fotos-App bleibt unverändert.")
                     .font(.caption).foregroundStyle(.secondary)
             case .period:
                 PeriodPicker(choice: $period, ids: $periodIDs)
             case .ready:
                 HStack {
-                    Text(pickedIDs.count == 1 ? "1 Bild ausgewählt" : "\(pickedIDs.count) Bilder ausgewählt").font(.headline)
+                    Text(pickedIDs.count == 1 ? "1 Foto ausgewählt" : "\(pickedIDs.count) Fotos ausgewählt").font(.headline)
                     Spacer()
-                    Button("Andere Bilder …") { if fromPeriod { message = nil; phase = .period } else { picking = true } }
+                    Button("Andere Fotos …") { if fromPeriod { message = nil; phase = .period } else { picking = true } }
                 }
                 Divider()
                 targetRow
-                Text((customRoot.isEmpty ? "Die Bilder sammeln sich dort im Ordner „Einzelne Bilder“." : "Die Bilder kommen direkt in diesen Ordner, zu den schon vorhandenen.") + " Deine Fotos-App bleibt unverändert.")
+                Text((customRoot.isEmpty ? "Die Fotos sammeln sich dort im Ordner „\(PhotosImport.singlesName)“." : "Die Fotos kommen direkt in diesen Ordner, zu den schon vorhandenen.") + " Deine Fotos-App bleibt unverändert.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             case .importing:
-                ProgressView(value: Double(processed), total: Double(max(total, 1))) { Text("Kopiere Bilder …") } currentValueLabel: { Text("\(processed) von \(total)").monospacedDigit() }
-                Text("Bilder aus iCloud werden zuerst geladen. Das kann etwas dauern.").font(.caption).foregroundStyle(.secondary)
+                ProgressView(value: Double(processed), total: Double(max(total, 1))) { Text("Kopiere Fotos …") } currentValueLabel: { Text("\(processed) von \(total)").monospacedDigit() }
+                Text("Fotos aus iCloud werden zuerst geladen. Das kann etwas dauern.").font(.caption).foregroundStyle(.secondary)
             }
             if let message { Text(message).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             HStack {
@@ -359,7 +363,7 @@ struct PhotosImportPanel: View {
             guard !items.isEmpty else { return }
             picked = []; fromPeriod = false
             pickedIDs = items.compactMap(\.itemIdentifier)
-            message = pickedIDs.isEmpty ? "Die gewählten Bilder konnten nicht zugeordnet werden." : nil
+            message = pickedIDs.isEmpty ? "Die gewählten Fotos konnten nicht zugeordnet werden." : nil
             phase = pickedIDs.isEmpty ? .list : .ready
         }
     }
@@ -380,7 +384,7 @@ struct PhotosImportPanel: View {
     private func chooseTarget() {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.canCreateDirectories = true
-        panel.message = "In welchen Ordner sollen die Bilder kopiert werden?"
+        panel.message = "In welchen Ordner sollen die Fotos kopiert werden?"
         panel.prompt = "Auswählen"
         if FileManager.default.fileExists(atPath: targetPath) { panel.directoryURL = URL(fileURLWithPath: targetPath, isDirectory: true) }
         if panel.runModal() == .OK, let url = panel.url { customRoot = url.path; message = nil }
@@ -395,7 +399,7 @@ struct PhotosImportPanel: View {
                 let result = try await job { processed = $0; total = $1 }
                 if result.failed == result.total {
                     phase = pickedIDs.isEmpty ? .list : .ready
-                    message = "Es konnte kein Bild kopiert werden. " + (result.reason ?? "")
+                    message = "Es konnte kein Foto kopiert werden. " + (result.reason ?? "")
                 } else { done(result) }
             } catch is CancellationError {
             } catch {

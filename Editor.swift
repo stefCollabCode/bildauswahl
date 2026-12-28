@@ -199,7 +199,7 @@ struct EditorView: View {
                     }.scrollDisabled(session.zoom == 1)
                 }
             } else if session.failed {
-                ContentUnavailableView("Dieses Bild lässt sich nicht bearbeiten", systemImage: "photo.badge.exclamationmark")
+                ContentUnavailableView("Dieses Foto lässt sich nicht bearbeiten", systemImage: "photo.badge.exclamationmark")
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }.overlay(alignment: .top) {
             if session.showOriginal { Text("Original").font(.callout.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 5).background(.regularMaterial, in: Capsule()).padding(12) }

@@ -55,9 +55,9 @@ struct WelcomeView: View {
         VStack(spacing:12) {
             contactMark
             Text("Bildauswahl").font(.title.bold())
-            Text("Öffne einen Bildordner oder hole Bilder aus der Fotos-App. Mit den Pfeiltasten sichtest du deine Fotos, mit P wählst du aus und gehst weiter.")
+            Text("Öffne einen Fotoordner oder hole Fotos aus der Fotos-App. Mit den Pfeiltasten sichtest du deine Fotos, mit P wählst du aus und gehst weiter.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).frame(maxWidth:350)
-            Button("Bildordner öffnen …",action:choose).buttonStyle(.borderedProminent)
+            Button("Fotoordner öffnen …",action:choose).buttonStyle(.borderedProminent)
             Button("Aus Fotos-App …",action:photos)
         }.padding().task(id:reducedMotion) {
             if reducedMotion { visible=6;ring=1;return }

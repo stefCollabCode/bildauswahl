@@ -29,7 +29,7 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Bildauswahl kopiert von dir gewählte Alben und Bilder in einen Ordner, damit du sie sichten kannst. Deine Mediathek wird nicht verändert.</string>
+	<string>Bildauswahl kopiert von dir gewählte Alben und Fotos in einen Ordner, damit du sie sichten kannst. Deine Mediathek wird nicht verändert.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

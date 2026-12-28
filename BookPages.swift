@@ -210,7 +210,7 @@ enum BookPrint {
     }
 
     static func render(_ page: BookSheet, format: BookFormat, captions: Bool, edits: [URL: PhotoEdit], labels: [URL: String]) throws -> CGImage {
-        func fail(_ file: String) -> Error { ReviewError("„\(BookPhoto.url(file).lastPathComponent)“ konnte nicht gelesen werden, deshalb wurden keine Buchseiten erstellt. Lege die Datei wieder an ihren alten Platz oder tausche das Bild im Fotobuch aus. Ihr Platz war: \(BookPhoto.url(file).deletingLastPathComponent().path)") }
+        func fail(_ file: String) -> Error { ReviewError("„\(BookPhoto.url(file).lastPathComponent)“ konnte nicht gelesen werden, deshalb wurden keine Buchseiten erstellt. Lege die Datei wieder an ihren alten Platz oder tausche das Foto im Fotobuch aus. Ihr Platz war: \(BookPhoto.url(file).deletingLastPathComponent().path)") }
         let photos = page.photos.map { p in p.map { ($0, BookPhoto.url($0.file)) } }
         let sizes = try photos.map { p -> CGSize? in
             guard let (photo, url) = p else { return nil }

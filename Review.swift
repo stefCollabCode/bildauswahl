@@ -17,10 +17,10 @@ enum ReviewIssue: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .key: return "Hinterlege einen OpenAI-Schlüssel in den Einstellungen."
-        case .image: return "Für dieses Bild lässt sich keine Vorschau erzeugen."
+        case .image: return "Für dieses Foto lässt sich keine Vorschau erzeugen."
         case .response: return "Die KI-Antwort enthält keine vollständige Bewertung. Du kannst die Analyse fortsetzen."
         case .http(let code,let kind):
-            if kind == "insufficient_quota" { return "Das OpenAI-Projekt hat kein verfügbares API-Guthaben. Bereits bewertete Bilder sind gespeichert." }
+            if kind == "insufficient_quota" { return "Das OpenAI-Projekt hat kein verfügbares API-Guthaben. Bereits bewertete Fotos sind gespeichert." }
             if code == 401 { return "Der API-Schlüssel ist ungültig oder abgelaufen. Wähle eine aktuelle Schlüsseldatei." }
             return "OpenAI meldet HTTP \(code). Du kannst die Analyse später fortsetzen."
         }

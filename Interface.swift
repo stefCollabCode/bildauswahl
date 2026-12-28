@@ -9,7 +9,7 @@ enum PhotoSection: String, CaseIterable, Identifiable {
     case all, picks, rejected
     var id: Self { self }
     var title: String {
-        switch self { case .all: return "Alle Bilder"; case .picks: return "Ausgewählt"; case .rejected: return "Aussortiert" }
+        switch self { case .all: return "Alle Fotos"; case .picks: return "Ausgewählt"; case .rejected: return "Aussortiert" }
     }
     var icon: String {
         switch self { case .all: return "photo.on.rectangle"; case .picks: return "checkmark.circle"; case .rejected: return "eye.slash" }
@@ -134,7 +134,7 @@ struct AppMenus: Commands {
             item(.info)
         }
         SidebarCommands()
-        CommandMenu("Bild") {
+        CommandMenu("Foto") {
             item(.pickNext); item(.pick); item(.best)
             Divider()
             // ⌘A gehört schon zu „Bearbeiten > Alles auswählen“ und wirkt dort auch auf Bilder.
