@@ -21,6 +21,8 @@ import SwiftUI
     private let shelf: BookShelf
     /// Zuletzt gezeigte Seite je Buch, damit du dort weitermachst, wo du warst.
     private var lastPages = [UUID: UUID]()
+    /// Wechselt zu den Angaben einer Tour.
+    var openTour: (UUID) -> Void = { _ in }
 
     init(shelf: BookShelf) { self.shelf = shelf }
     var format: BookFormat { BookFormat.find(book.format) ?? BookFormat.all[0] }
@@ -37,7 +39,7 @@ import SwiftUI
     var unplaced: [String] { let used = book.used; return picks.filter { !used.contains($0) } }
     func url(_ name: String) -> URL { BookPhoto.url(name) }
     func aspect(_ name: String) -> Double? { sizes[name].map { $0.width/$0.height } }
-    func frames(_ sheet: BookSheet) -> [CGRect] { sheet.layout.frames(format, aspects: sheet.photos.map { $0.flatMap { aspect($0.file) } }, captions: book.captions) }
+    func frames(_ sheet: BookSheet) -> [CGRect] { sheet.map != nil ? [] : sheet.layout.frames(format, aspects: sheet.photos.map { $0.flatMap { aspect($0.file) } }, captions: book.captions) }
     /// Zu wenig Bildpunkte für einen scharfen Druck in dieser Größe.
     func coarse(_ photo: BookPhoto, _ frame: CGRect) -> Bool { sizes[photo.file].map { BookPrint.resolution($0, photo, frame) < BookPrint.least } ?? false }
     private var coarseCover: Int {
@@ -70,7 +72,7 @@ import SwiftUI
         let jobs = Set(book.album).union(book.printed).map { ($0, url($0), edits(url($0))) }
         for (name, _, edit) in jobs { if let known = shelf.sizes[name], known.edit == edit.key { sizes[name] = known.size } }
         // Sind alle Größen schon bekannt, ist das Buch sofort da. Geänderte Dateien werden dann nebenbei neu gemessen.
-        loading = book.pages.isEmpty || jobs.contains { shelf.sizes[$0.0]?.edit != $0.2.key }
+        loading = book.bare || jobs.contains { shelf.sizes[$0.0]?.edit != $0.2.key }
         func start() { page = lastPages[id].flatMap { p in book.has(p) ? p : nil } ?? book.pages.first?.id }
         if !loading { start() }
         opening = Task {
@@ -78,7 +80,7 @@ import SwiftUI
             guard !Task.isCancelled, loading else { return }
             loading = false
             // Nur ein Buch ohne Seiten bekommt einen Vorschlag. Alles andere bleibt, wie es gespeichert wurde.
-            if book.pages.isEmpty, !book.album.isEmpty { propose(); past = [] }
+            if book.bare, !book.album.isEmpty { propose(); past = [] }
             start()
         }
     }
@@ -187,10 +189,10 @@ import SwiftUI
     func propose() {
         distribute(book.wanted)
     }
-    /// Verteilt alle Fotos neu; `count` nil heißt automatische Seitenzahl.
+    /// Verteilt alle Fotos neu; `count` nil heißt automatische Seitenzahl. Karten bleiben im Buch und zählen mit.
     func distribute(_ count: Int?) {
-        let pages = BookLayout.suggest(readable(picks), format: format, captions: book.captions, count: count)
-        change { $0.pages = pages; $0.wanted = count }
+        let pages = BookLayout.suggest(readable(picks), format: format, captions: book.captions, count: count.map { max(1, $0 - book.cards) })
+        change { $0.pages = BookLayout.keepMaps($0.pages, in: pages); $0.wanted = count }
         page = book.pages.first?.id; slot = nil
     }
     /// Leere Seiten am Ende.
@@ -268,6 +270,19 @@ import SwiftUI
         change { b in b.pages.insert(new, at: (b.pages.firstIndex { $0.id == page } ?? b.pages.count - 1) + 1) }
         page = new.id; slot = 0
     }
+    // MARK: Karten
+    /// Fügt Karten hinter der gewählten Seite ein, ohne Wahl am Ende.
+    func addMaps(_ stages: [UUID]) {
+        guard !stages.isEmpty else { return }
+        let fresh = stages.map(BookSheet.card)
+        change { b in
+            let at = page == BookCover.id ? 0 : b.pages.firstIndex { $0.id == page }.map { $0 + 1 } ?? b.pages.count
+            b.pages.insert(contentsOf: fresh, at: at)
+        }
+        page = fresh[0].id; slot = nil
+    }
+    /// Verschiebt das Infofeld; nil sucht den Platz wieder selbst.
+    func moveInfo(_ page: UUID, _ spot: CGPoint?) { edit(page) { $0.map?.spot = spot } }
     func deletePage() {
         guard let i = book.pages.firstIndex(where: { $0.id == page }) else { return }
         change { $0.pages.remove(at: i) }
@@ -337,6 +352,7 @@ struct BookPageView: View {
         let format = design.format, scale = width/format.trim.width, slots = design.frames(sheet)
         ZStack(alignment: .topLeading) {
             Color.white.contentShape(Rectangle()).onTapGesture { design.page = sheet.id; design.slot = nil; design.swapping = nil }
+            if sheet.map != nil { BookMapView(design: design, sheet: sheet, scale: scale) }
             ForEach(Array(slots.enumerated()), id: \.offset) { i, slot in
                 let spot = BookDesign.Spot(page: sheet.id, slot: i)
                 field(spot, slot, scale, format).frame(width: slot.width*scale, height: slot.height*scale)
@@ -552,7 +568,7 @@ struct BookPanel: View {
                         Button { design.addPage() } label: { Image(systemName: "plus") }.help("Neue Seite dahinter").accessibilityLabel("Neue Seite dahinter")
                         Button { design.deletePage() } label: { Image(systemName: "trash") }.help("Seite entfernen. Ihre Fotos bleiben im Fotobuch.").accessibilityLabel("Seite entfernen")
                     }
-                    ForEach(1...4, id: \.self) { n in
+                    if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else { ForEach(1...4, id: \.self) { n in
                         Text(n == 1 ? "1 Foto" : "\(n) Fotos").font(.callout).foregroundStyle(.secondary)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
                             ForEach(BookTemplate.all.filter { $0.count == n }) { t in
@@ -561,7 +577,7 @@ struct BookPanel: View {
                                 }.buttonStyle(.plain).help(t.name).accessibilityLabel(t.name).accessibilityAddTraits(sheet.template == t.id ? .isSelected : [])
                             }
                         }
-                    }
+                    } }
                 } else { Text("Klicke auf eine Seite, um ihre Vorlage zu ändern, oder auf ein Foto, um den Ausschnitt anzupassen.").foregroundStyle(.secondary) }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -636,16 +652,16 @@ struct PageCountPanel: View {
     @State private var count: Int
     init(design: BookDesign, close: @escaping () -> Void) {
         self.design = design; self.close = close
-        _count = State(initialValue: design.format.allowed(design.book.pages.isEmpty ? design.book.wanted ?? design.format.pages.lowerBound : design.book.pages.count))
+        _count = State(initialValue: design.format.allowed(design.book.bare ? design.book.wanted ?? design.book.pages.count : design.book.pages.count))
     }
     private func run(_ action: (Int) -> Void) { action(design.format.allowed(count)); close() }
     var body: some View {
-        let now = design.book.pages.count, next = design.format.allowed(count)
+        let now = design.book.pages.count, next = design.format.allowed(count), cards = design.book.cards
         VStack(alignment: .leading, spacing: 12) {
             HStack { Text("Anzahl der Seiten").font(.headline); Spacer(); PageCountField(count: $count, format: design.format) }
-            Text("Möglich sind \(design.format.pages.lowerBound) bis \(design.format.pages.upperBound) Seiten. " + PageCountField.hint(design.picks.count, next)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Möglich sind \(design.format.pages.lowerBound) bis \(design.format.pages.upperBound) Seiten. " + (cards == 0 ? "" : "Davon \(cards == 1 ? "ist 1 eine Karte" : "sind \(cards) Karten"). ") + (next > cards ? PageCountField.hint(design.picks.count, next - cards) : "Für Fotos bleibt so keine Seite.")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
-            if design.picks.isEmpty && now == 0 {
+            if design.picks.isEmpty && design.book.bare {
                 Button("Übernehmen") { run { design.want($0) } }.keyboardShortcut(.defaultAction)
             } else {
                 if next > now, now > 0 {
@@ -655,7 +671,7 @@ struct PageCountPanel: View {
                     Button(now - next == 1 ? "1 leere Seite am Ende entfernen" : "\(now - next) leere Seiten am Ende entfernen") { run(design.resize) }
                     note("Deine Anordnung bleibt, wie sie ist.")
                 }
-                Button("Alle Fotos auf \(next) Seiten verteilen") { run { design.distribute($0) } }.disabled(design.picks.isEmpty)
+                Button("Alle Fotos auf \(next) Seiten verteilen") { run { design.distribute($0) } }.disabled(design.picks.isEmpty || next <= cards)
                 Button("Seitenzahl automatisch wählen") { design.distribute(nil); close() }.disabled(design.picks.isEmpty)
                 if now > 0 { note("Beides ordnet alle Seiten neu an. Mit „Rückgängig“ kommst du zurück, solange das Buch offen ist.") }
             }

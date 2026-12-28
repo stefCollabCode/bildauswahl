@@ -1,0 +1,350 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+// Bereich „Karten“: Etappen einer Tour ansehen, korrigieren und in ein Fotobuch einfügen.
+
+extension Stage {
+    var menuTitle: String { "Etappe \(number)" + (title.isEmpty ? "" : ": " + title) }
+}
+
+/// Kartenbild ohne Infofeld. Zeichnet im Hintergrund neu, sobald sich etwas ändert, und zeigt bis dahin das alte Bild.
+struct StageMapImage: View {
+    let map: StageMap, width: Double
+    var store = TileStore.shared
+    @State private var bitmap: CGImage?
+    @State private var problem: String?
+    @State private var round = 0
+    var body: some View {
+        // Stufen, damit nicht jede kleine Größenänderung neu gezeichnet wird.
+        let pixels = [700, 1300, 2000, 2800].first { Double($0) >= width*1.8 } ?? 2800
+        ZStack {
+            Color(red: 0.97, green: 0.96, blue: 0.93)
+            if let bitmap { Image(decorative: bitmap, scale: 1).resizable().interpolation(.high) }
+            if let problem, bitmap == nil {
+                VStack(spacing: 8) {
+                    Label(problem, systemImage: "wifi.exclamationmark").font(.callout).multilineTextAlignment(.center)
+                    Button("Noch einmal versuchen") { self.problem = nil; round += 1 }
+                }.padding(20)
+            } else if bitmap == nil { ProgressView() }
+        }.frame(width: width, height: width*map.format.height/map.format.width)
+        .task(id: "\(map.key)|\(pixels)|\(round)") {
+            let map = map, store = store
+            do {
+                let tiles = try await store.tiles(map.tiles)
+                let work = Task.detached(priority: .userInitiated) { Task.isCancelled ? nil : map.image(tiles, width: pixels, info: false) }
+                let image = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+                if !Task.isCancelled, let image { bitmap = image; problem = nil }
+            } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        }
+    }
+}
+
+/// Das Infofeld, gezeichnet wie im Druck.
+struct StageInfoView: View {
+    let map: StageMap, scale: Double
+    /// Platz für den Schatten.
+    static let edge = 3.0
+    var body: some View {
+        let size = map.infoSize
+        Canvas { context, _ in
+            context.withCGContext { c in c.scaleBy(x: scale, y: scale); map.drawInfo(c, at: CGPoint(x: Self.edge, y: Self.edge)) }
+        }.frame(width: (size.width + 2*Self.edge)*scale, height: (size.height + 2*Self.edge)*scale)
+    }
+}
+
+/// Fertige Karte mit Infofeld, an der Schnittkante beschnitten.
+struct StagePhoto: View {
+    let map: StageMap, scale: Double
+    var store = TileStore.shared
+    var body: some View {
+        let trim = map.format.trim, spot = map.infoFrame.origin
+        ZStack(alignment: .topLeading) {
+            StageMapImage(map: map, width: map.format.width*scale, store: store).id(map.stage.id)
+            StageInfoView(map: map, scale: scale).offset(x: (spot.x - StageInfoView.edge)*scale, y: (spot.y - StageInfoView.edge)*scale)
+        }
+        .offset(x: -map.format.bleed*scale, y: -map.format.bleed*scale)
+        .frame(width: trim.width*scale, height: trim.height*scale, alignment: .topLeading).clipped()
+        .shadow(color: .black.opacity(0.25), radius: 3, y: 1).environment(\.colorScheme, .light)
+    }
+}
+
+/// Kartenseite im Fotobuch mit verschiebbarem Infofeld. Rechnet auf der ganzen Druckfläche.
+struct BookMapView: View {
+    @ObservedObject var design: BookDesign
+    let sheet: BookSheet, scale: Double
+    @ObservedObject private var tours = TourShelf.shared
+    @State private var drag: CGPoint?
+    var body: some View {
+        let format = design.format, wide = format.width*scale
+        ZStack(alignment: .topLeading) {
+            if let map = tours.map(sheet, design.book, format) {
+                StageMapImage(map: map, width: wide).contentShape(Rectangle()).onTapGesture { pick() }
+                    .accessibilityElement().accessibilityLabel("Karte, " + map.stage.menuTitle)
+                let home = map.infoFrame.origin, at = drag ?? home, edge = StageInfoView.edge
+                StageInfoView(map: map, scale: scale)
+                    .overlay { if design.page == sheet.id { RoundedRectangle(cornerRadius: 1.8*scale).strokeBorder(Color.accentColor, lineWidth: drag == nil ? 1 : 2).padding(edge*scale) } }
+                    .contentShape(Rectangle()).onHover { inside in (inside ? NSCursor.openHand : NSCursor.arrow).set() }
+                    .onTapGesture { pick() }
+                    .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("book")).onChanged { v in
+                        pick(); drag = map.clamped(CGPoint(x: home.x + v.translation.width/scale, y: home.y + v.translation.height/scale))
+                    }.onEnded { _ in if let drag { design.moveInfo(sheet.id, drag) }; drag = nil })
+                    .offset(x: (at.x - edge)*scale, y: (at.y - edge)*scale)
+                    .help("Mit der Maus verschieben")
+                    .accessibilityElement().accessibilityLabel("Infofeld, " + map.stage.menuTitle)
+            } else {
+                Color.gray.opacity(0.12).frame(width: wide, height: format.height*scale)
+                Label("Etappe fehlt", systemImage: "map").font(.callout).foregroundStyle(.secondary).frame(width: wide, height: format.height*scale).allowsHitTesting(false)
+            }
+        }.frame(width: wide, height: format.height*scale, alignment: .topLeading)
+    }
+    private func pick() { if design.page != sheet.id || design.slot != nil || design.swapping != nil { design.page = sheet.id; design.slot = nil; design.swapping = nil } }
+}
+
+/// Einstellungen einer Kartenseite rechts neben dem Buch.
+struct MapPanel: View {
+    @ObservedObject var design: BookDesign
+    let sheet: BookSheet
+    @ObservedObject private var tours = TourShelf.shared
+    var body: some View {
+        if let map = tours.map(sheet, design.book, design.format), let tour = tours.tour(of: map.stage.id) {
+            Text(map.stage.menuTitle).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            Text("Ziehe das Feld mit den Angaben an die gewünschte Stelle oder wähle eine Ecke:").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                corner(map, .topLeft, "arrow.up.left", "Oben links"); corner(map, .topRight, "arrow.up.right", "Oben rechts")
+                corner(map, .bottomLeft, "arrow.down.left", "Unten links"); corner(map, .bottomRight, "arrow.down.right", "Unten rechts")
+                Button("Automatisch") { design.moveInfo(sheet.id, nil) }.disabled(sheet.map?.spot == nil).help("Die Ecke, in der am wenigsten Strecke verdeckt ist")
+            }.controlSize(.small)
+            Divider()
+            LabeledContent("Maßstab", value: Tour.text(map.scale))
+            Text("Er gilt für alle Karten in diesem Fotobuch.").font(.caption).foregroundStyle(.secondary)
+            if !Tour.fits(map.stage, map.scale, design.format) { TooBig() }
+            Button("Angaben und Maßstab ändern …") { design.openTour(tour.id) }
+        } else {
+            Text("Die Etappe zu dieser Karte wurde unter „Karten“ gelöscht. Du kannst die Seite entfernen.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    private func corner(_ map: StageMap, _ c: StageMap.Corner, _ icon: String, _ name: String) -> some View {
+        Button { design.moveInfo(sheet.id, map.corner(c)) } label: { Image(systemName: icon) }.help(name).accessibilityLabel("Infofeld " + name.lowercased())
+    }
+}
+private struct TooBig: View {
+    var body: some View {
+        Label("Bei diesem Maßstab passt die Strecke nicht ganz auf die Seite.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Name für eine neue Tour.
+struct NewTourPanel: View {
+    let create: (String) -> Void, close: () -> Void
+    @State private var name = ""
+    var body: some View {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Neue Tour", systemImage: "map").font(.title2.bold())
+            TextField("Name, zum Beispiel „Norwegen 2026“", text: $name).textFieldStyle(.roundedBorder)
+            Text("Danach lädst du die Etappen aus komoot oder fügst GPX-Dateien hinzu.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Abbrechen", action: close).keyboardShortcut(.cancelAction)
+                Button("Anlegen") { create(title) }.keyboardShortcut(.defaultAction).disabled(title.isEmpty)
+            }
+        }.padding(24).frame(width: 420)
+    }
+}
+
+/// Textfeld für eine Zahl oder Zeit. Zählt schon beim Tippen, weil ein Klick auf einen Knopf das Feld sonst nicht übernimmt.
+private struct FactField: View {
+    let title: String, unit: String, value: Double?, show: (Double) -> String, read: (String) -> Double?, set: (Double?) -> Void
+    var optional = true
+    @State private var text = ""
+    @FocusState private var focused: Bool
+    private var wrong: Bool { !text.isEmpty && read(text) == nil }
+    var body: some View {
+        HStack {
+            Text(title).frame(width: 92, alignment: .leading)
+            TextField(title, text: $text).labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 84).focused($focused)
+                .overlay { if wrong { RoundedRectangle(cornerRadius: 5).strokeBorder(.orange, lineWidth: 1.5) } }
+            Text(unit).foregroundStyle(.secondary)
+        }
+        .onAppear { fill() }.onChange(of: value) { _, _ in if !focused { fill() } }.onChange(of: focused) { _, now in if !now { fill() } }
+        .onChange(of: text) { _, now in
+            guard focused else { return }
+            if now.trimmingCharacters(in: .whitespaces).isEmpty { if optional { set(nil) } } else if let v = read(now), value.map(show) != now { set(v) }
+        }
+    }
+    private func fill() { text = value.map(show) ?? "" }
+}
+/// Liest deutsche Zahlen („1.234,5“) und Zeiten („5:42“).
+enum FactText {
+    static func number(_ s: String) -> Double? {
+        let s = s.trimmingCharacters(in: .whitespaces)
+        // Punkte trennen Tausender, wenn genau drei Ziffern folgen, sonst sind sie als Komma gemeint.
+        let plain = s.range(of: #"^\d{1,3}(\.\d{3})+(,\d*)?$"#, options: .regularExpression) != nil ? s.replacingOccurrences(of: ".", with: "") : s
+        return Double(plain.replacingOccurrences(of: ",", with: ".")).flatMap { $0.isFinite && $0 >= 0 && $0 < 100_000 ? $0 : nil }
+    }
+    static func time(_ s: String) -> Double? {
+        let p = s.trimmingCharacters(in: .whitespaces).split(separator: ":", omittingEmptySubsequences: false)
+        guard p.count == 2, let h = Int(p[0]), let m = Int(p[1]), p[1].count == 2, (0...999).contains(h), (0..<60).contains(m) else { return nil }
+        return Double(h*3600 + m*60)
+    }
+    static func show(time s: Double) -> String { let m = Int((s/60).rounded()); return "\(m/60):" + String(format: "%02d", m % 60) }
+    static func show(km m: Double) -> String { (m/1000).formatted(.number.precision(.fractionLength(0...1)).grouping(.never).locale(Locale(identifier: "de_DE"))) }
+}
+
+/// Die geöffnete Tour: links die Etappen, in der Mitte die Karte, rechts die Angaben.
+struct TourView: View {
+    @ObservedObject var shelf: TourShelf
+    let id: UUID, books: [BookShelf.Info]
+    let insert: ([UUID], UUID) -> Void
+    var komoot: () -> Void = {}
+    var store = TileStore.shared
+    @State private var chosen: UUID?
+    /// Übersicht mit allen Karten oder eine Etappe mit ihren Angaben.
+    @State var single = false
+    @State private var deleting: Stage?
+    @State private var reading = false
+    private let format = BookFormat.all[0]
+    static let gpx = UTType(filenameExtension: "gpx") ?? .xml
+
+    var body: some View {
+        if let tour = shelf[id] {
+            VStack(spacing: 0) {
+                bar(tour); Divider()
+                if tour.stages.isEmpty { empty } else if !single { overview(tour) } else {
+                    HStack(spacing: 0) {
+                        list(tour).frame(width: 250); Divider()
+                        if let stage = tour.stages.first(where: { $0.id == chosen }) ?? tour.stages.first {
+                            let map = StageMap(stage: stage, scale: tour.scale(format), format: format)
+                            preview(map); Divider()
+                            details(tour, stage, map).frame(width: 260).id(stage.id)
+                        }
+                    }
+                }
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                let files = urls.filter { $0.pathExtension.lowercased() == "gpx" }
+                guard !files.isEmpty else { return false }; add(files); return true
+            }
+            .confirmationDialog("Etappe löschen?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { stage in
+                Button("Löschen", role: .destructive) { shelf.change(id) { $0.stages.removeAll { $0.id == stage.id } } }
+                Button("Abbrechen", role: .cancel) {}
+            } message: { Text("„\($0.menuTitle)“ verschwindet aus dieser Tour. Eine Kartenseite dazu im Fotobuch bleibt dann leer. Die GPX-Datei bleibt erhalten.") }
+        }
+    }
+    private func choose() {
+        let p = NSOpenPanel(); p.allowsMultipleSelection = true; p.canChooseDirectories = false; p.allowedContentTypes = [Self.gpx]
+        p.message = "Wähle die GPX-Dateien deiner Etappen. Du kannst mehrere auf einmal markieren."; p.prompt = "Hinzufügen"
+        p.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        if p.runModal() == .OK { add(p.urls) }
+    }
+    private func add(_ files: [URL]) {
+        reading = true
+        Task {
+            let fresh = await shelf.add(files.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }, to: id)
+            reading = false; if let first = fresh.first { chosen = first; single = false; await shelf.findNames(id) }
+        }
+    }
+    private func bookMenu(_ title: String, _ stages: [Stage]) -> some View {
+        Menu(title) {
+            ForEach(books) { book in Button(book.name) { insert(stages.map(\.id), book.id) } }
+            if books.isEmpty { Text("Lege zuerst links ein Fotobuch an.") }
+        }
+    }
+    private func bar(_ tour: Tour) -> some View {
+        HStack(spacing: 12) {
+            if !tour.stages.isEmpty {
+                Picker("Ansicht", selection: $single) { Text("Übersicht").tag(false); Text("Einzeln").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
+            Button(action: komoot) { Label("Aus komoot laden …", systemImage: "arrow.down.circle") }.disabled(reading).help("Alle Etappen einer komoot-Collection laden")
+            Button { choose() } label: { Label("GPX-Dateien …", systemImage: "plus") }.disabled(reading).help("Strecken als GPX-Dateien hinzufügen")
+            if reading || shelf.naming.contains(id) { ProgressView().controlSize(.small); Text(reading ? "Dateien werden gelesen …" : "Orte werden gesucht …").foregroundStyle(.secondary) }
+            else if tour.stages.contains(where: { $0.start.isEmpty || $0.goal.isEmpty }) { Button("Orte suchen") { Task { await shelf.findNames(id) } }.help("Fehlende Start- und Zielorte bei Apple nachschlagen. Dafür gehen gerundete Koordinaten an Apple.") }
+            Spacer()
+            if !tour.stages.isEmpty {
+                Picker("Maßstab", selection: Binding(get: { tour.scale }, set: { s in shelf.change(id) { $0.scale = s } })) {
+                    Text("Automatisch (\(Tour.text(tour.automatic(format))))").tag(Double?.none)
+                    Divider()
+                    ForEach(Tour.scales, id: \.self) { Text(Tour.text($0)).tag(Double?.some($0)) }
+                }.fixedSize().help("Gilt für alle Karten dieser Tour. Automatisch heißt: so genau wie möglich, ohne dass eine Etappe über die Seite hinausragt.")
+                bookMenu(tour.stages.count == 1 ? "Karte ins Fotobuch" : "Alle \(tour.stages.count) ins Fotobuch", tour.stages).fixedSize()
+            }
+        }.lineLimit(1).padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
+    }
+    private var empty: some View {
+        ContentUnavailableView {
+            Label("Noch keine Etappen", systemImage: "map")
+        } description: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Lade alle Etappen einer komoot-Collection auf einmal. Du meldest dich dafür bei komoot an und wählst sie aus der Liste.")
+                Text("Hast du die Strecken schon als GPX-Dateien, kannst du sie auch hinzufügen oder in dieses Fenster ziehen.").padding(.top, 6)
+            }.multilineTextAlignment(.leading).frame(maxWidth: 420, alignment: .leading)
+        } actions: {
+            Button("Aus komoot laden …", action: komoot).buttonStyle(.borderedProminent).disabled(reading)
+            Button("GPX-Dateien hinzufügen …") { choose() }.disabled(reading)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    /// Alle Etappen als fertige Karten, so wie sie gedruckt werden.
+    private func overview(_ tour: Tour) -> some View {
+        GeometryReader { geo in
+            let gap = 22.0, columns = max(1, Int((geo.size.width - gap)/(400 + gap))), wide = max(200, min(640, (geo.size.width - gap*Double(columns + 1))/Double(columns)))
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(wide), spacing: gap), count: columns), spacing: gap) {
+                    ForEach(tour.stages) { stage in
+                        Button { chosen = stage.id; single = true } label: {
+                            StagePhoto(map: StageMap(stage: stage, scale: tour.scale(format), format: format), scale: wide/format.trim.width, store: store).contentShape(Rectangle())
+                        }.buttonStyle(.plain).help("Öffnen, um Angaben zu ändern").accessibilityLabel(stage.menuTitle)
+                            .contextMenu { bookMenu("Ins Fotobuch einfügen", [stage]); Divider(); Button("Löschen …") { deleting = stage } }
+                    }
+                }.padding(gap).frame(maxWidth: .infinity)
+            }
+        }.background(Color(nsColor: .underPageBackgroundColor))
+    }
+    private func list(_ tour: Tour) -> some View {
+        List(selection: Binding(get: { chosen ?? tour.stages.first?.id }, set: { chosen = $0 })) {
+            ForEach(tour.stages) { stage in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text("Etappe \(stage.number)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Spacer()
+                        if !Tour.fits(stage, tour.scale(format), format) { Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.multicolor).font(.caption).help("Passt bei diesem Maßstab nicht ganz auf die Seite") }
+                    }
+                    Text(stage.title.isEmpty ? "Ohne Ortsnamen" : stage.title).fontWeight(.medium).lineLimit(2)
+                    Text(StageMap.values(stage.facts).joined(separator: "  ")).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }.padding(.vertical, 3).tag(stage.id)
+                    .contextMenu { bookMenu("Ins Fotobuch einfügen", [stage]); Divider(); Button("Löschen …") { deleting = stage } }
+            }
+        }.listStyle(.inset)
+    }
+    private func preview(_ map: StageMap) -> some View {
+        GeometryReader { geo in
+            let trim = map.format.trim, scale = max(0.2, min((geo.size.width - 40)/trim.width, (geo.size.height - 40)/trim.height))
+            StagePhoto(map: map, scale: scale, store: store).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.background(Color(nsColor: .underPageBackgroundColor))
+    }
+    private func details(_ tour: Tour, _ stage: Stage, _ map: StageMap) -> some View {
+        func change(_ edit: @escaping (inout Stage) -> Void) { shelf.change(stage: stage.id, edit) }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 11) {
+                Text("Angaben im Infofeld").font(.headline)
+                HStack {
+                    Text("Etappe").frame(width: 92, alignment: .leading)
+                    Stepper(value: Binding(get: { stage.number }, set: { n in shelf.change(id) { t in if let i = t.stages.firstIndex(where: { $0.id == stage.id }) { t.stages[i].number = n; t.sort() } } }), in: 1...999) { Text("\(stage.number)").monospacedDigit() }
+                }
+                TextField("Startort", text: Binding(get: { stage.start }, set: { v in change { $0.start = v } })).textFieldStyle(.roundedBorder)
+                TextField("Zielort", text: Binding(get: { stage.goal }, set: { v in change { $0.goal = v } })).textFieldStyle(.roundedBorder)
+                FactField(title: "Strecke", unit: "km", value: stage.facts.meters, show: FactText.show(km:), read: FactText.number, set: { v in if let v { change { $0.facts.meters = v*1000 } } }, optional: false)
+                FactField(title: "Hoch ↗\u{FE0E}", unit: "m", value: stage.facts.up, show: { StageFacts.whole($0) }, read: FactText.number, set: { v in change { $0.facts.up = v } })
+                FactField(title: "Runter ↘\u{FE0E}", unit: "m", value: stage.facts.down, show: { StageFacts.whole($0) }, read: FactText.number, set: { v in change { $0.facts.down = v } })
+                FactField(title: "Fahrzeit", unit: "h", value: stage.facts.seconds, show: FactText.show(time:), read: FactText.time, set: { v in change { $0.facts.seconds = v } })
+                Text("Zeit als Stunden:Minuten, zum Beispiel 5:42. Leere Felder erscheinen nicht auf der Karte.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button(stage.komoot == nil ? "Werte aus der Datei" : "Werte von komoot") { change { $0.facts = $0.measured } }.disabled(stage.facts == stage.measured).help("Eigene Korrekturen bei km, Höhenmetern und Fahrzeit zurücknehmen")
+                Text(stage.komoot == nil ? "Die Werte sind aus der GPX-Datei berechnet, die Fahrzeit ohne Pausen. komoot rechnet etwas anders. Vergleiche sie deshalb kurz und trage bei Bedarf die Zahlen von komoot ein." : "Die Werte stammen von komoot, die Fahrzeit ohne Pausen.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Divider()
+                if !Tour.fits(stage, map.scale, format) { TooBig() }
+                bookMenu("Diese Karte ins Fotobuch", [stage])
+                Text("Dort lässt sich das Infofeld mit der Maus verschieben.").font(.caption).foregroundStyle(.secondary)
+                Button("Etappe löschen …") { deleting = stage }
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}

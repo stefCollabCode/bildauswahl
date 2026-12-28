@@ -145,8 +145,10 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
     var template: String
     var photos: [BookPhoto?]
+    /// Gesetzt, wenn die Seite eine Etappenkarte zeigt. Dann gibt es keine Fotofelder.
+    var map: BookMap?
     static func blank() -> BookSheet { BookSheet(template: BookTemplate.whole(1).id, photos: [nil]) }
-    var isBlank: Bool { photos.allSatisfy { $0 == nil } }
+    var isBlank: Bool { map == nil && photos.allSatisfy { $0 == nil } }
     var layout: BookTemplate { BookTemplate.find(template) ?? BookTemplate.all[0] }
 }
 struct BookLayout: Codable, Equatable, Sendable {
@@ -182,6 +184,16 @@ struct BookLayout: Codable, Equatable, Sendable {
     }
     func slots(_ page: UUID) -> Int { page == BookCover.id ? cover?.photos.count ?? 0 : pages.first { $0.id == page }?.photos.count ?? 0 }
     func has(_ page: UUID) -> Bool { page == BookCover.id ? cover != nil : pages.contains { $0.id == page } }
+    /// Setzt neue Fotoseiten ein und lässt vorhandene Kartenseiten an ihrem Platz.
+    static func keepMaps(_ old: [BookSheet], in fresh: [BookSheet]) -> [BookSheet] {
+        var result = fresh
+        for (i, page) in old.enumerated() where page.map != nil { result.insert(page, at: min(i, result.count)) }
+        return result
+    }
+    /// Noch keine Seite mit Fotofeldern, höchstens Karten.
+    var bare: Bool { pages.allSatisfy { $0.map != nil } }
+    /// Anzahl der Kartenseiten. Sie zählen zur Seitenzahl, nehmen aber keine Fotos auf.
+    var cards: Int { pages.filter { $0.map != nil }.count }
     var empty: Int { pages.reduce(0) { $0 + $1.photos.filter { $0 == nil }.count } }
 
     /// Verteilt Bilder der Reihe nach auf Seiten. Die Felder richten sich nach den Fotos, damit nichts abgeschnitten wird.
@@ -302,7 +314,11 @@ enum BookPrint {
         guard CGImageDestinationFinalize(output) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden. Ist genug Speicherplatz frei?") }
     }
 
-    static func render(_ page: BookSheet, format: BookFormat, captions: Bool, edits: [URL: PhotoEdit], labels: [URL: String]) throws -> CGImage {
+    static func render(_ page: BookSheet, format: BookFormat, captions: Bool, edits: [URL: PhotoEdit], labels: [URL: String], map: PreparedMap? = nil) throws -> CGImage {
+        if page.map != nil {
+            guard let image = map?.map.image(map!.tiles, width: Int((format.width*dpi/25.4).rounded())) else { throw ReviewError("Eine Karte konnte nicht gezeichnet werden.") }
+            return image
+        }
         let photos = page.photos.map { p in p.map { ($0, BookPhoto.url($0.file)) } }
         let sizes = try photos.map { p -> CGSize? in
             guard let (photo, url) = p else { return nil }
@@ -339,7 +355,7 @@ enum BookPrint {
         return result
     }
 
-    static func write(_ book: BookLayout, to target: URL, edits: [URL: PhotoEdit], labels: [URL: String], start: Date = Date(), progress: (Int) -> Void = { _ in }) throws {
+    static func write(_ book: BookLayout, to target: URL, edits: [URL: PhotoEdit], labels: [URL: String], maps: [UUID: PreparedMap] = [:], start: Date = Date(), progress: (Int) -> Void = { _ in }) throws {
         guard let format = BookFormat.find(book.format) else { throw ReviewError("Dieses Buchformat kennt die App nicht.") }
         let fm = FileManager.default
         let stage = target.deletingLastPathComponent().appendingPathComponent(".bildauswahl-" + UUID().uuidString)
@@ -350,7 +366,7 @@ enum BookPrint {
         for (i, page) in book.pages.enumerated() {
             try Task.checkCancellation()
             try autoreleasepool {
-                let image = try render(page, format: format, captions: book.captions, edits: edits, labels: labels)
+                let image = try render(page, format: format, captions: book.captions, edits: edits, labels: labels, map: maps[page.id])
                 let file = stage.appendingPathComponent(String(format: "Seite %03d.jpg", i + 1))
                 try save(image, file, dates.string(from: start.addingTimeInterval(Double(i)*60)))
             }

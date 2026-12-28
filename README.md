@@ -63,6 +63,18 @@ Oben in der Leiste legst du die Anzahl der Seiten fest, beim Anlegen eines Buchs
 
 „Seiten exportieren“ speichert jede Seite als JPG-Datei mit 300 dpi: `Seite 001.jpg`, `Seite 002.jpg` und so weiter. Bei myposter legst du jedes davon über die ganze Seite. Gibt es ein Cover, liegt es als `Cover.jpg` dabei: Rückseite, Buchrücken und Vorderseite in einem Bild, das du über das ganze Cover legst. Bisher gibt es das Format A4 quer von myposter im Digitaldruck (27,3 × 21,1 cm, davon werden rundherum 3 mm abgeschnitten). Weitere Formate lassen sich in `BookPages.swift` ergänzen.
 
+## Karten der Etappen
+
+Unter „Karten“ in der Seitenleiste lädst du mit „Aus komoot laden …“ alle Etappen einer komoot-Collection auf einmal. Beim ersten Mal meldest du dich im Fenster auf der Seite von komoot an. Danach zeigt die App alle deine Collections mit Titelbild, und du wählst eine aus. Mit dem Suchfeld kannst du die Liste filtern. Die App öffnet eine Etappe nach der anderen und benutzt dort komoots eigenen Knopf „GPX-Datei herunterladen“. Die Region, in der eine Tour beginnt, muss dafür bei komoot freigeschaltet sein. Nummer, Kilometer, Höhenmeter und Fahrzeit übernimmt sie von komoot, Start und Ziel aus dem Namen der Tour oder über die Ortssuche. Lädst du dieselbe Collection noch einmal, kommen nur fehlende Etappen dazu.
+
+Die Übersicht zeigt alle Etappen als fertige Karten. Ein Klick öffnet eine Etappe, dort kannst du alle Angaben korrigieren. Statt aus komoot kannst du Strecken auch als GPX-Dateien hinzufügen. Dann berechnet die App die Werte selbst, und sie weichen etwas von komoot ab.
+
+Alle Karten haben denselben Maßstab. „Automatisch“ nimmt den genauesten runden Maßstab, bei dem auch die größte Etappe auf die Seite passt. Du kannst auch einen festen wählen. Enthält ein Fotobuch Etappen aus mehreren Touren, gilt für alle der Maßstab, der am meisten zeigt.
+
+Ins Fotobuch kommt eine Karte immer als ganze, randlose Seite: im geöffneten Buch mit „Karte“ in der oberen Leiste, oder unter „Karten“ gleich alle auf einmal. Das Infofeld schiebst du mit der Maus dorthin, wo es nicht stört. Es bleibt immer innerhalb der Schnittkante. Kartenseiten zählen zur Seitenzahl des Buchs, und beim neuen Verteilen der Fotos bleiben sie erhalten. Der Export zeichnet die Karte in voller Druckauflösung mit denselben Funktionen wie die Vorschau.
+
+Die Kartendaten stammen von [OpenStreetMap](https://www.openstreetmap.org/copyright), aufbereitet von [OpenMapTiles](https://openmaptiles.org) und geliefert von [OpenFreeMap](https://openfreemap.org). Die Quelle steht klein auf jeder Karte und muss dort bleiben. Einmal geladene Karten funktionieren auch ohne Internet.
+
 ## Fotos bearbeiten
 
 Die Bearbeitung ist aufgebaut wie in Apples Fotos-App: oben „Anpassen“, „Filter“ und „Zuschneiden“, rechts die Regler. „Fertig“ oder die Eingabetaste sichert, Esc bricht ab, M zeigt das Original, solange du die Taste hältst, A, F und C wechseln den Bereich. Der Zauberstab stellt die Regler automatisch ein, noch ein Klick stellt sie zurück.
@@ -77,7 +89,7 @@ Statt eines Albums kannst du auch einzelne Fotos aus der ganzen Mediathek wähle
 
 ## KI und Datenschutz
 
-Apple Vision und Modelle über LM Studio laufen auf dem Mac. Wählst du OpenAI oder Anthropic, schickt die App verkleinerte Fotovorschauen und beim Buchvergleich das Buchziel an diesen Anbieter. API-Schlüssel liegen im macOS-Schlüsselbund. Zeigst du Orte an oder schreibst sie beim Export ins Foto, fragt die App die Ortsnamen bei Apple ab und schickt dafür gerundete Koordinaten, keine Fotos. Gefundene Orte merkt sie sich unter `~/Library/Application Support`.
+Apple Vision und Modelle über LM Studio laufen auf dem Mac. Wählst du OpenAI oder Anthropic, schickt die App verkleinerte Fotovorschauen und beim Buchvergleich das Buchziel an diesen Anbieter. API-Schlüssel liegen im macOS-Schlüsselbund. Zeigst du Orte an oder schreibst sie beim Export ins Foto, fragt die App die Ortsnamen bei Apple ab und schickt dafür gerundete Koordinaten, keine Fotos. Gefundene Orte merkt sie sich unter `~/Library/Application Support`. Für die Karten lädt die App Kartendaten von OpenFreeMap. Dabei erfährt der Anbieter, welche Gegend du ansiehst, aber nicht deine Strecke. Fehlende Start- und Zielorte schlägt sie mit gerundeten Koordinaten bei Apple nach. Die GPX-Dateien bleiben auf dem Mac. Bei komoot meldest du dich nur auf der Seite von komoot an. Dein Passwort liest und speichert die App nicht. Die Anmeldung bleibt wie in einem Browser erhalten, bis du im Fenster auf „Abmelden“ klickst.
 
 ## Herkunft und Lizenz
 

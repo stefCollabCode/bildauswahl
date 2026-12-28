@@ -17,7 +17,7 @@ enum PhotoSection: String, CaseIterable, Identifiable {
 }
 
 /// Was in der Seitenleiste markiert sein kann.
-enum SidebarItem: Hashable { case section(PhotoSection), book(UUID) }
+enum SidebarItem: Hashable { case section(PhotoSection), book(UUID), tour(UUID) }
 
 /// Die gesammelten Fotoordner für die Seitenleiste.
 @MainActor final class Sources: ObservableObject {

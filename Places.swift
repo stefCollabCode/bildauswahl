@@ -85,6 +85,12 @@ actor PlaceBook {
     func remembered(_ spots: [URL: CLLocationCoordinate2D]) -> [URL: String] {
         spots.compactMapValues { known[Self.key(Self.cell($0))].map { $0.name + " " + $0.country } }
     }
+    /// Nur der Ortsname ohne Land, für Start und Ziel einer Etappe.
+    func name(_ spot: CLLocationCoordinate2D) async throws -> String {
+        let c = Self.cell(spot), key = Self.key(c)
+        if known[key] == nil { known[key] = try await ask(c); save() }
+        return known[key]?.name ?? ""
+    }
     private func ask(_ spot: CLLocationCoordinate2D) async throws -> Place {
         for wait in waits + [nil] {
             try Task.checkCancellation()

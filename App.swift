@@ -116,7 +116,7 @@ struct Workspace: View {
     @State private var pending: Provider?
     @State private var scope="Auswahl"
     @State private var requested = [URL]()
-    private var confirming: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || deleting != nil || variantPanel || photosPanel || datePanel || editor.active || design.active }
+    private var confirming: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || deleting != nil || variantPanel || photosPanel || datePanel || editor.active || design.active || tour != nil || newTour || komoot != nil }
     @State private var variants=[URL]()
     @State private var variantPanel=false
     @State private var photosPanel=false
@@ -124,12 +124,21 @@ struct Workspace: View {
     @ObservedObject private var shelf = BookShelf.shared
     @StateObject private var design = BookDesign(shelf:.shared)
     private enum Renaming: Identifiable {
-        case folder(String), book(UUID)
-        var id: String { switch self { case .folder(let path): return path; case .book(let id): return id.uuidString } }
+        case folder(String), book(UUID), tour(UUID)
+        var id: String { switch self { case .folder(let path): return path; case .book(let id), .tour(let id): return id.uuidString } }
     }
     @State private var renaming: Renaming?
     @State private var newBook: NewBook?
     @State private var deleting: BookShelf.Info?
+    // MARK: Karten
+    @ObservedObject private var tours = TourShelf.shared
+    /// Die geöffnete Tour; dann zeigt das Fenster ihre Etappen statt der Fotos.
+    @State private var tour: UUID?
+    @State private var newTour = false
+    /// Fenster „Aus komoot laden“, wahlweise für eine noch leere Tour.
+    private struct KomootRun: Identifiable { let id=UUID(); var into: UUID? }
+    @State private var komoot: KomootRun?
+    @State private var deletingTour: Tour?
     @State private var asksPropose = false
     @State private var asksPages = false
     @State private var notice: String?
@@ -179,7 +188,7 @@ struct Workspace: View {
     }
     func score(_ u: URL) -> Int? { order == .ai ? reviews.values[u]?.score : library.scores[u.lastPathComponent] }
     func open(_ url: URL) {
-        design.close()
+        design.close(); tour=nil
         search.text=""; variants=[]; comparing=false; reviews.load([]); ordered=[]; cursor=nil; detail=nil; hovered=nil; section = .all; rotations=[:]; order = .local
         do { try edits.load(url) } catch { library.error="Die gespeicherten Bearbeitungen dieses Ordners sind nicht lesbar. Neue Bearbeitungen werden deshalb nicht gespeichert.\n\n"+error.localizedDescription }
         online=false; library.open(url); order=library.useVision ? .local : .name
@@ -420,7 +429,7 @@ struct Workspace: View {
         }
     }
     func show(_ next:PhotoSection) {
-        design.close()
+        design.close(); tour=nil
         let previous=target
         if detail != nil { inspect(nil) }
         section=next
@@ -435,6 +444,7 @@ struct Workspace: View {
     func handle(_ key: KeyPress) -> KeyPress.Result {
         if editor.active { return editKey(key) }
         if design.active { return designKey(key) }
+        if tour != nil { return .ignored }
         if key.modifiers.contains(.option), !key.modifiers.contains(.command), manualSequence, detail==nil, !confirming, !help, let u=target {
             if key.key == .leftArrow { later { move(u,-1);pinCursor(u) };return .handled }
             if key.key == .rightArrow { later { move(u,1);pinCursor(u) };return .handled }
@@ -463,11 +473,12 @@ struct Workspace: View {
     func openBook(_ id:UUID) {
         guard design.id != id, !editor.active else { return }
         if detail != nil { inspect(nil) }
-        design.close()
+        design.close(); tour=nil
         // Bearbeitungen auch für Bilder aus Ordnern laden, die gerade nicht offen sind.
         do {
             for folder in Set(((try? shelf.read(id))?.album ?? []).map { BookPhoto.url($0).deletingLastPathComponent() }) { try edits.prepare(folder) }
         } catch { library.error="Die Bearbeitungen einiger Fotos sind nicht lesbar. Im Fotobuch erscheinen diese Fotos unbearbeitet.\n\n"+error.localizedDescription }
+        design.openTour=openTour
         design.open(id) { edits[$0] }
         refocus()
     }
@@ -490,6 +501,38 @@ struct Workspace: View {
             ForEach(shelf.books) { book in Button(book.name) { addToBook(photos,book.id) } }
             if !shelf.books.isEmpty { Divider() }
             Button("Neues Fotobuch …") { newBook=NewBook(photos:bookPaths(photos),open:false) }
+        }
+    }
+    // MARK: Karten
+    func openTour(_ id:UUID) {
+        guard tour != id, !editor.active else { return }
+        if detail != nil { inspect(nil) }
+        design.close(); tour=id
+    }
+    func addMaps(_ stages:[UUID],_ id:UUID) {
+        let name=shelf.books.first { $0.id == id }?.name ?? ""
+        guard let added=shelf.add(maps:stages,to:id) else { return }
+        notice=added == 0 ? (stages.count == 1 ? "Die Karte ist schon in „\(name)“" : "Alle Karten sind schon in „\(name)“")
+            : (added == 1 ? "1 Karte" : "\(added) Karten")+" am Ende von „\(name)“ eingefügt"
+    }
+    /// Ein Häkchen zeigt Etappen, die schon im Buch sind.
+    var mapMenu: some View {
+        Menu {
+            let used=Set(design.book.pages.compactMap { $0.map?.stage })
+            ForEach(tours.tours.filter { !$0.stages.isEmpty }) { t in
+                Section(t.name) {
+                    ForEach(t.stages) { s in Button((used.contains(s.id) ? "✓ " : "")+s.menuTitle) { design.addMaps([s.id]) } }
+                    let open=t.stages.map(\.id).filter { !used.contains($0) }
+                    if open.count > 1 { Button("Alle \(open.count) fehlenden einfügen") { design.addMaps(open) } }
+                }
+            }
+            if tours.tours.allSatisfy({ $0.stages.isEmpty }) { Text("Lege zuerst links unter „Karten“ eine Tour an.") }
+        } label:{ Label("Karte",systemImage:"map").labelStyle(.titleAndIcon) }
+            .disabled(design.loading).help("Karte einer Etappe als ganze Seite hinter der gewählten Seite einfügen")
+    }
+    @ToolbarContentBuilder var tourItems: some ToolbarContent {
+        ToolbarItem(placement:.navigation) {
+            Button { show(.picks) } label:{ Label("Karten schließen",systemImage:"chevron.left") }.help("Zurück zu den Fotos. Alles ist gespeichert.")
         }
     }
     /// Liefert eine Fehlermeldung oder nil.
@@ -525,12 +568,13 @@ struct Workspace: View {
         if book.empty>0 { notes.append(book.empty==1 ? "Ein Feld ist leer und bleibt weiß." : "\(book.empty) Felder sind leer und bleiben weiß.") }
         if design.coarseCount>0 { notes.append(design.coarseCount==1 ? "Ein Foto hat zu wenig Bildpunkte für seine Größe." : "\(design.coarseCount) Fotos haben zu wenig Bildpunkte für ihre Größe.") }
         guard let chosen=chooseTarget(title:"Fotobuch exportieren",message:notes.joined(separator:"\n"),name:book.name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")+" – Seiten",source:library.folder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")) else { return }
+        let maps=tours.maps(book)
         let changes=Dictionary(uniqueKeysWithValues:book.printed.map(BookPhoto.url).filter(edits.isEdited).map { ($0,edits[$0]) })
         Task {
             defer { refocus() }
             do {
                 let destination=Self.freeURL(chosen)
-                guard try await exporter.run(book:book,to:destination,edits:changes,places:.shared) else { return }
+                guard try await exporter.run(book:book,to:destination,edits:changes,places:.shared,maps:maps) else { return }
                 NSWorkspace.shared.open(destination)
             } catch { library.error=error.localizedDescription }
         }
@@ -546,6 +590,7 @@ struct Workspace: View {
                 .popover(isPresented:$asksPages,arrowEdge:.bottom) { PageCountPanel(design:design,close:{ asksPages=false; refocus() }) }
             Button { design.undo() } label:{ Label("Rückgängig",systemImage:"arrow.uturn.backward") }.disabled(design.past.isEmpty).help("Letzte Änderung am Buch zurücknehmen")
             Button { if design.book.pages.isEmpty { design.propose() } else { asksPropose=true } } label:{ Label("Neuer Vorschlag",systemImage:"wand.and.stars") }.disabled(design.loading || design.picks.isEmpty).help("Alle Fotos dieses Buchs neu verteilen. Mit Rückgängig kommst du zurück.")
+            mapMenu
             Toggle(isOn:Binding(get:{ design.book.captions },set:{ design.setCaptions($0) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
                 .disabled(design.loading).help("Ortsnamen zu den Fotos schreiben. Dafür gehen die Koordinaten der Fotos an Apple.")
         }
@@ -625,10 +670,10 @@ struct Workspace: View {
         }.buttonStyle(.plain).selectionDisabled().accessibilityAddTraits(current ? .isSelected : [])
     }
     var sidebar: some View {
-        List(selection:Binding<SidebarItem?>(get:{ design.id.map { .book($0) } ?? .section(section) },set:{ next in
+        List(selection:Binding<SidebarItem?>(get:{ design.id.map { .book($0) } ?? tour.map { .tour($0) } ?? .section(section) },set:{ next in
             // Erst nach dem Klick umschalten, sonst ändert sich die Liste mitten in ihrer eigenen Auswahl.
             guard let next else { return }
-            DispatchQueue.main.async { switch next { case .section(let s): show(s); case .book(let id): openBook(id) } }
+            DispatchQueue.main.async { switch next { case .section(let s): show(s); case .book(let id): openBook(id); case .tour(let id): openTour(id) } }
         })) {
             Section("Fotos") {
                 ForEach(sources.paths,id:\.self) { path in
@@ -673,6 +718,18 @@ struct Workspace: View {
                         }
                 }
                 sidebarButton("Neu …","plus") { newBook=NewBook(photos:bookPaths(library.picks),open:true) }.help("Neues Fotobuch anlegen")
+            }
+            Section("Karten") {
+                ForEach(tours.tours) { t in
+                    Label(t.name,systemImage:"map").badge(t.stages.count).tag(SidebarItem.tour(t.id))
+                        .contextMenu {
+                            Button("Umbenennen …") { renaming = .tour(t.id) }
+                            Divider()
+                            Button("Löschen …") { deletingTour=t }
+                        }
+                }
+                sidebarButton("Aus komoot laden …","arrow.down.circle") { komoot=KomootRun() }.help("Alle Etappen einer komoot-Collection als Karten laden")
+                sidebarButton("Neu …","plus") { newTour=true }.help("Neue Tour mit Etappenkarten anlegen")
             }
         }.listStyle(.sidebar).navigationSplitViewColumnWidth(min:180,ideal:215,max:320)
     }
@@ -764,7 +821,7 @@ struct Workspace: View {
         ToolbarItem(placement:.confirmationAction) { Button("Fertig",action:finishEditing).help("Sichern und schließen · ↩") }
     }
     @ToolbarContentBuilder var toolbarItems: some ToolbarContent {
-        if editor.active { editorItems } else if design.active { designItems } else { browseItems }
+        if editor.active { editorItems } else if design.active { designItems } else if tour != nil { tourItems } else { browseItems }
     }
     @ToolbarContentBuilder var browseItems: some ToolbarContent {
         if let u=detail {
@@ -1086,6 +1143,9 @@ struct Workspace: View {
                 if let u=detail { viewer(u).background(Color(nsColor:.windowBackgroundColor)) }
                 if editor.active { EditorView(session:editor).background(Color(nsColor:.windowBackgroundColor)) }
                 if design.active { BookDesignView(design:design,width:bookPageWidth).background(Color(nsColor:.windowBackgroundColor)) }
+                if let tour {
+                    TourView(shelf:tours,id:tour,books:shelf.books,insert:addMaps,komoot:{ komoot=KomootRun(into:tour) }).id(tour).background(Color(nsColor:.windowBackgroundColor))
+                }
             }.overlay(alignment:.bottom) {
                 if exporter.running { ExportCard(job:exporter).padding(20) }
                 else if let notice {
@@ -1093,7 +1153,7 @@ struct Workspace: View {
                         .task(id:notice) { try? await Task.sleep(for:.seconds(3)); if !Task.isCancelled { self.notice=nil } }
                 }
             }
-            if library.folder != nil, !editor.active, !design.active { Divider(); statusBar }
+            if library.folder != nil, !editor.active, !design.active, tour == nil { Divider(); statusBar }
         }.frame(minWidth:380,minHeight:320).focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(phases:.down,action:handle)
         // M zeigt das Original nur, solange die Taste unten ist.
@@ -1107,10 +1167,10 @@ struct Workspace: View {
         .onChange(of:focused) { _,now in if !now { editor.showOriginal=false } }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in editor.showOriginal=false }
         .onCommand(#selector(NSResponder.selectAll(_:))) { if !confirming, !help { run(.pickAll) } }
-        .navigationTitle(design.active ? design.book.name : library.folder == nil ? "Bildauswahl" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
-        .navigationSubtitle(design.active ? (design.picks.count == 1 ? "1 Foto" : "\(design.picks.count) Fotos") : library.folder.map { sources.name($0.standardizedFileURL.path)+" · "+(items.count==1 ? "1 Foto" : "\(items.count) Fotos") } ?? "")
+        .navigationTitle(design.active ? design.book.name : tour != nil ? tours[tour!]?.name ?? "Karten" : library.folder == nil ? "Bildauswahl" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
+        .navigationSubtitle(design.active ? (design.picks.count == 1 ? "1 Foto" : "\(design.picks.count) Fotos") : tour != nil ? "Karten" : library.folder.map { sources.name($0.standardizedFileURL.path)+" · "+(items.count==1 ? "1 Foto" : "\(items.count) Fotos") } ?? "")
         .toolbar { toolbarItems }
-        .inspector(isPresented:Binding(get:{ showInfo && library.folder != nil && !editor.active && !design.active },set:{ if library.folder != nil, !editor.active, !design.active { showInfo=$0 } })) {
+        .inspector(isPresented:Binding(get:{ showInfo && library.folder != nil && !editor.active && !design.active && tour == nil },set:{ if library.folder != nil, !editor.active, !design.active, tour == nil { showInfo=$0 } })) {
             infoPanel.inspectorColumnWidth(min:220,ideal:250,max:360)
         }
     }
@@ -1158,12 +1218,25 @@ struct Workspace: View {
                     if design.id == id { design.rename(name) } else { shelf.rename(id,name) }
                     return nil
                 },close:{ renaming=nil })
+            case .tour(let id):
+                RenamePanel(folder:nil,name:tours[id]?.name ?? "",save:{ name,_ in tours.change(id) { $0.name=name }; return nil },close:{ renaming=nil })
             }
         }
         .confirmationDialog("Fotobuch „\(deleting?.name ?? "")“ löschen?",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting=nil } }),presenting:deleting) { book in
             Button("Löschen",role:.destructive) { if design.id == book.id { design.close(keep:false) }; shelf.delete(book.id); refocus() }
             Button("Abbrechen",role:.cancel) {}
         } message:{ _ in Text("Die Gestaltung geht verloren. Deine Fotos bleiben erhalten.") }
+        .sheet(isPresented:$newTour,onDismiss:{focused=true}) {
+            NewTourPanel(create:{ name in newTour=false; if let id=tours.create(name) { openTour(id) } },close:{ newTour=false })
+        }
+        .sheet(item:$komoot,onDismiss:{focused=true}) { run in
+            KomootPanel(loader:KomootLoader(shelf:tours,into:run.into),open:{ id in komoot=nil; openTour(id) },close:{ komoot=nil })
+        }
+        .confirmationDialog("Tour „\(deletingTour?.name ?? "")“ löschen?",isPresented:Binding(get:{ deletingTour != nil },set:{ if !$0 { deletingTour=nil } }),presenting:deletingTour) { t in
+            Button("Löschen",role:.destructive) { if tour == t.id { show(section) }; tours.delete(t.id); refocus() }
+            Button("Abbrechen",role:.cancel) {}
+        } message:{ _ in Text("Kartenseiten dieser Tour in Fotobüchern bleiben dann leer. Deine GPX-Dateien bleiben erhalten.") }
+        .alert("Karten",isPresented:Binding(get:{ tours.error != nil },set:{ if !$0 { tours.error=nil } })) { Button("OK") {} } message:{ Text(tours.error ?? "") }
         .confirmationDialog("Alle Seiten neu anordnen?",isPresented:$asksPropose) {
             Button("Neu anordnen") { design.propose(); refocus() }
             Button("Abbrechen",role:.cancel) {}

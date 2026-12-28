@@ -47,6 +47,15 @@ import SwiftUI
     func add(_ photos: [String], to id: UUID) -> Int? {
         attempt { var book = try read(id); let count = book.add(photos); if count > 0 { try write(id, book) }; return count }
     }
+    /// Hängt Kartenseiten hinten an. Etappen, die schon im Buch sind, kommen nicht doppelt hinein. Liefert die Anzahl der neuen.
+    func add(maps stages: [UUID], to id: UUID) -> Int? {
+        attempt {
+            var book = try read(id); let known = Set(book.pages.compactMap { $0.map?.stage }), fresh = stages.filter { !known.contains($0) }
+            book.pages += fresh.map(BookSheet.card)
+            if !fresh.isEmpty { try write(id, book) }
+            return fresh.count
+        }
+    }
     func rename(_ id: UUID, _ name: String) { attempt { var book = try read(id); book.name = name; try write(id, book) } }
     func duplicate(_ id: UUID) { attempt { var book = try read(id); book.name += " Kopie"; book.created = Date(); try write(UUID(), book) } }
     /// Legt die Buchdatei in den Papierkorb. Die Bilder sind davon nicht betroffen.

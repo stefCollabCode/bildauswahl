@@ -20,13 +20,15 @@ import SwiftUI
             try copySelection(photos, to: target, best: best, edits: edits, labels: labels, progress: report)
         }
     }
-    func run(book: BookLayout, to target: URL, edits: [URL: PhotoEdit], places: PlaceBook? = nil) async throws -> Bool {
+    func run(book: BookLayout, to target: URL, edits: [URL: PhotoEdit], places: PlaceBook? = nil, maps: [UUID: StageMap] = [:]) async throws -> Bool {
         paging = true; defer { paging = false }
         return try await start(book.used.map(BookPhoto.url), steps: book.pages.count + (book.cover == nil ? 0 : 1), places: book.captions ? places : nil) { labels, report in
-            try BookPrint.write(book, to: target, edits: edits, labels: labels, progress: report)
+            // Kartendaten zuerst holen, damit ohne Internet gar nicht erst halbe Bücher entstehen.
+            let ready = try await PreparedMap.all(book, maps)
+            try BookPrint.write(book, to: target, edits: edits, labels: labels, maps: ready, progress: report)
         }
     }
-    private func start(_ photos: [URL], steps: Int, places: PlaceBook?, _ job: @escaping @Sendable ([URL: String], (Int) -> Void) throws -> Void) async throws -> Bool {
+    private func start(_ photos: [URL], steps: Int, places: PlaceBook?, _ job: @escaping @Sendable ([URL: String], (Int) -> Void) async throws -> Void) async throws -> Bool {
         guard !running else { return false }
         running = true; stopping = false; done = 0; total = steps; searching = places != nil; named = 0
         defer { running = false; stopping = false; searching = false; work = nil }
@@ -39,7 +41,7 @@ import SwiftUI
                 let found = photos.filter { labels[$0] != nil }.count
                 DispatchQueue.main.async { self.searching = false; self.named = found; self.done = 0; self.total = steps }
             }
-            try job(labels) { count in DispatchQueue.main.async { self.done = count } }
+            try await job(labels) { count in DispatchQueue.main.async { self.done = count } }
         }
         work = copy
         do { try await copy.value; return true } catch is CancellationError { return false }
