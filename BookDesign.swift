@@ -270,10 +270,30 @@ import SwiftUI
     /// Überzählige Fotos sind danach nicht mehr platziert.
     func apply(_ template: BookTemplate) {
         guard let page else { return }
-        edit(page) { p in
-            let kept = p.photos.compactMap { $0 }.prefix(template.count)
-            p.template = template.id; p.photos = Array(kept) + Array(repeating: nil, count: template.count - kept.count)
+        edit(page) { $0 = Self.trial($0, template) }
+    }
+    /// Die Seite, wie sie mit dieser Vorlage wäre. Auch die Bildchen zur Auswahl entstehen daraus und stimmen deshalb immer.
+    static func trial(_ sheet: BookSheet, _ template: BookTemplate) -> BookSheet {
+        var p = sheet
+        // Die gewählte Vorlage behält auch leere Felder an ihrem Platz.
+        if template.count == p.photos.count { p.template = template.id; return p }
+        let kept = p.photos.compactMap { $0 }.prefix(template.count)
+        p.template = template.id; p.photos = Array(kept) + Array(repeating: nil, count: template.count - kept.count)
+        return p
+    }
+    /// Vorlagen zur Auswahl mit ihren Feldern auf dieser Seite, jede Anordnung nur einmal.
+    func options(_ sheet: BookSheet, _ count: Int) -> [(template: BookTemplate, frames: [CGRect], on: Bool)] {
+        func same(_ a: [CGRect], _ b: [CGRect]) -> Bool { a.count == b.count && zip(a, b).allSatisfy { abs($0.minX - $1.minX) < 0.5 && abs($0.minY - $1.minY) < 0.5 && abs($0.width - $1.width) < 0.5 && abs($0.height - $1.height) < 0.5 } }
+        let own = frames(sheet)
+        var result = [(template: BookTemplate, frames: [CGRect], on: Bool)]()
+        // Die selbst gesuchte Anordnung ist fast immer eine der festen, deshalb kommt sie zuletzt.
+        let all = BookTemplate.all.filter { $0.count == count }, free = { (t: BookTemplate) in t.style == .whole && t.plan == nil && count > 1 }
+        for t in all.filter({ !free($0) }) + all.filter({ free($0) && $0.id == sheet.template }) {
+            let frames = frames(Self.trial(sheet, t))
+            if t.style == .whole, result.contains(where: { $0.template.style == .whole && same($0.frames, frames) }) { continue }
+            result.append((t, frames, t.style == .whole ? sheet.layout.style == .whole && same(frames, own) : t.id == sheet.template))
         }
+        return result
     }
     /// Ob die Form der Felder auf dieser Seite Fotos sichtbar beschneidet.
     func cuts(_ sheet: BookSheet) -> Bool {
@@ -647,11 +667,9 @@ struct BookDesignView: View {
 
 /// Kleine Zeichnung einer Vorlage.
 struct TemplateIcon: View {
-    let template: BookTemplate, format: BookFormat, width: Double
+    let template: BookTemplate, frames: [CGRect], format: BookFormat, width: Double
     var body: some View {
         let k = width/format.trim.width
-        // Bei „unbeschnitten“ zeigen gemischte Formen, dass jedes Bild seine eigene behält.
-        let frames = template.frames(format, aspects: template.style == .whole ? [1.5, 0.67, 1, 1.5] : [], captions: false)
         Canvas { c, size in
             c.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
             for f in frames {
@@ -686,13 +704,14 @@ struct BookPanel: View {
                     if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else { ForEach(1...4, id: \.self) { n in
                         Text(n == 1 ? "1 Foto" : "\(n) Fotos").font(.callout).foregroundStyle(.secondary)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
-                            ForEach(BookTemplate.all.filter { $0.count == n }) { t in
+                            ForEach(design.options(sheet, n), id: \.template.id) { t, frames, on in
                                 Button { design.apply(t) } label: {
-                                    TemplateIcon(template: t, format: design.format, width: 70).overlay { Rectangle().strokeBorder(sheet.template == t.id ? Color.accentColor : .gray.opacity(0.5), lineWidth: sheet.template == t.id ? 3 : 1) }
-                                }.buttonStyle(.plain).help(t.name).accessibilityLabel(t.name).accessibilityAddTraits(sheet.template == t.id ? .isSelected : [])
+                                    TemplateIcon(template: t, frames: frames, format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
+                                }.buttonStyle(.plain).help(t.name).accessibilityLabel(t.name).accessibilityAddTraits(on ? .isSelected : [])
                             }
                         }
-                    } }
+                    }
+                    Text("Hellgrau: Die Fotos bleiben ganz. Dunkelgrau: Sie füllen das Feld und werden dafür angeschnitten.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 } else { Text("Klicke auf eine Seite, um ihre Vorlage zu ändern, oder auf ein Foto, um den Ausschnitt anzupassen.").foregroundStyle(.secondary) }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }

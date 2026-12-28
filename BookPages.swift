@@ -41,6 +41,9 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
     let id: String, name: String, style: Style
     /// Anteile der Fläche; bei `whole` mit mehreren Fotos zählt nur die Anzahl.
     let cells: [CGRect]
+    /// Feste Anordnung unbeschnittener Fotos: wie viele in jeder Zeile oder Spalte stehen. Ohne sie sucht die App die größte.
+    enum Plan: Equatable, Sendable { case rows([Int]), columns([Int]) }
+    var plan: Plan?
     var count: Int { cells.count }
 
     static let gap = 6.0, bleedGap = 3.0, caption = 6.5
@@ -52,6 +55,10 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
     private static let one = [[0.0, 0, 1, 1]], beside = [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]], third = 1.0/3
     private static let left3 = [[0, 0, 2*third, 1], [2*third, 0, third, 0.5], [2*third, 0.5, third, 0.5]]
     private static let quad = [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]]
+    private static func w(_ id: String, _ name: String, _ plan: Plan) -> BookTemplate {
+        let parts: [Int]; switch plan { case .rows(let p), .columns(let p): parts = p }
+        return .init(id: id, name: name, style: .whole, cells: Array(repeating: CGRect(x: 0, y: 0, width: 1, height: 1), count: parts.reduce(0, +)), plan: plan)
+    }
     static let all = [
         t("voll1", "Randlos", .bleed, one), t("rand1", "Mit Rand", .margin, one), t("ganz1", "Unbeschnitten", .whole, one),
         t("mitte1", "Klein in der Mitte", .whole, small),
@@ -61,11 +68,19 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
         t("voll3", "Groß und zwei kleine, randlos", .bleed, left3), t("rand3", "Groß und zwei kleine", .margin, left3),
         t("rand3o", "Groß oben, zwei unten", .margin, [[0, 0, 1, 0.58], [0, 0.58, 0.5, 0.42], [0.5, 0.58, 0.5, 0.42]]), t("ganz3", "Drei unbeschnitten", .whole, left3),
         t("voll4", "Vier randlos", .bleed, quad), t("rand4", "Vier mit Rand", .margin, quad),
-        t("rand4g", "Groß und drei kleine", .margin, [[0, 0, 0.7, 1], [0.7, 0, 0.3, third], [0.7, third, 0.3, third], [0.7, 2*third, 0.3, third]]), t("ganz4", "Vier unbeschnitten", .whole, quad)
+        t("rand4g", "Groß und drei kleine", .margin, [[0, 0, 0.7, 1], [0.7, 0, 0.3, third], [0.7, third, 0.3, third], [0.7, 2*third, 0.3, third]]), t("ganz4", "Vier unbeschnitten", .whole, quad),
+        w("ganz2n", "Zwei ganze nebeneinander", .rows([2])), w("ganz2u", "Zwei ganze untereinander", .columns([2])),
+        w("ganz3l", "Drei ganze, eins links", .columns([1, 2])), w("ganz3r", "Drei ganze, eins rechts", .columns([2, 1])),
+        w("ganz3o", "Drei ganze, eins oben", .rows([1, 2])), w("ganz3p", "Drei ganze, eins unten", .rows([2, 1])),
+        w("ganz3n", "Drei ganze nebeneinander", .rows([3])), w("ganz3u", "Drei ganze untereinander", .columns([3])),
+        w("ganz4z", "Vier ganze in zwei Zeilen", .rows([2, 2])), w("ganz4s", "Vier ganze in zwei Spalten", .columns([2, 2])),
+        w("ganz4l", "Vier ganze, eins links", .columns([1, 3])), w("ganz4r", "Vier ganze, eins rechts", .columns([3, 1])),
+        w("ganz4o", "Vier ganze, eins oben", .rows([1, 3])), w("ganz4p", "Vier ganze, eins unten", .rows([3, 1])),
+        w("ganz4n", "Vier ganze nebeneinander", .rows([4]))
     ]
     static func find(_ id: String) -> BookTemplate? { all.first { $0.id == id } }
     /// Die Vorlage, die so viele Fotos ganz zeigt.
-    static func whole(_ count: Int) -> BookTemplate { all.first { $0.style == .whole && $0.count == count } ?? all[0] }
+    static func whole(_ count: Int) -> BookTemplate { all.first { $0.style == .whole && $0.plan == nil && $0.count == count } ?? all[0] }
 
     /// Die Bildfelder auf der Seite. `aspects` ist Breite durch Höhe je Bild, leere Felder zählen als 3:2.
     /// Mit `captions` bleibt zwischen übereinanderliegenden Fotos Platz für Ortsnamen. Die unterste Zeile steht im
@@ -76,7 +91,15 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
             var room = format.inner
             if count == 1 { room = CGRect(x: room.minX + cells[0].minX*room.width, y: room.minY + cells[0].minY*room.height, width: cells[0].width*room.width, height: cells[0].height*room.height) }
             room.size.height += foot
-            return Self.whole((0..<count).map { ($0 < aspects.count ? aspects[$0] : nil) ?? 1.5 }, in: room, foot: foot)
+            let shapes = (0..<count).map { ($0 < aspects.count ? aspects[$0] : nil) ?? 1.5 }
+            func groups(_ parts: [Int]) -> [[Double]] { var rest = shapes[...]; return parts.map { n in defer { rest = rest.dropFirst(n) }; return Array(rest.prefix(n)) } }
+            let fixed: [CGRect]?
+            switch plan {
+            case .rows(let parts): fixed = Self.rows(groups(parts), room, foot)
+            case .columns(let parts): fixed = Self.columns(groups(parts), room, foot)
+            case nil: fixed = nil
+            }
+            return fixed ?? Self.whole(shapes, in: room, foot: foot)
         }
         var area = style == .bleed ? format.page : format.inner
         let half = (style == .bleed ? Self.bleedGap : Self.gap)/2, foot = style == .margin && captions ? Self.caption : 0

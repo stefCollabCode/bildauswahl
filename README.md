@@ -59,6 +59,8 @@ Jedes Foto steht nur einmal im Buch. Ziehst du eins an eine andere Stelle, tausc
 
 Ganz oben gestaltest du das Cover: ein Foto vorne, ein Foto über das ganze Cover, ein Foto mit Rand oder nur einen Titel, dazu Untertitel, Schriftart, Schriftgröße, Rückseite, Farbe und Buchrücken. Die Breite des Buchrückens richtet sich nach der Seitenzahl (Maße von myposter für das Hardcover mit Standardpapier).
 
+Klickst du auf eine Seite, wählst du rechts ihr Layout. Die Bildchen zeigen genau, wie die Fotos dieser Seite liegen werden. Bei den hellgrauen bleiben die Fotos ganz, bei den dunkelgrauen füllen sie ihr Feld und werden dafür angeschnitten.
+
 Mit „Orte“ steht der Aufnahmeort in Schriftgröße 10 unter jedem Foto, bei randlosen Fotos unten rechts darin. Sind alle Fotos einer Seite am selben Ort, steht er nur einmal unten rechts auf der Seite. Das Land lässt die App im Buch weg. Brauchst du es bei einem Foto, klicke es an und setze rechts das Häkchen „Land zum Ort schreiben“. Ein gelbes Dreieck warnt vor Fotos, die für ihre Größe zu wenig Bildpunkte haben.
 
 Oben in der Leiste legst du die Anzahl der Seiten fest, beim Anlegen eines Buchs auch gleich im Fenster. Du kannst leere Seiten anhängen, ohne dass sich etwas verschiebt, oder alle Fotos auf genau so viele Seiten verteilen lassen.
