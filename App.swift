@@ -510,10 +510,10 @@ struct Workspace: View {
         design.close(); tour=id
     }
     func addMaps(_ stages:[UUID],_ id:UUID) {
-        let name=shelf.books.first { $0.id == id }?.name ?? ""
-        guard let added=shelf.add(maps:stages,to:id) else { return }
-        notice=added == 0 ? (stages.count == 1 ? "Die Karte ist schon in „\(name)“" : "Alle Karten sind schon in „\(name)“")
-            : (added == 1 ? "1 Karte" : "\(added) Karten")+" am Ende von „\(name)“ eingefügt"
+        // Erst sichern, dann das Buch öffnen und die Karten vor ihre Etappen setzen.
+        guard shelf.add(maps:stages,to:id) != nil else { return }
+        openBook(id)
+        design.sortMaps(show:stages.first) { notice=$0 }
     }
     /// Ein Häkchen zeigt Etappen, die schon im Buch sind.
     var mapMenu: some View {
@@ -521,14 +521,15 @@ struct Workspace: View {
             let used=Set(design.book.pages.compactMap { $0.map?.stage })
             ForEach(tours.tours.filter { !$0.stages.isEmpty }) { t in
                 Section(t.name) {
-                    ForEach(t.stages) { s in Button((used.contains(s.id) ? "✓ " : "")+s.menuTitle) { design.addMaps([s.id]) } }
+                    ForEach(t.stages) { s in Button((used.contains(s.id) ? "✓ " : "")+s.menuTitle) { design.addMaps([s.id]) { notice=$0 } } }
                     let open=t.stages.map(\.id).filter { !used.contains($0) }
-                    if open.count > 1 { Button("Alle \(open.count) fehlenden einfügen") { design.addMaps(open) } }
+                    if open.count > 1 { Button("Alle \(open.count) fehlenden einfügen") { design.addMaps(open) { notice=$0 } } }
                 }
             }
+            if !used.isEmpty { Divider(); Button("Karten vor ihre Etappen einordnen") { design.sortMaps { notice=$0 } } }
             if tours.tours.allSatisfy({ $0.stages.isEmpty }) { Text("Lege zuerst links unter „Karten“ eine Tour an.") }
         } label:{ Label("Karte",systemImage:"map").labelStyle(.titleAndIcon) }
-            .disabled(design.loading).help("Karte einer Etappe als ganze Seite hinter der gewählten Seite einfügen")
+            .disabled(design.loading || design.sorting).help("Karte einer Etappe als ganze Seite links vor den Fotos dieser Etappe einfügen")
     }
     @ToolbarContentBuilder var tourItems: some ToolbarContent {
         ToolbarItem(placement:.navigation) {

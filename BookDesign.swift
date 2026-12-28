@@ -23,6 +23,12 @@ import SwiftUI
     private var lastPages = [UUID: UUID]()
     /// Wechselt zu den Angaben einer Tour.
     var openTour: (UUID) -> Void = { _ in }
+    var tours = TourShelf.shared
+    /// Karten werden gerade eingeordnet.
+    @Published private(set) var sorting = false
+    private var sorter: Task<Void, Never>?
+    /// Aufnahmedaten der Fotos, soweit schon gelesen.
+    private var taken = [String: Date](), asked = Set<String>()
 
     init(shelf: BookShelf) { self.shelf = shelf }
     var format: BookFormat { BookFormat.find(book.format) ?? BookFormat.all[0] }
@@ -78,9 +84,12 @@ import SwiftUI
         opening = Task {
             await measure(jobs, for: id)
             guard !Task.isCancelled, loading else { return }
-            loading = false
+            defer { if self.id == id { loading = false } }
             // Nur ein Buch ohne Seiten bekommt einen Vorschlag. Alles andere bleibt, wie es gespeichert wurde.
-            if book.bare, !book.album.isEmpty { propose(); past = [] }
+            if book.bare, !book.album.isEmpty {
+                if book.cards > 0 { await learnDates(book.album); guard !Task.isCancelled else { return } }
+                propose(); past = []
+            }
             start()
         }
     }
@@ -127,7 +136,7 @@ import SwiftUI
     func rename(_ name: String) { book.name = name; save(); flush() }
     /// `keep: false` verwirft ungesicherte Änderungen, etwa wenn das Buch gelöscht wird.
     func close(keep: Bool = true) {
-        opening?.cancel()
+        opening?.cancel(); sorter?.cancel(); sorting = false
         if let id, let page { lastPages[id] = page }
         if keep { flush() } else { saving?.cancel(); saving = nil }
         active = false; loading = false; book = BookLayout(); sizes = [:]; page = nil; slot = nil; swapping = nil; past = []; lastChange = nil; id = nil
@@ -189,10 +198,17 @@ import SwiftUI
     func propose() {
         distribute(book.wanted)
     }
-    /// Verteilt alle Fotos neu; `count` nil heißt automatische Seitenzahl. Karten bleiben im Buch und zählen mit.
+    /// Verteilt alle Fotos neu; `count` nil heißt automatische Seitenzahl. Karten bleiben im Buch, zählen mit und stehen vor ihrer Etappe.
     func distribute(_ count: Int?) {
-        let pages = BookLayout.suggest(readable(picks), format: format, captions: book.captions, count: count.map { max(1, $0 - book.cards) })
-        change { $0.pages = BookLayout.keepMaps($0.pages, in: pages); $0.wanted = count }
+        if !legs.isEmpty, picks.contains(where: { !asked.contains($0) }) {
+            // Erst die Aufnahmedaten lesen, dann verteilen.
+            sort { [self] in await learnDates(picks); return { [self] in distribute(count) } }
+            return
+        }
+        let files = readable(picks)
+        let pages = BookLayout.chapters(files, old: book.pages, legs, dates: taken, format: format, captions: book.captions, count: count)
+            ?? BookLayout.keepMaps(book.pages, in: BookLayout.suggest(files, format: format, captions: book.captions, count: count.map { max(1, $0 - book.cards) }))
+        change { $0.pages = pages; $0.wanted = count }
         page = book.pages.first?.id; slot = nil
     }
     /// Leere Seiten am Ende.
@@ -271,15 +287,55 @@ import SwiftUI
         page = new.id; slot = 0
     }
     // MARK: Karten
-    /// Fügt Karten hinter der gewählten Seite ein, ohne Wahl am Ende.
-    func addMaps(_ stages: [UUID]) {
-        guard !stages.isEmpty else { return }
-        let fresh = stages.map(BookSheet.card)
-        change { b in
-            let at = page == BookCover.id ? 0 : b.pages.firstIndex { $0.id == page }.map { $0 + 1 } ?? b.pages.count
-            b.pages.insert(contentsOf: fresh, at: at)
+    /// Etappen im Buch, deren Datum bekannt ist.
+    private var legs: [BookLayout.Leg] {
+        BookLayout.legs(Set(book.pages.compactMap { $0.map?.stage }).compactMap { id in tours.stage(id)?.date.map { (id, $0) } })
+    }
+    private func learnDates(_ names: [String]) async {
+        let open = names.filter { !asked.contains($0) }.map { ($0, url($0)) }
+        guard !open.isEmpty else { return }
+        let reader = Task.detached(priority: .userInitiated) {
+            var found = [String: Date]()
+            for (name, url) in open { if Task.isCancelled { break }; autoreleasepool { if let date = captureDate(url) { found[name] = date } } }
+            return found
         }
-        page = fresh[0].id; slot = nil
+        let found = await withTaskCancellationHandler { await reader.value } onCancel: { reader.cancel() }
+        guard !Task.isCancelled else { return }
+        taken.merge(found) { _, new in new }; asked.formUnion(open.map(\.0))
+    }
+    /// Bereitet etwas im Hintergrund vor und führt es aus, wenn dasselbe Buch dann noch offen ist.
+    private func sort(_ prepare: @escaping () async -> () -> Void) {
+        sorter?.cancel(); sorting = true
+        let mine = id
+        sorter = Task {
+            while loading, !Task.isCancelled { try? await Task.sleep(for: .seconds(0.05)) }
+            let finish = await prepare()
+            guard !Task.isCancelled, id == mine else { return }
+            sorting = false; finish()
+        }
+    }
+    /// Nimmt Karten in das Buch auf und ordnet alle Karten ein.
+    func addMaps(_ stages: [UUID], done: @escaping (String) -> Void = { _ in }) {
+        let known = Set(book.pages.compactMap { $0.map?.stage }), fresh = stages.filter { !known.contains($0) }, step = "maps-\(UUID())"
+        if !fresh.isEmpty { change(step) { $0.pages += fresh.map(BookSheet.card) } }
+        sortMaps(show: stages.first, step, done)
+    }
+    /// Setzt jede Karte links vor die Fotos ihrer Etappe und zeigt danach die gewünschte oder die erste Karte.
+    func sortMaps(show stage: UUID? = nil, _ step: String? = nil, _ done: @escaping (String) -> Void = { _ in }) {
+        guard active else { return }
+        sort { [self] in
+            await learnDates(Array(book.used))
+            return { [self] in
+                let legs = self.legs, sorted = BookLayout.arrange(book.pages, legs, dates: taken)
+                // Die gewünschte Seitenzahl wächst mit, sonst würde ein neuer Vorschlag das Buch wieder kürzen.
+                if let sorted { change(step) { $0.pages = sorted; if $0.wanted != nil { $0.wanted = sorted.count } } }
+                let maps = book.pages.filter { $0.map != nil }
+                if let card = maps.first(where: { $0.map?.stage == stage }) ?? maps.first { page = card.id; slot = nil }
+                let late = maps.count - legs.count
+                done(sorted == nil ? "Die Karten stehen am Ende. Zu den Etappen gibt es im Buch keine Fotos mit passendem Aufnahmedatum."
+                    : (maps.count == 1 ? "Die Karte steht" : "Die Karten stehen") + " jetzt links vor den Fotos der Etappe" + (late > 0 ? ", \(late) ohne Datum nicht" : ""))
+            }
+        }
     }
     /// Verschiebt das Infofeld; nil sucht den Platz wieder selbst.
     func moveInfo(_ page: UUID, _ spot: CGPoint?) { edit(page) { $0.map?.spot = spot } }
