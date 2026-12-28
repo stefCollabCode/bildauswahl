@@ -60,6 +60,12 @@ enum Komoot {
     static let press = button + "const b = gpx(); if (b) b.click(); return !!b;"
 
     // MARK: Deuten
+    /// Die Datei aus einer Adresse wie „data:attachment/file;base64,…“.
+    static func file(_ url: URL) -> Data? {
+        let text = url.absoluteString; guard text.hasPrefix("data:attachment/file;"), let comma = text.firstIndex(of: ",") else { return nil }
+        let body = String(text[text.index(after: comma)...])
+        return Data(base64Encoded: body.removingPercentEncoding ?? body)
+    }
     static func meters(_ s: String) -> Double? {
         let parts = s.split(separator: " "); guard let first = parts.first, let n = FactText.number(String(first)) else { return nil }
         switch parts.count > 1 ? parts[1].lowercased() : "" { case "km": return n*1000; case "m": return n; case "mi": return n*1609.344; case "ft": return n*0.3048; default: return nil }
@@ -286,6 +292,11 @@ enum Komoot {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         if action.shouldPerformDownload { return expecting ? .download : .cancel }
         guard let scheme = action.request.url?.scheme?.lowercased(), ["https", "http", "about", "blob", "data"].contains(scheme) else { return .cancel }
+        // In Fenstern innerhalb einer App übergibt komoots Knopf die Datei nicht als Download, sondern als Adresse, in der sie schon steckt.
+        if scheme == "data", action.targetFrame?.isMainFrame != false, let url = action.request.url {
+            if expecting, arrived == nil, let data = Komoot.file(url) { arrived = .success(data) }
+            return .cancel
+        }
         // Beim Anmelden führt komoot auch zu Apple oder Google. Danach bleibt die App auf komoot.
         if phase != .signIn, action.targetFrame?.isMainFrame == true, let host = action.request.url?.host, host != base.host { return .cancel }
         return .allow
