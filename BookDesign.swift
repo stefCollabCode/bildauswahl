@@ -107,7 +107,7 @@ import SwiftUI
         guard !Task.isCancelled, id == mine else { return }
         for (name, size) in found where sizes[name] != size.size { sizes[name] = size.size }
     }
-    /// Nimmt Bilder in das geöffnete Buch auf. Sie erscheinen unten in der Leiste, die Seiten bleiben unverändert.
+    /// Nimmt Bilder in das geöffnete Buch auf. Sie erscheinen rechts unter „Fotos“, die Seiten bleiben unverändert.
     func add(_ photos: [String], edits: (URL) -> PhotoEdit) -> Int {
         var count = 0
         change { count = $0.add(photos) }
@@ -207,13 +207,22 @@ import SwiftUI
     /// Seitenzahl für später vormerken, solange noch keine Fotos im Buch sind.
     func want(_ count: Int?) { change { $0.wanted = count } }
     func setCaptions(_ on: Bool) { change { $0.captions = on } }
-    /// Überzählige Bilder wandern in die Leiste der übrigen Bilder.
+    /// Überzählige Fotos sind danach nicht mehr platziert.
     func apply(_ template: BookTemplate) {
         guard let page else { return }
         edit(page) { p in
             let kept = p.photos.compactMap { $0 }.prefix(template.count)
             p.template = template.id; p.photos = Array(kept) + Array(repeating: nil, count: template.count - kept.count)
         }
+    }
+    /// Ob die Form der Felder auf dieser Seite Fotos sichtbar beschneidet.
+    func cuts(_ sheet: BookSheet) -> Bool {
+        sheet.layout.style != .whole && zip(sheet.photos, frames(sheet)).contains { photo, frame in photo.flatMap { aspect($0.file) }.map { BookPhoto.loss($0, frame) > BookPhoto.slight } ?? false }
+    }
+    /// Zeigt die Fotos ganz: Jedes bleibt auf seiner Seite, nur die Felder passen sich an.
+    func showWhole(_ pages: [BookSheet]) {
+        let ids = Set(pages.map(\.id))
+        change { b in for i in b.pages.indices where ids.contains(b.pages[i].id) { b.pages[i].template = BookTemplate.whole(b.pages[i].photos.count).id } }
     }
     func select(_ spot: Spot) {
         if let from = swapping { swapping = nil; swap(from, spot); return }
@@ -255,7 +264,7 @@ import SwiftUI
     func clear(_ spot: Spot) { change { $0[spot.page, spot.slot] = nil } }
     func clearSlot() { if let page, let slot { clear(.init(page: page, slot: slot)) } }
     func addPage() {
-        let new = BookSheet(template: "rand1", photos: [nil])
+        let new = BookSheet.blank()
         change { b in b.pages.insert(new, at: (b.pages.firstIndex { $0.id == page } ?? b.pages.count - 1) + 1) }
         page = new.id; slot = 0
     }
@@ -391,25 +400,34 @@ struct BookDesignView: View {
     @State private var slots = SlotFrames()
     @State private var dragged: String?
     @State private var point = CGPoint.zero
+    @State private var target: BookDesign.Spot?
+    @AppStorage("bookTab") private var tab = BookSide.Tab.layout
+    @AppStorage("bookPhotosOpen") private var onlyOpen = false
     @GestureState private var dragging = false
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 if design.loading { ProgressView("Fotobuch wird geöffnet …").frame(maxWidth: .infinity, maxHeight: .infinity) }
                 else if design.book.pages.isEmpty { empty.frame(maxWidth: .infinity, maxHeight: .infinity) } else { pages }
-                if !design.loading, !design.unplaced.isEmpty, !design.book.pages.isEmpty { Divider(); tray }
                 if !design.loading, !design.book.pages.isEmpty { Divider(); status }
             }
-            .coordinateSpace(name: "book")
-            .overlay { if let dragged { CroppedPhoto(url: design.url(dragged), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: thumb(dragged, 100)).shadow(radius: 6).position(point).allowsHitTesting(false) } }
             Divider()
-            BookPanel(design: design).frame(width: 270)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).onChange(of: dragging) { _, on in if !on { dragged = nil } }
+            BookSide(design: design) { name in AnyGesture(drag(name) { design.bring(name, to: $0) }) }.frame(width: 270)
+        }
+        .coordinateSpace(name: "book")
+        .overlay(alignment: .topLeading) {
+            // Zeigt beim Ziehen, wo das Foto landet.
+            if dragged != nil, let target, let box = slots.rects[target]?.intersection(slots.visible), !box.isNull {
+                Rectangle().strokeBorder(Color.accentColor, lineWidth: 4).background(Color.accentColor.opacity(0.2)).frame(width: box.width, height: box.height).offset(x: box.minX, y: box.minY).allowsHitTesting(false)
+            }
+        }
+        .overlay { if let dragged { CroppedPhoto(url: design.url(dragged), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: thumb(dragged, 100)).shadow(radius: 6).position(point).allowsHitTesting(false) } }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).onChange(of: dragging) { _, on in if !on { dragged = nil; target = nil } }
     }
     private func thumb(_ name: String, _ height: Double) -> CGSize { CGSize(width: height*min(2.5, max(0.4, design.aspect(name) ?? 1.5)), height: height) }
-    private func drag(_ name: String, _ drop: @escaping (BookDesign.Spot) -> Void) -> some Gesture {
+    private func drag(_ name: String, _ drop: @escaping (BookDesign.Spot) -> Void) -> some Gesture<DragGesture.Value> {
         DragGesture(minimumDistance: 6, coordinateSpace: .named("book")).updating($dragging) { _, state, _ in state = true }
-            .onChanged { dragged = name; point = $0.location }
+            .onChanged { dragged = name; point = $0.location; target = slots.spot(at: point) }
             .onEnded { value in if let spot = slots.spot(at: value.location) { drop(spot) }; dragged = nil }
     }
     private var empty: some View {
@@ -445,6 +463,7 @@ struct BookDesignView: View {
             .onChanged { value in
                 if dragged == nil, let spot = spot(value.startLocation, page), let photo = design.book[page, spot.slot] { dragged = photo.file }
                 point = value.location
+                target = dragged == nil ? nil : slots.spot(at: point)
             }
             .onEnded { value in
                 if dragged != nil, let from = spot(value.startLocation, page), let to = slots.spot(at: value.location) { design.swap(from, to) }
@@ -483,32 +502,13 @@ struct BookDesignView: View {
     private func spot(_ p: CGPoint, _ page: UUID) -> BookDesign.Spot? {
         slots.rects.filter { $0.key.page == page && $0.key.slot < design.book.slots(page) && $0.value.contains(p) }.map(\.key).max { $0.slot < $1.slot }
     }
-    private var tray: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(design.unplaced.count == 1 ? "1 Foto ist noch auf keiner Seite" : "\(design.unplaced.count) Fotos sind noch auf keiner Seite").font(.callout.weight(.semibold))
-                Spacer()
-                Button("Alle einsetzen") { design.placeAll() }.help("Füllt leere Felder und hängt neue Seiten an")
-            }
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 8) {
-                    ForEach(design.unplaced, id: \.self) { name in
-                        CroppedPhoto(url: design.url(name), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: thumb(name, 64)).contentShape(Rectangle())
-                            .onTapGesture { if let page = design.page, let slot = design.slot { design.place(name, .init(page: page, slot: slot)) } }
-                            .gesture(drag(name) { design.place(name, $0) })
-                            .help(design.slot == nil ? "In ein Feld ziehen" : "Klicken setzt das Foto in das markierte Feld")
-                            .accessibilityAddTraits(.isButton).accessibilityLabel(design.url(name).lastPathComponent)
-                            .contextMenu { Button("Aus dem Fotobuch entfernen") { design.remove(name) } }
-                    }
-                }.frame(height: 68)
-            }
-        }.padding(.horizontal, 14).padding(.vertical, 8).background(.bar)
-    }
     private var status: some View {
         HStack(spacing: 14) {
             Text(design.book.pages.count == 1 ? "1 Seite" : "\(design.book.pages.count) Seiten")
             if let hint = design.pageHint { Label(hint, systemImage: "info.circle").foregroundStyle(.secondary) }
             if design.book.empty > 0 { Text(design.book.empty == 1 ? "1 leeres Feld" : "\(design.book.empty) leere Felder").foregroundStyle(.secondary) }
+            let rest = design.unplaced.count
+            if rest > 0 { Button(rest == 1 ? "1 Foto nicht platziert" : "\(rest) Fotos nicht platziert") { tab = .photos; onlyOpen = true }.buttonStyle(.link).help("Rechts unter „Fotos“ zeigen") }
             Spacer()
             Text(design.format.name).foregroundStyle(.secondary)
         }.font(.callout).lineLimit(1).padding(.horizontal, 14).padding(.vertical, 7).background(.bar)
@@ -544,6 +544,7 @@ struct BookPanel: View {
                     CoverPanel(design: design, cover: cover, shape: shape)
                 } else if let sheet = design.current, let i = design.book.pages.firstIndex(where: { $0.id == sheet.id }) {
                     if let photo = design.photo, let slot = design.slot { crop(photo, slot); Divider() }
+                    if design.cuts(sheet) { whole(sheet); Divider() }
                     HStack {
                         Text("Seite \(i + 1)").font(.headline); Spacer()
                         Button { design.movePage(-1) } label: { Image(systemName: "arrow.left") }.disabled(i == 0).help("Seite nach vorn").accessibilityLabel("Seite nach vorn")
@@ -564,6 +565,13 @@ struct BookPanel: View {
                 } else { Text("Klicke auf eine Seite, um ihre Vorlage zu ändern, oder auf ein Foto, um den Ausschnitt anzupassen.").foregroundStyle(.secondary) }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+    @ViewBuilder private func whole(_ sheet: BookSheet) -> some View {
+        let cut = design.book.pages.filter(design.cuts)
+        Text(sheet.photos.count == 1 ? "Das Foto auf dieser Seite ist angeschnitten." : "Auf dieser Seite sind Fotos angeschnitten.").font(.callout).fixedSize(horizontal: false, vertical: true)
+        Button("Auf dieser Seite ganz zeigen") { design.showWhole([sheet]) }
+        if cut.count > 1 { Button("Im ganzen Buch (\(cut.count) Seiten)") { design.showWhole(cut) } }
+        Text("Jedes Foto bleibt auf seiner Seite, nur die Felder passen sich an.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
     @ViewBuilder private func crop(_ photo: BookPhoto, _ slot: Int) -> some View {
         if let frame = design.frame {
@@ -615,7 +623,7 @@ struct PageCountField: View {
     static func hint(_ photos: Int, _ pages: Int) -> String {
         guard photos > 0 else { return "Die App verteilt die Fotos auf so viele Seiten, sobald welche im Buch sind." }
         let room = pages*BookLayout.most
-        if photos > room { return "Auf \(pages) Seiten passen höchstens \(room) Fotos. \(photos - room == 1 ? "1 Foto bleibt" : "\(photos - room) Fotos bleiben") übrig und \(photos - room == 1 ? "wartet" : "warten") unten in der Leiste." }
+        if photos > room { return "Auf \(pages) Seiten passen höchstens \(room) Fotos. \(photos - room == 1 ? "1 Foto bleibt" : "\(photos - room) Fotos bleiben") übrig und \(photos - room == 1 ? "steht" : "stehen") rechts unter „Fotos“." }
         if photos < pages { return "Mit \(photos == 1 ? "1 Foto" : "\(photos) Fotos") \(pages - photos == 1 ? "bleibt die letzte Seite" : "bleiben die letzten \(pages - photos) Seiten") leer." }
         return "Das sind im Schnitt \((Double(photos)/Double(pages)).formatted(.number.precision(.fractionLength(0...1)))) Fotos je Seite."
     }

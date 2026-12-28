@@ -61,6 +61,8 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
         t("rand4g", "Groß und drei kleine", .margin, [[0, 0, 0.7, 1], [0.7, 0, 0.3, third], [0.7, third, 0.3, third], [0.7, 2*third, 0.3, third]]), t("ganz4", "Vier unbeschnitten", .whole, quad)
     ]
     static func find(_ id: String) -> BookTemplate? { all.first { $0.id == id } }
+    /// Die Vorlage, die so viele Fotos ganz zeigt.
+    static func whole(_ count: Int) -> BookTemplate { all.first { $0.style == .whole && $0.count == count } ?? all[0] }
 
     /// Die Bildfelder auf der Seite. `aspects` ist Breite durch Höhe je Bild, leere Felder zählen als 3:2.
     func frames(_ format: BookFormat, aspects: [Double?], captions: Bool) -> [CGRect] {
@@ -130,6 +132,9 @@ struct BookPhoto: Codable, Equatable, Sendable {
     /// Lage des Ausschnitts, 0 = links oder oben, 1 = rechts oder unten.
     var x = 0.5, y = 0.5
     var zoom = 1.0
+    /// Anteil, der in einem Feld durch dessen Form wegfällt. So wenig wie `slight` fällt nicht auf.
+    static func loss(_ image: Double, _ slot: CGRect) -> Double { let s = slot.width/slot.height; return 1 - min(s/image, image/s) }
+    static let slight = 0.04
     /// Sichtbarer Teil des Bildes in Anteilen.
     func crop(image: Double, slot: Double) -> CGRect {
         let w = min(1, slot/image)/max(1, zoom), h = min(1, image/slot)/max(1, zoom)
@@ -140,7 +145,7 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
     var template: String
     var photos: [BookPhoto?]
-    static func blank() -> BookSheet { BookSheet(template: "rand1", photos: [nil]) }
+    static func blank() -> BookSheet { BookSheet(template: BookTemplate.whole(1).id, photos: [nil]) }
     var isBlank: Bool { photos.allSatisfy { $0 == nil } }
     var layout: BookTemplate { BookTemplate.find(template) ?? BookTemplate.all[0] }
 }
@@ -179,23 +184,17 @@ struct BookLayout: Codable, Equatable, Sendable {
     func has(_ page: UUID) -> Bool { page == BookCover.id ? cover != nil : pages.contains { $0.id == page } }
     var empty: Int { pages.reduce(0) { $0 + $1.photos.filter { $0 == nil }.count } }
 
-    /// Verteilt Bilder der Reihe nach auf Seiten. Wählt Vorlagen, die wenig abschneiden, und wechselt ab.
+    /// Verteilt Bilder der Reihe nach auf Seiten. Die Felder richten sich nach den Fotos, damit nichts abgeschnitten wird.
     /// `count` legt die Seitenzahl fest. Dann bleiben bei zu vielen Fotos welche übrig, bei zu wenigen sind die letzten Seiten leer.
     static func suggest(_ files: [(String, Double)], format: BookFormat, captions: Bool, count: Int? = nil) -> [BookSheet] {
         let rhythm = count.map { amounts(files.count, pages: $0) } ?? rhythm
         let files = count.map { Array(files.prefix($0*most)) } ?? files
-        var next = 0, pages = [BookSheet](), last = [Int: String]()
+        var next = 0, pages = [BookSheet]()
         while next < files.count {
             let group = Array(files[next..<min(files.count, next + rhythm[pages.count % rhythm.count])])
-            func cost(_ t: BookTemplate) -> Double {
-                let losses = zip(group, t.frames(format, aspects: group.map(\.1), captions: captions)).map { photo, slot in
-                    let c = BookPhoto(file: photo.0).crop(image: photo.1, slot: slot.width/slot.height); return 1 - c.width*c.height
-                }
-                // Mehr als ein Drittel abzuschneiden kostet meist Köpfe oder das Motiv.
-                return losses.reduce(0, +)/Double(losses.count) + ((losses.max() ?? 0) > 0.34 ? 1 : 0) + (t.style == .whole ? 0.16 : 0) + (last[t.count] == t.id ? 0.15 : 0)
-            }
-            let best = BookTemplate.all.filter { $0.count == group.count }.map { ($0, cost($0)) }.min { $0.1 < $1.1 }!.0
-            last[best.count] = best.id
+            // Felder nach Maß, damit nichts abgeschnitten wird. Randlos nur, wenn ein einzelnes Foto fast genau auf die Seite passt.
+            let full = BookTemplate.all[0], fits = group.count == 1 && BookPhoto.loss(group[0].1, full.frames(format, aspects: [], captions: captions)[0]) <= BookPhoto.slight
+            let best = fits ? full : BookTemplate.whole(group.count)
             pages.append(BookSheet(template: best.id, photos: group.map { BookPhoto(file: $0.0) }))
             next += group.count
         }

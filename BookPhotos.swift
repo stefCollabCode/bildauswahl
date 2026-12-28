@@ -1,0 +1,97 @@
+import SwiftUI
+
+extension BookDesign {
+    /// Wo ein Foto im Buch liegt.
+    struct Home { let spot: Spot, number: Int }
+    /// Erste Stelle jedes Fotos auf den Seiten. Das Cover zählt nicht, denn sein Foto darf auch im Buch stehen.
+    var homes: [String: Home] {
+        var found = [String: Home]()
+        for (i, p) in book.pages.enumerated() { for (s, photo) in p.photos.enumerated() { if let name = photo?.file, found[name] == nil { found[name] = Home(spot: Spot(page: p.id, slot: s), number: i + 1) } } }
+        return found
+    }
+    /// Bringt ein Foto aus der Liste in ein Feld. Liegt es schon auf einer Seite, tauschen beide den Platz, damit keines doppelt im Buch steht.
+    func bring(_ name: String, to spot: Spot) {
+        swapping = nil
+        if spot.page != BookCover.id {
+            if book[spot.page, spot.slot]?.file == name { page = spot.page; slot = spot.slot; return }
+            if let home = homes[name] { swap(home.spot, spot); return }
+        }
+        place(name, spot)
+    }
+    func show(_ spot: Spot) { swapping = nil; page = spot.page; slot = spot.slot }
+    var marked: Spot? { page.flatMap { p in slot.map { Spot(page: p, slot: $0) } } }
+}
+
+/// Rechte Leiste des Fotobuchs mit zwei Tabs, wie das Informationsfenster in Pages.
+struct BookSide: View {
+    enum Tab: String { case layout, photos }
+    @ObservedObject var design: BookDesign
+    let drag: (String) -> AnyGesture<DragGesture.Value>
+    @AppStorage("bookTab") private var tab = Tab.layout
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Bereich", selection: $tab) { Text("Layout").tag(Tab.layout); Text("Fotos").tag(Tab.photos) }
+                .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.vertical, 10)
+            Divider()
+            if tab == .layout { BookPanel(design: design) } else { BookPhotos(design: design, drag: drag) }
+        }.frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// Alle Fotos des Buchs zum Ziehen auf die Seiten.
+struct BookPhotos: View {
+    @ObservedObject var design: BookDesign
+    let drag: (String) -> AnyGesture<DragGesture.Value>
+    @AppStorage("bookPhotosOpen") private var open = false
+    private let cell = CGSize(width: 116, height: 84)
+    var body: some View {
+        let homes = design.homes, rest = design.picks.filter { homes[$0] == nil }, names = open ? rest : design.picks
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("Zeigen", selection: $open) {
+                    Text("Alle (\(design.picks.count))").tag(false); Text("Nicht platziert (\(rest.count))").tag(true)
+                }.pickerStyle(.segmented).labelsHidden()
+                if open, !rest.isEmpty, !design.book.pages.isEmpty { Button("Alle einsetzen") { design.placeAll() }.help("Füllt leere Felder und hängt neue Seiten an") }
+                if !names.isEmpty { Text("Zieh ein Foto auf ein Feld. Liegt es schon auf einer Seite, tauschen die beiden den Platz.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            }.padding(.horizontal, 14).padding(.vertical, 10)
+            if names.isEmpty {
+                ContentUnavailableView(design.picks.isEmpty ? "Noch keine Fotos" : "Alle Fotos sind platziert", systemImage: design.picks.isEmpty ? "photo.on.rectangle" : "checkmark.circle",
+                                       description: Text(design.picks.isEmpty ? "Fotos fügst du mit der rechten Maustaste über „Zu Fotobuch hinzufügen“ ein." : "Unter „Alle“ findest du sie weiterhin."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell.width), spacing: 10), count: 2), spacing: 10) {
+                        ForEach(names, id: \.self) { photo($0, homes[$0]) }
+                    }.padding(.horizontal, 14).padding(.bottom, 14)
+                }
+            }
+        }.frame(maxHeight: .infinity, alignment: .top)
+    }
+    private func photo(_ name: String, _ home: BookDesign.Home?) -> some View {
+        let ratio = design.aspect(name) ?? 1.5, on = design.photo?.file == name
+        let size = ratio > cell.width/cell.height ? CGSize(width: cell.width, height: cell.width/ratio) : CGSize(width: cell.height*ratio, height: cell.height)
+        return CroppedPhoto(url: design.url(name), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: size)
+            .overlay { if on { Rectangle().strokeBorder(Color.accentColor, lineWidth: 3) } }
+            .frame(width: cell.width, height: cell.height)
+            .background(Color.gray.opacity(0.1))
+            .overlay(alignment: .bottomTrailing) {
+                if let home { Text("S. \(home.number)").font(.caption2.weight(.medium)).monospacedDigit().foregroundStyle(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.6), in: Capsule()).padding(4) }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { if let home { design.show(home.spot) } else if let spot = design.marked { design.bring(name, to: spot) } }
+            .gesture(drag(name))
+            .help(design.url(name).lastPathComponent + "\n" + (home != nil ? "Klicken zeigt die Seite, Ziehen tauscht" : design.slot == nil ? "In ein Feld ziehen" : "Klicken setzt das Foto in das markierte Feld"))
+            .accessibilityElement().accessibilityAddTraits(.isButton)
+            .accessibilityLabel(design.url(name).lastPathComponent + (home.map { ", Seite \($0.number)" } ?? ", nicht platziert"))
+            .contextMenu {
+                if let spot = design.marked, !on { Button("In das markierte Feld setzen") { design.bring(name, to: spot) } }
+                if let home {
+                    Button("Seite \(home.number) zeigen") { design.show(home.spot) }
+                    Button("Von der Seite nehmen") { design.clear(home.spot) }
+                }
+                Button("Aus dem Fotobuch entfernen") { design.remove(name) }
+                Divider()
+                Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([design.url(name)]) }
+            }
+    }
+}
