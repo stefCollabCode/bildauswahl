@@ -173,6 +173,11 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
         rememberPicks()
         best = nextBest; picks = next; save()
     }
+    /// Ordnet die Auswahl wie `files`. Was dort fehlt, bleibt am Ende. Die bisherige Reihenfolge lässt sich zurückholen.
+    func sortPicks(like files: [URL]) {
+        let chosen = Set(picks), known = Set(files), next = files.filter(chosen.contains) + picks.filter { !known.contains($0) }
+        if next != picks { replacePicks(next, best: best) }
+    }
     /// Holt eine frühere Auswahl zurück, ohne Angabe die letzte. Die jetzige wird dabei selbst gemerkt.
     func restorePicks(_ entry: PastPicks? = nil) {
         guard let old = entry ?? earlierPicks.first else { return }

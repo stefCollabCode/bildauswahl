@@ -199,17 +199,35 @@ import SwiftUI
         distribute(book.wanted)
     }
     /// Verteilt alle Fotos neu; `count` nil heißt automatische Seitenzahl. Karten bleiben im Buch, zählen mit und stehen vor ihrer Etappe.
-    func distribute(_ count: Int?) {
+    func distribute(_ count: Int?, _ step: String? = nil) {
         if !legs.isEmpty, picks.contains(where: { !asked.contains($0) }) {
             // Erst die Aufnahmedaten lesen, dann verteilen.
-            sort { [self] in await learnDates(picks); return { [self] in distribute(count) } }
+            sort { [self] in await learnDates(picks); return { [self] in distribute(count, step) } }
             return
         }
         let files = readable(picks)
         let pages = BookLayout.chapters(files, old: book.pages, legs, dates: taken, format: format, captions: book.captions, count: count)
             ?? BookLayout.keepMaps(book.pages, in: BookLayout.suggest(files, format: format, captions: book.captions, count: count.map { max(1, $0 - book.cards) }))
-        change { $0.pages = pages; $0.wanted = count }
+        change(step) { $0.pages = pages; $0.wanted = count }
         page = book.pages.first?.id; slot = nil
+    }
+    /// Übernimmt eine Reihenfolge und verteilt die Fotos danach neu, alles in einem Schritt für „Rückgängig“.
+    func reorder(_ names: [String]) {
+        let step = "order-\(UUID())"
+        change(step) { $0.reorder(names) }; distribute(book.wanted, step)
+    }
+    /// Ordnet alle Fotos nach Aufnahmedatum, die ohne Datum kommen ans Ende.
+    func reorderByDate() {
+        sort { [self] in
+            await learnDates(picks)
+            return { [self] in
+                let order = picks.enumerated().sorted { a, b in
+                    let x = taken[a.element] ?? .distantFuture, y = taken[b.element] ?? .distantFuture
+                    return x == y ? a.offset < b.offset : x < y
+                }
+                reorder(order.map(\.element))
+            }
+        }
     }
     /// Leere Seiten am Ende.
     var spare: Int { book.pages.reversed().prefix { $0.isBlank }.count }
@@ -332,7 +350,9 @@ import SwiftUI
                 let maps = book.pages.filter { $0.map != nil }
                 if let card = maps.first(where: { $0.map?.stage == stage }) ?? maps.first { page = card.id; slot = nil }
                 let late = maps.count - legs.count
-                done(sorted == nil ? "Die Karten stehen am Ende. Zu den Etappen gibt es im Buch keine Fotos mit passendem Aufnahmedatum."
+                let dates = book.pages.flatMap { $0.photos.compactMap { $0 } }.map { taken[$0.file] }
+                done(sorted == nil ? (BookLayout.meets(dates, legs) ? "Die Fotos im Buch sind nicht nach Datum geordnet, deshalb stehen die Karten am Ende. Klicke oben auf „Neuer Vorschlag“ und dann auf „Nach Aufnahmedatum“."
+                        : "Die Karten stehen am Ende. Zu den Etappen gibt es im Buch keine Fotos mit passendem Aufnahmedatum.")
                     : (maps.count == 1 ? "Die Karte steht" : "Die Karten stehen") + " jetzt links vor den Fotos der Etappe" + (late > 0 ? ", \(late) ohne Datum nicht" : ""))
             }
         }

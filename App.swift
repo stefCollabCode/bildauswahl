@@ -152,6 +152,7 @@ struct Workspace: View {
     @FocusState private var focused: Bool
     @State private var ordered = [URL]()
     @State private var bookOrder = true
+    @State private var keepOrder = false
     @State private var cursor: URL?
     @State private var inverted = false
     var selection: Bool { section == .picks }
@@ -175,7 +176,18 @@ struct Workspace: View {
         if choice == .local && !library.useVision { setLocal(true); return }
         if choice == .date { dates.load(library.files) }
         order=choice; sortFiles()
+        // Unter „Ausgewählt“ ist das Sortieren keine bloße Ansicht: Die Auswahl selbst bekommt diese Reihenfolge.
+        keepOrder=selection && choice != .ai; applyOrder()
     }
+    /// Beim Aufnahmedatum erst, wenn alle Daten gelesen sind.
+    func applyOrder() {
+        guard keepOrder, !library.busy, !(order == .date && dates.loading) else { return }
+        keepOrder=false; library.sortPicks(like:ordered); bookOrder=true
+        notice="Auswahl sortiert: \(order.rawValue). So kommt sie auch in ein neues Fotobuch. Mit ⌥⌘A holst du die alte Reihenfolge zurück."
+        refocus()
+    }
+    /// Die Auswahl, wie sie gerade zu sehen ist.
+    var pickSequence: [URL] { selection && !bookOrder ? ordered.filter { library.pickPositions[$0] != nil } : library.picks }
     func sortFiles() {
         let files=library.visibleFiles
         guard order != .name else { ordered=files; return }
@@ -189,7 +201,7 @@ struct Workspace: View {
     func score(_ u: URL) -> Int? { order == .ai ? reviews.values[u]?.score : library.scores[u.lastPathComponent] }
     func open(_ url: URL) {
         design.close(); tour=nil
-        search.text=""; variants=[]; comparing=false; reviews.load([]); ordered=[]; cursor=nil; detail=nil; hovered=nil; section = .all; rotations=[:]; order = .local
+        search.text=""; variants=[]; comparing=false; reviews.load([]); ordered=[]; cursor=nil; detail=nil; hovered=nil; section = .all; rotations=[:]; order = .local; keepOrder=false
         do { try edits.load(url) } catch { library.error="Die gespeicherten Bearbeitungen dieses Ordners sind nicht lesbar. Neue Bearbeitungen werden deshalb nicht gespeichert.\n\n"+error.localizedDescription }
         online=false; library.open(url); order=library.useVision ? .local : .name
         sources.add(url)
@@ -372,7 +384,7 @@ struct Workspace: View {
         guard enabled(cmd) else { return }
         let u=target
         switch cmd {
-        case .book: newBook=NewBook(photos:bookPaths(library.picks),open:true)
+        case .book: newBook=NewBook(photos:bookPaths(pickSequence),open:true)
         case .compareVariants: variantPanel=true
         case .markVariant:
             if let u {
@@ -514,6 +526,11 @@ struct Workspace: View {
         guard shelf.add(maps:stages,to:id) != nil else { return }
         openBook(id)
         design.sortMaps(show:stages.first) { notice=$0 }
+    }
+    /// Wenn alle Fotos des Buchs in der jetzigen Auswahl vorkommen, dort aber anders geordnet sind.
+    var canFollowPicks: Bool {
+        let mine=Set(design.picks), order=bookPaths(library.picks).filter(mine.contains)
+        return !mine.isEmpty && order.count == design.picks.count && order != design.picks
     }
     /// Ein Häkchen zeigt Etappen, die schon im Buch sind.
     var mapMenu: some View {
@@ -710,7 +727,7 @@ struct Workspace: View {
                 ForEach(shelf.books) { book in
                     Label(book.name,systemImage:"book.closed").badge(book.count).tag(SidebarItem.book(book.id))
                         .contextMenu {
-                            Button(library.picks.count == 1 ? "Ausgewähltes Foto hinzufügen" : "\(library.picks.count) ausgewählte Fotos hinzufügen") { addToBook(library.picks,book.id) }.disabled(library.picks.isEmpty)
+                            Button(library.picks.count == 1 ? "Ausgewähltes Foto hinzufügen" : "\(library.picks.count) ausgewählte Fotos hinzufügen") { addToBook(pickSequence,book.id) }.disabled(library.picks.isEmpty)
                             Divider()
                             Button("Umbenennen …") { renaming = .book(book.id) }
                             Button("Duplizieren") { design.flush(); shelf.duplicate(book.id) }
@@ -718,7 +735,7 @@ struct Workspace: View {
                             Button("Löschen …") { deleting=book }
                         }
                 }
-                sidebarButton("Neu …","plus") { newBook=NewBook(photos:bookPaths(library.picks),open:true) }.help("Neues Fotobuch anlegen")
+                sidebarButton("Neu …","plus") { newBook=NewBook(photos:bookPaths(pickSequence),open:true) }.help("Neues Fotobuch anlegen")
             }
             Section("Karten") {
                 ForEach(tours.tours) { t in
@@ -844,7 +861,7 @@ struct Workspace: View {
         ToolbarItem(placement:.primaryAction) {
             Menu {
                 Section(library.picks.isEmpty ? "Noch keine Fotos ausgewählt" : library.picks.count == 1 ? "1 ausgewähltes Foto hinzufügen zu" : "\(library.picks.count) ausgewählte Fotos hinzufügen zu") {
-                    ForEach(shelf.books) { book in Button(book.name) { addToBook(library.picks,book.id) }.disabled(library.picks.isEmpty) }
+                    ForEach(shelf.books) { book in Button(book.name) { addToBook(pickSequence,book.id) }.disabled(library.picks.isEmpty) }
                 }
                 Divider()
                 Button("Neues Fotobuch …") { run(.book) }
@@ -1150,8 +1167,8 @@ struct Workspace: View {
             }.overlay(alignment:.bottom) {
                 if exporter.running { ExportCard(job:exporter).padding(20) }
                 else if let notice {
-                    Text(notice).font(.callout.weight(.medium)).padding(.horizontal,16).padding(.vertical,9).background(.regularMaterial,in:Capsule()).shadow(radius:5,y:2).padding(20)
-                        .task(id:notice) { try? await Task.sleep(for:.seconds(3)); if !Task.isCancelled { self.notice=nil } }
+                    Text(notice).font(.callout.weight(.medium)).multilineTextAlignment(.center).frame(maxWidth:notice.count > 60 ? 560 : nil).fixedSize(horizontal:false,vertical:true).padding(.horizontal,16).padding(.vertical,9).background(.regularMaterial,in:Capsule()).shadow(radius:5,y:2).padding(20)
+                        .task(id:notice) { try? await Task.sleep(for:.seconds(notice.count > 60 ? 9 : 3)); if !Task.isCancelled { self.notice=nil } }
                 }
             }
             if library.folder != nil, !editor.active, !design.active, tour == nil { Divider(); statusBar }
@@ -1185,6 +1202,7 @@ struct Workspace: View {
         .onChange(of:library.scores) { _,_ in sortFiles() }
         .onChange(of:order) { _,_ in sortFiles() }
         .onChange(of:dates.values) { _,_ in if order == .date { sortFiles() } }
+        .onChange(of:dates.loading) { _,on in if !on, order == .date { sortFiles(); applyOrder() } }
         .onChange(of:reviews.values.count) { _,n in if order == .ai { sortFiles() } }
         .onChange(of:library.bookID) { _,_ in design.close();variants=[];detail=nil;pinCursor(nil);reviews.load([]);online=false;section = .all;order=library.useVision ? .local : .name }
         .onChange(of:library.rejected) { _,_ in variants=library.allowed(variants) }
@@ -1240,8 +1258,10 @@ struct Workspace: View {
         .alert("Karten",isPresented:Binding(get:{ tours.error != nil },set:{ if !$0 { tours.error=nil } })) { Button("OK") {} } message:{ Text(tours.error ?? "") }
         .confirmationDialog("Alle Seiten neu anordnen?",isPresented:$asksPropose) {
             Button("Neu anordnen") { design.propose(); refocus() }
+            Button("Nach Aufnahmedatum") { design.reorderByDate(); refocus() }
+            if canFollowPicks { Button("Reihenfolge aus „Ausgewählt“ übernehmen") { design.reorder(bookPaths(library.picks)); refocus() } }
             Button("Abbrechen",role:.cancel) {}
-        } message:{ Text("Die App verteilt alle Fotos dieses Buchs neu. Deine bisherige Anordnung bekommst du mit „Rückgängig“ zurück, solange das Buch offen ist.") }
+        } message:{ Text("Die App verteilt alle Fotos dieses Buchs neu, in der bisherigen oder einer anderen Reihenfolge. Deine bisherige Anordnung bekommst du mit „Rückgängig“ zurück, solange das Buch offen ist.") }
         .alert("Fotobuch",isPresented:Binding(get:{ shelf.error != nil },set:{ if !$0 { shelf.error=nil } })) { Button("OK") {} } message:{ Text(shelf.error ?? "") }
         .confirmationDialog("Änderungen an diesem Foto sichern?",isPresented:$editor.asking) {
             Button("Sichern",action:finishEditing)

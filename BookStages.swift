@@ -14,10 +14,9 @@ extension BookLayout {
         }
     }
     /// Vor welchem Foto jede Etappe beginnt. Einzelne Fotos an falscher Stelle oder ohne Datum stören dabei nicht.
-    /// nil, wenn kein Foto in die Zeit der Etappen fällt.
+    /// nil, wenn kein Foto in die Zeit der Etappen fällt oder die Fotos nicht nach Datum geordnet sind.
     static func cuts(_ dates: [Date?], _ legs: [Leg]) -> [Int]? {
-        guard let first = legs.first, let last = legs.last, let end = Calendar.current.date(byAdding: .day, value: 1, to: last.from),
-              dates.contains(where: { $0.map { $0 >= first.from && $0 < end } ?? false }) else { return nil }
+        guard meets(dates, legs) else { return nil }
         var result = [Int]()
         for leg in legs {
             // Zahl der Fotos, die bei diesem Schnitt auf der falschen Seite lägen.
@@ -28,7 +27,20 @@ extension BookLayout {
             }
             result.append(max(at, result.last ?? 0))
         }
-        return result
+        // Liegt mehr als jedes vierte Foto bei der falschen Etappe, sind die Fotos nicht nach Datum geordnet.
+        let dated = dates.enumerated().compactMap { i, date in date.map { (i, $0) } }
+        let astray = dated.filter { i, date in result.filter { $0 <= i }.count != legs.filter { $0.from <= date }.count }.count
+        return astray*4 > dated.count ? nil : result
+    }
+
+    /// Ob überhaupt ein Foto in die Zeit der Etappen fällt.
+    static func meets(_ dates: [Date?], _ legs: [Leg]) -> Bool {
+        guard let first = legs.first, let last = legs.last, let end = Calendar.current.date(byAdding: .day, value: 1, to: last.from) else { return false }
+        return dates.contains { $0.map { $0 >= first.from && $0 < end } ?? false }
+    }
+    /// Bringt die Fotoliste in die Reihenfolge von `names`. Fotos, die dort fehlen, bleiben am Ende.
+    mutating func reorder(_ names: [String]) {
+        let mine = Set(album), known = Set(names); album = names.filter(mine.contains) + album.filter { !known.contains($0) }
     }
 
     private static func sheet(_ photos: [BookPhoto?]) -> BookSheet { BookSheet(template: BookTemplate.whole(photos.count).id, photos: photos) }
