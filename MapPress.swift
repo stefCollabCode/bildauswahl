@@ -44,7 +44,7 @@ struct StageMap: Equatable, Sendable {
 
     // MARK: Infofeld
     static let mm = 25.4/72
-    private static let ink = NSColor(srgbRed: 0.13, green: 0.16, blue: 0.19, alpha: 1), accent = NSColor(srgbRed: 0.80, green: 0.18, blue: 0.13, alpha: 1)
+    private static let ink = NSColor(srgbRed: 0.13, green: 0.16, blue: 0.19, alpha: 1), accent = NSColor(srgbRed: 0.05, green: 0.36, blue: 0.90, alpha: 1)
     private static func font(_ size: Double, _ weight: NSFont.Weight, italic: Bool = false) -> NSFont {
         let base = NSFont.systemFont(ofSize: size, weight: weight)
         return italic ? NSFont(descriptor: base.fontDescriptor.withSymbolicTraits(.italic), size: size) ?? base : base
