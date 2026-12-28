@@ -10,12 +10,25 @@ import SwiftUI
     @Published private(set) var searching = false
     /// Bilder, die beim letzten Export einen Ortsnamen bekommen haben.
     @Published private(set) var named = 0
+    /// Es entstehen Buchseiten statt einzelner Kopien.
+    @Published private(set) var paging = false
     private var work: Task<Void, Error>?
 
     /// Liefert `false`, wenn abgebrochen wurde. Dann bleibt kein halber Ordner zurück.
     func run(_ photos: [URL], to target: URL, best: URL?, edits: [URL: PhotoEdit], places: PlaceBook? = nil) async throws -> Bool {
+        try await start(photos, steps: photos.count, places: places) { labels, report in
+            try copySelection(photos, to: target, best: best, edits: edits, labels: labels, progress: report)
+        }
+    }
+    func run(book: BookLayout, to target: URL, edits: [URL: PhotoEdit], places: PlaceBook? = nil) async throws -> Bool {
+        paging = true; defer { paging = false }
+        return try await start(book.used.map(BookPhoto.url), steps: book.pages.count, places: book.captions ? places : nil) { labels, report in
+            try BookPrint.write(book, to: target, edits: edits, labels: labels, progress: report)
+        }
+    }
+    private func start(_ photos: [URL], steps: Int, places: PlaceBook?, _ job: @escaping @Sendable ([URL: String], (Int) -> Void) throws -> Void) async throws -> Bool {
         guard !running else { return false }
-        running = true; stopping = false; done = 0; total = photos.count; searching = places != nil; named = 0
+        running = true; stopping = false; done = 0; total = steps; searching = places != nil; named = 0
         defer { running = false; stopping = false; searching = false; work = nil }
         let copy = Task.detached(priority: .userInitiated) {
             var labels = [URL: String]()
@@ -24,11 +37,9 @@ import SwiftUI
                     DispatchQueue.main.async { self.done = count; self.total = all }
                 }
                 let found = photos.filter { labels[$0] != nil }.count
-                DispatchQueue.main.async { self.searching = false; self.named = found; self.done = 0; self.total = photos.count }
+                DispatchQueue.main.async { self.searching = false; self.named = found; self.done = 0; self.total = steps }
             }
-            try copySelection(photos, to: target, best: best, edits: edits, labels: labels) { count in
-                DispatchQueue.main.async { self.done = count }
-            }
+            try job(labels) { count in DispatchQueue.main.async { self.done = count } }
         }
         work = copy
         do { try await copy.value; return true } catch is CancellationError { return false }
@@ -42,7 +53,7 @@ struct ExportCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(job.stopping ? "Export wird abgebrochen …" : job.searching ? "Orte werden gesucht …" : job.total == 1 ? "Bild wird exportiert …" : "Bilder werden exportiert …").font(.headline)
+                Text(job.stopping ? "Export wird abgebrochen …" : job.searching ? "Orte werden gesucht …" : job.paging ? "Buchseiten werden erstellt …" : job.total == 1 ? "Bild wird exportiert …" : "Bilder werden exportiert …").font(.headline)
                 Spacer()
                 if job.total > 1 { Text("\(job.done) von \(job.total)").monospacedDigit().foregroundStyle(.secondary) }
             }

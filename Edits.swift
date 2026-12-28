@@ -413,6 +413,8 @@ func writeEdited(_ url: URL, _ edit: PhotoEdit, label: String? = nil, to target:
         guard FileManager.default.fileExists(atPath: file.path) else { folders[folder.standardizedFileURL.path] = [:]; return }
         folders[folder.standardizedFileURL.path] = try JSONDecoder().decode([String: PhotoEdit].self, from: Data(contentsOf: file))
     }
+    /// Für Bücher mit Bildern aus Ordnern, die gerade nicht geöffnet sind.
+    func prepare(_ folder: URL) throws { if folders[folder.standardizedFileURL.path] == nil { try load(folder) } }
     subscript(_ url: URL) -> PhotoEdit { folders[url.deletingLastPathComponent().standardizedFileURL.path]?[url.lastPathComponent] ?? PhotoEdit() }
     func isEdited(_ url: URL) -> Bool { !self[url].isNeutral }
 

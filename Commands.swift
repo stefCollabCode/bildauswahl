@@ -52,7 +52,7 @@ enum SheetCommand:String, CaseIterable, Identifiable {
         case .lm: return "Mit LM Studio lokal bewerten"
         case .openAI: return "Mit OpenAI bewerten"
         case .claude: return "Mit Claude bewerten"
-        case .book: return "Buchziel bearbeiten oder Buch wechseln"
+        case .book: return "Neues Fotobuch anlegen …"
         case .markVariant: return "Variante markieren / lösen"
         case .compareVariants: return "Markierte Varianten fürs Buch vergleichen"
         case .export: return "Auswahl exportieren …"

@@ -9,26 +9,38 @@ enum PhotoSection: String, CaseIterable, Identifiable {
     case all, picks, rejected
     var id: Self { self }
     var title: String {
-        switch self { case .all: return "Alle Bilder"; case .picks: return "Auswahl"; case .rejected: return "Aussortiert" }
+        switch self { case .all: return "Alle Bilder"; case .picks: return "Ausgewählt"; case .rejected: return "Aussortiert" }
     }
     var icon: String {
         switch self { case .all: return "photo.on.rectangle"; case .picks: return "checkmark.circle"; case .rejected: return "eye.slash" }
     }
 }
 
-/// Zuletzt geöffnete Ordner für die Seitenleiste.
+/// Was in der Seitenleiste markiert sein kann.
+enum SidebarItem: Hashable { case section(PhotoSection), book(UUID) }
+
+/// Die gesammelten Fotoordner für die Seitenleiste.
 @MainActor final class Sources: ObservableObject {
     private static let key = "recentFolders"
-    private static let limit = 10
+    private static let nameKey = "folderNames"
+    /// Eigene Namen gelten nur in der App. Der Ordner auf der Festplatte heißt weiter wie bisher, damit nichts seinen Platz verliert.
+    @Published private var names = UserDefaults.standard.dictionary(forKey: Sources.nameKey) as? [String: String] ?? [:]
     @Published private(set) var paths = UserDefaults.standard.stringArray(forKey: Sources.key) ?? []
 
     func add(_ url: URL) {
         let path = url.standardizedFileURL.path
         guard !paths.contains(path) else { return }
-        paths = Array(([path] + paths).prefix(Self.limit))
+        paths.append(path)
         UserDefaults.standard.set(paths, forKey: Self.key)
     }
+    func name(_ path: String) -> String { names[path] ?? URL(fileURLWithPath: path).lastPathComponent }
+    /// Ein leerer Name stellt den Ordnernamen wieder her.
+    func rename(_ path: String, _ name: String) {
+        names[path] = name.isEmpty || name == URL(fileURLWithPath: path).lastPathComponent ? nil : name
+        UserDefaults.standard.set(names, forKey: Self.nameKey)
+    }
     func remove(_ path: String) {
+        rename(path, "")
         paths.removeAll { $0 == path }
         UserDefaults.standard.set(paths, forKey: Self.key)
     }

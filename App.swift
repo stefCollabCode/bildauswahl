@@ -1,12 +1,19 @@
 import SwiftUI
 
-private enum PreviewMemory {
+enum PreviewMemory {
     static let images: NSCache<NSString, CGImage> = {
         let c=NSCache<NSString,CGImage>(); c.totalCostLimit=128*1024*1024; return c
     }()
     static func key(_ url:URL,_ pixels:Int,_ edit:String="")->NSString {
         let v=try? url.resourceValues(forKeys:[.contentModificationDateKey,.fileSizeKey])
         return "\(url.path)|\(v?.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(v?.fileSize ?? -1)|\(pixels)|\(edit)" as NSString
+    }
+    static func load(_ url:URL,pixels:Int,edit:PhotoEdit) async -> CGImage? {
+        let key=key(url,pixels,edit.key)
+        if let cached=images.object(forKey:key) { return cached }
+        let value=await Loading.run(url,big:pixels>800) { preview(url,pixels:pixels).flatMap { Darkroom.render($0,edit) } }
+        if let value { images.setObject(value,forKey:key,cost:value.bytesPerRow*value.height) }
+        return value
     }
 }
 enum Guide: String, CaseIterable { case off = "Aus", gold = "Goldener Schnitt", diag = "Diagonalen", both = "Beides" }
@@ -57,8 +64,8 @@ struct Photograph: View {
             if let cached=PreviewMemory.images.object(forKey:key) { bitmap=cached; failed=false; return }
             bitmap = pixels>800 ? PreviewMemory.images.object(forKey:PreviewMemory.key(url,800,mark)) : nil
             failed = false
-            let value = await Loading.run(url,big:pixels>800) { preview(url,pixels: pixels).flatMap { Darkroom.render($0,edit) } }
-            if let value { PreviewMemory.images.setObject(value,forKey:key,cost:value.bytesPerRow*value.height) }; if !Task.isCancelled { if let value { bitmap=value }; failed = bitmap == nil }
+            let value = await PreviewMemory.load(url,pixels:pixels,edit:edit)
+            if !Task.isCancelled { if let value { bitmap=value }; failed = bitmap == nil }
         }
     }
 }
@@ -108,12 +115,25 @@ struct Workspace: View {
     @State private var pending: Provider?
     @State private var scope="Auswahl"
     @State private var requested = [URL]()
-    private var confirming: Bool { pending != nil || bookPanel || variantPanel || photosPanel || datePanel || editor.active }
+    private var confirming: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || deleting != nil || variantPanel || photosPanel || datePanel || editor.active || design.active }
     @State private var variants=[URL]()
-    @State private var bookPanel=false
     @State private var variantPanel=false
     @State private var photosPanel=false
     @StateObject private var exporter = ExportJob()
+    @ObservedObject private var shelf = BookShelf.shared
+    @StateObject private var design = BookDesign(shelf:.shared)
+    private enum Renaming { case folder(String), book(UUID) }
+    @State private var renaming: Renaming?
+    @State private var draft = ""
+    @State private var newBook: NewBook?
+    @State private var deleting: BookShelf.Info?
+    @State private var asksPropose = false
+    @State private var notice: String?
+    @State private var sourcePanel = false
+    /// Nächster Schritt nach „Neue Fotos“, sobald das Fenster zu ist.
+    @State private var photoSource: NewPhotosPanel.Source?
+    @State private var photoName = ""
+    @AppStorage("bookPageWidth") private var bookPageWidth = 300.0
     @State private var queued:SheetCommand?
     @State private var help = false
     @FocusState private var focused: Bool
@@ -153,20 +173,27 @@ struct Workspace: View {
     }
     func score(_ u: URL) -> Int? { order == .ai ? reviews.values[u]?.score : library.scores[u.lastPathComponent] }
     func open(_ url: URL) {
+        design.close()
         variants=[]; comparing=false; reviews.load([]); ordered=[]; cursor=nil; detail=nil; hovered=nil; section = .all; rotations=[:]; order = .local
         do { try edits.load(url) } catch { library.error="Die gespeicherten Bearbeitungen dieses Ordners sind nicht lesbar. Neue Bearbeitungen werden deshalb nicht gespeichert.\n\n"+error.localizedDescription }
         online=false; library.open(url); order=library.useVision ? .local : .name
         sources.add(url)
+        shelf.migrate(url,captions:showPlaces)
         refocus()
     }
     func openFolder(_ url: URL) {
         placeNames.reset()
         UserDefaults.standard.set(url.path,forKey:"lastImageFolder"); open(url)
     }
+    /// Gibt neu geholten Fotos den Namen aus dem Fenster „Neue Fotos“.
+    func namePhotos(_ url:URL) {
+        if !photoName.isEmpty { sources.rename(url.standardizedFileURL.path,photoName) }
+        photoName=""
+    }
     func choose() {
         let p=NSOpenPanel(); p.canChooseFiles=false; p.canChooseDirectories=true
         p.prompt="Bildordner öffnen"
-        if p.runModal() == .OK, let u=p.url { openFolder(u) }
+        if p.runModal() == .OK, let u=p.url { openFolder(u); namePhotos(u) }
     }
     /// Klicks in Seitenleiste und Menüs nehmen dem Bildbereich den Fokus; danach sollen die Tasten wieder dort wirken.
     func refocus() {
@@ -181,26 +208,29 @@ struct Workspace: View {
         }
         return url
     }
-    func export() {
-        guard !exporter.running, !library.picks.isEmpty, let source=library.folder else { return }
-        let photos=library.picks, best=library.best, bookID=library.bookID
-        let changes=Dictionary(uniqueKeysWithValues:Set(photos).filter(edits.isEdited).map { ($0,edits[$0]) })
+    /// Fragt nach Ort und Namen des neuen Ordners. Liefert nil, wenn abgebrochen wurde.
+    func chooseTarget(title:String,message:String,name:String,source:URL,options:NSView?=nil) -> URL? {
         let remembered=UserDefaults.standard.string(forKey:"exportParent").flatMap { FileManager.default.fileExists(atPath:$0) ? URL(fileURLWithPath:$0,isDirectory:true) : nil }
         let parent=remembered ?? source
         let panel=NSSavePanel()
-        panel.title="Auswahl exportieren"
-        panel.message=(photos.count==1 ? "Ein Bild wird" : "\(photos.count) Bilder werden")+" in deiner Reihenfolge in einen neuen Ordner kopiert und nummeriert."
+        panel.title=title; panel.message=message
         panel.nameFieldLabel="Neuer Ordner:"
         panel.prompt="Exportieren"
         panel.canCreateDirectories=true
         panel.directoryURL=parent
-        panel.nameFieldStringValue=Self.freeURL(parent.appendingPathComponent("Fotobuch-Auswahl",isDirectory:true)).lastPathComponent
-        let options=NSHostingView(rootView:ExportOptions())
-        options.frame.size=options.fittingSize
-        panel.accessoryView=options
-        guard panel.runModal() == .OK, let chosen=panel.url else { refocus(); return }
-        let places=UserDefaults.standard.bool(forKey:ExportOptions.key)
+        panel.nameFieldStringValue=Self.freeURL(parent.appendingPathComponent(name,isDirectory:true)).lastPathComponent
+        if let options { options.frame.size=options.fittingSize; panel.accessoryView=options }
+        guard panel.runModal() == .OK, let chosen=panel.url else { refocus(); return nil }
         UserDefaults.standard.set(chosen.deletingLastPathComponent().path,forKey:"exportParent")
+        return chosen
+    }
+    func export() {
+        guard !exporter.running, !library.picks.isEmpty, let source=library.folder else { return }
+        let photos=library.picks, best=library.best, bookID=library.bookID
+        let changes=Dictionary(uniqueKeysWithValues:Set(photos).filter(edits.isEdited).map { ($0,edits[$0]) })
+        let message=(photos.count==1 ? "Ein Bild wird" : "\(photos.count) Bilder werden")+" in deiner Reihenfolge in einen neuen Ordner kopiert und nummeriert."
+        guard let chosen=chooseTarget(title:"Auswahl exportieren",message:message,name:"Fotobuch-Auswahl",source:source,options:NSHostingView(rootView:ExportOptions())) else { return }
+        let places=UserDefaults.standard.bool(forKey:ExportOptions.key)
         Task {
             defer { refocus() }
             do {
@@ -209,7 +239,7 @@ struct Workspace: View {
                 guard try await exporter.run(photos,to:destination,best:best,edits:changes,places:places ? .shared : nil) else { return }
                 library.rememberExport(destination,from:source,bookID:bookID)
                 NSWorkspace.shared.open(destination)
-                if places && exporter.named==0 { library.error="Der Export ist fertig, aber zu keinem der Bilder ließ sich ein Ort finden. Die Kopien sind deshalb ohne Ortsnamen." }
+                if places && exporter.named==0 { library.error="Der Export ist fertig, aber zu keinem der Bilder ließ sich ein Ort finden. Deshalb stehen keine Ortsnamen dabei." }
             } catch { library.error=error.localizedDescription }
         }
     }
@@ -303,7 +333,7 @@ struct Workspace: View {
         // Aussortierte Bilder lassen sich nur ansehen und zurückholen.
         let editable=target != nil && section != .rejected
         switch cmd {
-        case .book: return library.folder != nil
+        case .book: return true
         case .markVariant: return editable && target.map { !library.protectedNames.contains($0.lastPathComponent) } ?? false
         case .compareVariants: return library.allowed(variants).count >= 2
         case .pick,.pickNext,.best,.discard,.protect,.edit: return editable
@@ -327,7 +357,7 @@ struct Workspace: View {
         guard enabled(cmd) else { return }
         let u=target
         switch cmd {
-        case .book: bookPanel=true
+        case .book: newBook=NewBook(photos:bookPaths(library.picks),open:true)
         case .compareVariants: variantPanel=true
         case .markVariant:
             if let u {
@@ -337,8 +367,8 @@ struct Workspace: View {
         case .preview: inspect(detail == nil ? u : nil)
         case .left,.right,.up,.down:
             if let u { navigate(cmd == .left ? .leftArrow : cmd == .right ? .rightArrow : cmd == .up ? .upArrow : .downArrow,u) }
-        case .folder: choose()
-        case .photosApp: photosPanel=true
+        case .folder: photoName=""; choose()
+        case .photosApp: photoName=""; photosPanel=true
         case .manual: setLocal(false)
         case .vision: setLocal(true)
         case .lm: begin(.local)
@@ -384,6 +414,7 @@ struct Workspace: View {
         }
     }
     func show(_ next:PhotoSection) {
+        design.close()
         let previous=target
         if detail != nil { inspect(nil) }
         section=next
@@ -397,6 +428,7 @@ struct Workspace: View {
     }
     func handle(_ key: KeyPress) -> KeyPress.Result {
         if editor.active { return editKey(key) }
+        if design.active { return designKey(key) }
         if key.modifiers.contains(.option), !key.modifiers.contains(.command), manualSequence, detail==nil, !confirming, !help, let u=target {
             if key.key == .leftArrow { later { move(u,-1);pinCursor(u) };return .handled }
             if key.key == .rightArrow { later { move(u,1);pinCursor(u) };return .handled }
@@ -419,6 +451,93 @@ struct Workspace: View {
             cmd=SheetCommand(rawValue:key.characters=="=" ? "+" : key.characters.lowercased())
         }
         guard let cmd, enabled(cmd) else { return .ignored };later { run(cmd) };return .handled
+    }
+    // MARK: Fotobuch
+    func bookPaths(_ photos:[URL]) -> [String] { photos.map { $0.standardizedFileURL.path } }
+    func openBook(_ id:UUID) {
+        guard design.id != id, !editor.active else { return }
+        if detail != nil { inspect(nil) }
+        design.close()
+        // Bearbeitungen auch für Bilder aus Ordnern laden, die gerade nicht offen sind.
+        do {
+            for folder in Set(((try? shelf.read(id))?.album ?? []).map { BookPhoto.url($0).deletingLastPathComponent() }) { try edits.prepare(folder) }
+        } catch { library.error="Die Bearbeitungen einiger Bilder sind nicht lesbar. Im Fotobuch erscheinen diese Bilder unbearbeitet.\n\n"+error.localizedDescription }
+        design.open(id) { edits[$0] }
+        refocus()
+    }
+    func addToBook(_ photos:[URL],_ id:UUID) {
+        let paths=bookPaths(photos), name=shelf.books.first { $0.id == id }?.name ?? ""
+        guard !paths.isEmpty, let added=design.id == id ? design.add(paths,edits:{ edits[$0] }) : shelf.add(paths,to:id) else { return }
+        let known=paths.count-added
+        notice=added == 0 ? (known == 1 ? "Das Bild ist schon in „\(name)“" : "Alle Bilder sind schon in „\(name)“")
+            : (added == 1 ? "1 Bild" : "\(added) Bilder")+" zu „\(name)“ hinzugefügt"+(known > 0 ? ", \(known) schon vorhanden" : "")
+        refocus()
+    }
+    func createBook(_ request:NewBook,_ name:String,_ format:String,_ photos:[String]) {
+        newBook=nil
+        guard let id=shelf.create(name,photos:photos,format:format,captions:showPlaces) else { return }
+        if request.open { openBook(id) } else { notice="Fotobuch „\(name)“ angelegt" }
+    }
+    /// Untermenü wie „Zu Album hinzufügen“ in der Fotos-App.
+    func bookMenu(_ title:String,_ photos:[URL]) -> some View {
+        Menu(title) {
+            ForEach(shelf.books) { book in Button(book.name) { addToBook(photos,book.id) } }
+            if !shelf.books.isEmpty { Divider() }
+            Button("Neues Fotobuch …") { newBook=NewBook(photos:bookPaths(photos),open:false) }
+        }
+    }
+    private func rename(_ target:Renaming) {
+        let name=draft.trimmingCharacters(in:.whitespacesAndNewlines)
+        switch target {
+        case .folder(let path): sources.rename(path,name)
+        case .book(let id): if !name.isEmpty { if design.id == id { design.rename(name) } else { shelf.rename(id,name) } }
+        }
+        refocus()
+    }
+    func designKey(_ key:KeyPress)->KeyPress.Result {
+        guard key.modifiers.intersection([.command,.control,.option]).isEmpty else { return .ignored }
+        switch key.key {
+        case .leftArrow: later { design.step(-1) }
+        case .rightArrow: later { design.step(1) }
+        case .escape: later { if design.swapping != nil { design.swapping=nil } else { design.slot=nil } }
+        default: return .ignored
+        }
+        return .handled
+    }
+    func exportBook() {
+        guard !exporter.running, design.active, !design.book.pages.isEmpty else { return }
+        design.flush()
+        let book=design.book
+        var notes=["\(book.pages.count == 1 ? "Eine Seite wird" : "\(book.pages.count) Seiten werden") als Bilder in einen neuen Ordner gespeichert."]
+        if let hint=design.pageHint { notes.append(hint) }
+        if book.empty>0 { notes.append(book.empty==1 ? "Ein Feld ist leer und bleibt weiß." : "\(book.empty) Felder sind leer und bleiben weiß.") }
+        if design.coarseCount>0 { notes.append(design.coarseCount==1 ? "Ein Bild hat zu wenig Bildpunkte für seine Größe." : "\(design.coarseCount) Bilder haben zu wenig Bildpunkte für ihre Größe.") }
+        guard let chosen=chooseTarget(title:"Fotobuch exportieren",message:notes.joined(separator:"\n"),name:book.name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")+" – Seiten",source:library.folder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")) else { return }
+        let changes=Dictionary(uniqueKeysWithValues:book.used.map(BookPhoto.url).filter(edits.isEdited).map { ($0,edits[$0]) })
+        Task {
+            defer { refocus() }
+            do {
+                let destination=Self.freeURL(chosen)
+                guard try await exporter.run(book:book,to:destination,edits:changes,places:.shared) else { return }
+                NSWorkspace.shared.open(destination)
+            } catch { library.error=error.localizedDescription }
+        }
+    }
+    @ToolbarContentBuilder var designItems: some ToolbarContent {
+        ToolbarItem(placement:.navigation) {
+            Button { show(.picks) } label:{ Label("Fotobuch schließen",systemImage:"chevron.left") }.help("Zurück zu den Fotos. Das Buch ist gespeichert.")
+        }
+        ToolbarItemGroup(placement:.primaryAction) {
+            Slider(value:$bookPageWidth,in:110...620) { Text("Seitengröße") }.labelsHidden().frame(width:110).help("Seiten größer oder kleiner anzeigen")
+            Button { design.undo() } label:{ Label("Rückgängig",systemImage:"arrow.uturn.backward") }.disabled(design.past.isEmpty).help("Letzte Änderung am Buch zurücknehmen")
+            Button { if design.book.pages.isEmpty { design.propose() } else { asksPropose=true } } label:{ Label("Neuer Vorschlag",systemImage:"wand.and.stars") }.disabled(design.loading || design.picks.isEmpty).help("Alle Bilder dieses Buchs neu verteilen. Mit Rückgängig kommst du zurück.")
+            Toggle(isOn:Binding(get:{ design.book.captions },set:{ design.setCaptions($0) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
+                .disabled(design.loading).help("Ortsnamen zu den Bildern schreiben. Dafür gehen die Koordinaten der Bilder an Apple.")
+        }
+        ToolbarItem(placement:.primaryAction) {
+            Button(action:exportBook) { Label("Seiten exportieren",systemImage:"square.and.arrow.up").labelStyle(.titleAndIcon) }
+                .disabled(design.loading || design.book.pages.isEmpty || exporter.running).help("Alle Seiten als Bilder in Druckgröße speichern")
+        }
     }
     // MARK: Bearbeiten
     func startEditing(_ u:URL) {
@@ -491,37 +610,47 @@ struct Workspace: View {
         }.buttonStyle(.plain).selectionDisabled().accessibilityAddTraits(current ? .isSelected : [])
     }
     var sidebar: some View {
-        List(selection:Binding<PhotoSection?>(get:{ section },set:{ next in
+        List(selection:Binding<SidebarItem?>(get:{ design.id.map { .book($0) } ?? .section(section) },set:{ next in
             // Erst nach dem Klick umschalten, sonst ändert sich die Liste mitten in ihrer eigenen Auswahl.
-            if let next { DispatchQueue.main.async { show(next) } }
+            guard let next else { return }
+            DispatchQueue.main.async { switch next { case .section(let s): show(s); case .book(let id): openBook(id) } }
         })) {
-            Section("Sichten") {
-                ForEach(PhotoSection.allCases) { s in Label(s.title,systemImage:s.icon).badge(count(s)) }
-            }
-            Section("Ordner") {
+            Section("Fotos") {
                 ForEach(sources.paths,id:\.self) { path in
                     let url=URL(fileURLWithPath:path,isDirectory:true)
                     let current=library.folder?.standardizedFileURL.path == path
-                    sidebarButton(url.lastPathComponent,current ? "folder.fill" : "folder",current:current) { if current { show(.all) } else { openFolder(url) } }
+                    sidebarButton(sources.name(path),current ? "folder.fill" : "folder",current:current) { if current { show(.all) } else { openFolder(url) } }
                         .help(path)
                         .contextMenu {
+                            Button("Umbenennen …") { draft=sources.name(path); renaming = .folder(path) }
                             Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                            Divider()
                             Button("Aus der Liste entfernen") { sources.remove(path) }
                         }
                 }
-                sidebarButton("Ordner öffnen …","plus") { choose() }
-                sidebarButton("Aus Fotos-App …","photo.badge.plus") { photosPanel=true }
+                sidebarButton("Neu …","plus") { photoSource=nil; sourcePanel=true }.help("Ordner öffnen oder Bilder aus der Fotos-App holen")
             }
             if library.folder != nil {
-                Section("Fotobücher") {
-                    ForEach(library.books) { book in
-                        let current=library.bookID == book.id
-                        sidebarButton(book.name,current ? "book.closed.fill" : "book.closed",current:current) {
-                            if current { show(.picks) } else { library.saveBook(id:book.id,name:book.name,goal:book.goal) }
-                        }.help(book.goal.isEmpty ? "Noch kein Buchziel" : book.goal)
+                Section("Auswahl") {
+                    ForEach(PhotoSection.allCases) { s in
+                        Label(s.title,systemImage:s.icon).badge(count(s)).tag(SidebarItem.section(s))
+                            .contextMenu { if s == .picks { bookMenu("Zu Fotobuch hinzufügen",library.picks).disabled(library.picks.isEmpty) } }
                     }
-                    sidebarButton("Bearbeiten oder neu …","square.and.pencil") { bookPanel=true }
                 }
+            }
+            Section("Fotobücher") {
+                ForEach(shelf.books) { book in
+                    Label(book.name,systemImage:"book.closed").badge(book.count).tag(SidebarItem.book(book.id))
+                        .contextMenu {
+                            Button(library.picks.count == 1 ? "Ausgewähltes Bild hinzufügen" : "\(library.picks.count) ausgewählte Bilder hinzufügen") { addToBook(library.picks,book.id) }.disabled(library.picks.isEmpty)
+                            Divider()
+                            Button("Umbenennen …") { draft=book.name; renaming = .book(book.id) }
+                            Button("Duplizieren") { design.flush(); shelf.duplicate(book.id) }
+                            Divider()
+                            Button("Löschen …") { deleting=book }
+                        }
+                }
+                sidebarButton("Neu …","plus") { newBook=NewBook(photos:bookPaths(library.picks),open:true) }.help("Neues Fotobuch anlegen")
             }
         }.listStyle(.sidebar).navigationSplitViewColumnWidth(min:180,ideal:215,max:320)
     }
@@ -604,7 +733,7 @@ struct Workspace: View {
         ToolbarItem(placement:.confirmationAction) { Button("Fertig",action:finishEditing).help("Sichern und schließen · ↩") }
     }
     @ToolbarContentBuilder var toolbarItems: some ToolbarContent {
-        if editor.active { editorItems } else { browseItems }
+        if editor.active { editorItems } else if design.active { designItems } else { browseItems }
     }
     @ToolbarContentBuilder var browseItems: some ToolbarContent {
         if let u=detail {
@@ -622,6 +751,16 @@ struct Workspace: View {
             // Mit Beschriftung, weil das Symbol allein leicht übersehen wird.
             Toggle(isOn:Binding(get:{ showPlaces },set:{ _ in run(.places) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
                 .disabled(!enabled(.places)).help(showPlaces ? "Ortsnamen auf den Bildern ausblenden · O" : "Ortsnamen auf den Bildern anzeigen und mit exportieren · O")
+        }
+        ToolbarItem(placement:.primaryAction) {
+            Menu {
+                Section(library.picks.isEmpty ? "Noch keine Bilder ausgewählt" : library.picks.count == 1 ? "1 ausgewähltes Bild hinzufügen zu" : "\(library.picks.count) ausgewählte Bilder hinzufügen zu") {
+                    ForEach(shelf.books) { book in Button(book.name) { addToBook(library.picks,book.id) }.disabled(library.picks.isEmpty) }
+                }
+                Divider()
+                Button("Neues Fotobuch …") { run(.book) }
+            } label:{ Label("Fotobuch",systemImage:"book.closed").labelStyle(.titleAndIcon) }
+                .help("Deine Auswahl in ein Fotobuch übernehmen")
         }
         ToolbarItem(placement:.primaryAction) {
             Button(action:export) { Label("Exportieren",systemImage:"square.and.arrow.up") }
@@ -680,6 +819,11 @@ struct Workspace: View {
         } else {
             Divider()
             Button(picked ? "Aus der Auswahl entfernen" : "Auswählen") { toggle(u) }
+            if picked && library.picks.count > 1 {
+                bookMenu("Auswahl (\(library.picks.count) Bilder) zu Fotobuch hinzufügen",library.picks)
+                bookMenu("Nur dieses Bild zu Fotobuch hinzufügen",[u])
+            } else { bookMenu("Zu Fotobuch hinzufügen",[u]) }
+            Divider()
             Button(library.best==u ? "Best Shot aufheben" : "Als Best Shot markieren") { library.bestShot(u) }
             if manualSequence {
                 Divider()
@@ -877,8 +1021,15 @@ struct Workspace: View {
                 grid.opacity(detail==nil ? 1 : 0).allowsHitTesting(detail==nil).accessibilityHidden(detail != nil)
                 if let u=detail { viewer(u).background(Color(nsColor:.windowBackgroundColor)) }
                 if editor.active { EditorView(session:editor).background(Color(nsColor:.windowBackgroundColor)) }
-            }.overlay(alignment:.bottom) { if exporter.running { ExportCard(job:exporter).padding(20) } }
-            if library.folder != nil, !editor.active { Divider(); statusBar }
+                if design.active { BookDesignView(design:design,width:bookPageWidth).background(Color(nsColor:.windowBackgroundColor)) }
+            }.overlay(alignment:.bottom) {
+                if exporter.running { ExportCard(job:exporter).padding(20) }
+                else if let notice {
+                    Text(notice).font(.callout.weight(.medium)).padding(.horizontal,16).padding(.vertical,9).background(.regularMaterial,in:Capsule()).shadow(radius:5,y:2).padding(20)
+                        .task(id:notice) { try? await Task.sleep(for:.seconds(3)); if !Task.isCancelled { self.notice=nil } }
+                }
+            }
+            if library.folder != nil, !editor.active, !design.active { Divider(); statusBar }
         }.frame(minWidth:380,minHeight:320).focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(phases:.down,action:handle)
         // M zeigt das Original nur, solange die Taste unten ist.
@@ -892,10 +1043,10 @@ struct Workspace: View {
         .onChange(of:focused) { _,now in if !now { editor.showOriginal=false } }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in editor.showOriginal=false }
         .onCommand(#selector(NSResponder.selectAll(_:))) { if !confirming, !help { run(.pickAll) } }
-        .navigationTitle(library.folder == nil ? "Bildauswahl" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
-        .navigationSubtitle(library.folder.map { $0.lastPathComponent+" · "+(items.count==1 ? "1 Bild" : "\(items.count) Bilder") } ?? "")
+        .navigationTitle(design.active ? design.book.name : library.folder == nil ? "Bildauswahl" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
+        .navigationSubtitle(design.active ? (design.picks.count == 1 ? "1 Bild" : "\(design.picks.count) Bilder") : library.folder.map { sources.name($0.standardizedFileURL.path)+" · "+(items.count==1 ? "1 Bild" : "\(items.count) Bilder") } ?? "")
         .toolbar { toolbarItems }
-        .inspector(isPresented:Binding(get:{ showInfo && library.folder != nil && !editor.active },set:{ if library.folder != nil, !editor.active { showInfo=$0 } })) {
+        .inspector(isPresented:Binding(get:{ showInfo && library.folder != nil && !editor.active && !design.active },set:{ if library.folder != nil, !editor.active, !design.active { showInfo=$0 } })) {
             infoPanel.inspectorColumnWidth(min:220,ideal:250,max:360)
         }
     }
@@ -909,7 +1060,7 @@ struct Workspace: View {
         .onChange(of:order) { _,_ in sortFiles() }
         .onChange(of:dates.values) { _,_ in if order == .date { sortFiles() } }
         .onChange(of:reviews.values.count) { _,n in if order == .ai { sortFiles() } }
-        .onChange(of:library.bookID) { _,_ in variants=[];detail=nil;pinCursor(nil);reviews.load([]);online=false;section = .all;order=library.useVision ? .local : .name }
+        .onChange(of:library.bookID) { _,_ in design.close();variants=[];detail=nil;pinCursor(nil);reviews.load([]);online=false;section = .all;order=library.useVision ? .local : .name }
         .onChange(of:library.rejected) { _,_ in variants=library.allowed(variants) }
         .onChange(of:library.protectedNames) { _,_ in variants=library.allowed(variants) }
     }
@@ -918,17 +1069,41 @@ struct Workspace: View {
         .sheet(isPresented:$photosPanel,onDismiss:{focused=true}) {
             PhotosImportPanel(done:{ result in
                 photosPanel=false
-                openFolder(result.folder)
+                openFolder(result.folder); namePhotos(result.folder)
                 if result.failed>0 { library.error="\(result.failed) von \(result.total) Bildern konnten nicht kopiert werden. Du kannst den Import noch einmal versuchen.\n\n"+(result.reason ?? "") }
             },close:{ photosPanel=false })
         }
-        .sheet(isPresented:$bookPanel,onDismiss:{focused=true}) { BookEditor(library:library) }
+        .sheet(item:$newBook,onDismiss:{focused=true}) { request in
+            NewBookPanel(request:request,create:{ createBook(request,$0,$1,$2) },close:{ newBook=nil })
+        }
+        .sheet(isPresented:$sourcePanel,onDismiss:{
+            focused=true
+            let next=photoSource; photoSource=nil
+            // Erst wenn dieses Fenster ganz zu ist, kann das nächste aufgehen.
+            if let next { DispatchQueue.main.async { if next == .folder { choose() } else { photosPanel=true } } }
+        }) {
+            NewPhotosPanel(choose:{ source,name in photoSource=source; photoName=name; sourcePanel=false },close:{ photoName=""; sourcePanel=false })
+        }
+        .alert("Umbenennen",isPresented:Binding(get:{ renaming != nil },set:{ if !$0 { renaming=nil } }),presenting:renaming) { target in
+            TextField("Name",text:$draft)
+            Button("Sichern") { rename(target) }
+            Button("Abbrechen",role:.cancel) {}
+        } message:{ target in if case .folder=target { Text("Der Name gilt nur hier in der App. Der Ordner im Finder heißt weiter wie bisher.") } }
+        .confirmationDialog("Fotobuch „\(deleting?.name ?? "")“ löschen?",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting=nil } }),presenting:deleting) { book in
+            Button("Löschen",role:.destructive) { if design.id == book.id { design.close(keep:false) }; shelf.delete(book.id); refocus() }
+            Button("Abbrechen",role:.cancel) {}
+        } message:{ _ in Text("Die Gestaltung geht verloren. Deine Bilder bleiben erhalten.") }
+        .confirmationDialog("Alle Seiten neu anordnen?",isPresented:$asksPropose) {
+            Button("Neu anordnen") { design.propose(); refocus() }
+            Button("Abbrechen",role:.cancel) {}
+        } message:{ Text("Die App verteilt alle Bilder dieses Buchs neu. Deine bisherige Anordnung bekommst du mit „Rückgängig“ zurück, solange das Buch offen ist.") }
+        .alert("Fotobuch",isPresented:Binding(get:{ shelf.error != nil },set:{ if !$0 { shelf.error=nil } })) { Button("OK") {} } message:{ Text(shelf.error ?? "") }
         .confirmationDialog("Änderungen an diesem Bild sichern?",isPresented:$editor.asking) {
             Button("Sichern",action:finishEditing)
             Button("Verwerfen",role:.destructive) { editor.close(); refocus() }
             Button("Weiter bearbeiten",role:.cancel) { refocus() }
         }
-        .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)) { _ in finishEditing() }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)) { _ in finishEditing(); design.flush() }
         .sheet(isPresented:$datePanel,onDismiss:{focused=true}) {
             DatePanel(dates:dates,photos:library.visibleFiles,picked:{ library.pickPositions[$0] != nil },accept:{ add($0); datePanel=false },close:{ datePanel=false })
         }
@@ -962,8 +1137,10 @@ struct Workspace: View {
             CommandFinder(enabled:enabled,choose:{ cmd in queued=cmd;help=false },close:{ help=false })
         }
         .alert("Bildauswahl",isPresented:Binding(get:{library.error != nil || reviews.message != nil},set:{if !$0 {library.error=nil; reviews.message=nil}})) { Button("OK") {} } message:{ Text(library.error ?? reviews.message ?? "") }
+        .alert("Fotobuch",isPresented:Binding(get:{design.error != nil},set:{if !$0 {design.error=nil}})) { Button("OK") {} } message:{ Text(design.error ?? "") }
         .onAppear {
             focused=true
+            for path in sources.paths { shelf.migrate(URL(fileURLWithPath:path,isDirectory:true),captions:showPlaces) }
             let args=CommandLine.arguments
             if let i=args.firstIndex(of:"--folder"),args.indices.contains(i+1) { open(URL(fileURLWithPath:args[i+1])) }
             else if let path=UserDefaults.standard.string(forKey:"lastImageFolder"), FileManager.default.fileExists(atPath:path) { open(URL(fileURLWithPath:path)) }

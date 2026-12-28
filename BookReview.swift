@@ -3,38 +3,6 @@ import CoreText
 import ImageIO
 import UniformTypeIdentifiers
 
-struct BookEditor:View {
-    @ObservedObject var library:Library
-    @Environment(\.dismiss) private var dismiss
-    @State private var id=""
-    @State private var name=""
-    @State private var goal=""
-    private func load(_ book:Library.Book?) {
-        id=book?.id ?? UUID().uuidString
-        name=book?.name ?? ""
-        goal=book?.goal ?? ""
-    }
-    var body:some View {
-        VStack(alignment:.leading,spacing:15) {
-            HStack { Text("Buchziel").font(.title.bold()); Spacer()
-                Menu("Bücher") {
-                    ForEach(library.books) { book in Button(book.name){load(book)} }
-                    Divider(); Button("Neues Buch"){load(nil)}
-                }.fixedSize()
-            }
-            TextField("Buchtitel",text:$name).textFieldStyle(.roundedBorder)
-            Text("Was soll dieses Buch erzählen?").font(.headline)
-            TextEditor(text:$goal).font(.body).frame(height:78).padding(5)
-                .overlay(RoundedRectangle(cornerRadius:5).stroke(.secondary.opacity(0.35)))
-            HStack { Spacer();Button("Abbrechen"){dismiss()}.keyboardShortcut(.cancelAction)
-                Button("Buch speichern"){
-                    library.saveBook(id:id,name:name.trimmingCharacters(in:.whitespacesAndNewlines),goal:goal.trimmingCharacters(in:.whitespacesAndNewlines));dismiss()
-                }.keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || goal.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-            }
-        }.padding(22).frame(idealWidth:460).onAppear { load(library.book) }
-    }
-}
-
 struct BookVerdict:Decodable {
     let ranking:[Int]
     let reason:String

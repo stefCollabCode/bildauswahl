@@ -1,0 +1,288 @@
+import AppKit
+import CoreText
+import ImageIO
+import UniformTypeIdentifiers
+
+// Fotobuch ohne Fenster: Formate, Vorlagen, Vorschlag, Zeichnen und Export der Seiten.
+// Alle Maße in Millimetern, Ursprung oben links auf der Druckfläche.
+
+/// Ein Buchformat. Vorlagen sind anteilig beschrieben, deshalb genügt für ein weiteres Format ein Eintrag in `all`.
+struct BookFormat: Identifiable, Equatable, Sendable {
+    let id: String, name: String
+    /// Druckfläche einschließlich Beschnitt.
+    let width: Double, height: Double
+    /// Wird nach dem Druck rundherum abgeschnitten.
+    let bleed: Double
+    let pages: ClosedRange<Int>, step: Int
+    /// Sichtbarer weißer Rand bei Vorlagen mit Rand.
+    var margin = 12.0
+
+    /// myposter hat je nach Einband andere Maße. Neue Formate deshalb immer an den Produktionsdaten prüfen.
+    static let all = [BookFormat(id: "myposter-digital-a4-quer", name: "A4 quer · myposter Digitaldruck", width: 273, height: 211, bleed: 3, pages: 24...156, step: 2)]
+    static func find(_ id: String) -> BookFormat? { all.first { $0.id == id } }
+
+    var page: CGRect { CGRect(x: 0, y: 0, width: width, height: height) }
+    /// Was nach dem Beschnitt übrig bleibt.
+    var trim: CGRect { page.insetBy(dx: bleed, dy: bleed) }
+    var inner: CGRect { trim.insetBy(dx: margin, dy: margin) }
+}
+
+/// Aufteilung einer Seite in Bildfelder.
+struct BookTemplate: Identifiable, Equatable, Sendable {
+    /// `whole` zeigt Bilder unbeschnitten, `margin` lässt einen weißen Rand, `bleed` geht bis über die Schnittkante.
+    enum Style: Sendable { case whole, margin, bleed }
+    let id: String, name: String, style: Style
+    /// Anteile der Fläche; bei `whole` zählt nur die Anzahl.
+    let cells: [CGRect]
+    var count: Int { cells.count }
+
+    static let gap = 6.0, bleedGap = 3.0, caption = 6.5
+    private static func t(_ id: String, _ name: String, _ style: Style, _ cells: [[Double]]) -> BookTemplate {
+        .init(id: id, name: name, style: style, cells: cells.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) })
+    }
+    private static let one = [[0.0, 0, 1, 1]], beside = [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]], third = 1.0/3
+    private static let left3 = [[0, 0, 2*third, 1], [2*third, 0, third, 0.5], [2*third, 0.5, third, 0.5]]
+    private static let quad = [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]]
+    static let all = [
+        t("voll1", "Randlos", .bleed, one), t("rand1", "Mit Rand", .margin, one), t("ganz1", "Unbeschnitten", .whole, one),
+        t("voll2", "Zwei randlos", .bleed, beside), t("rand2", "Zwei nebeneinander", .margin, beside),
+        t("rand2u", "Zwei übereinander", .margin, [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]]),
+        t("rand2g", "Groß und schmal", .margin, [[0, 0, 0.64, 1], [0.64, 0, 0.36, 1]]), t("ganz2", "Zwei unbeschnitten", .whole, beside),
+        t("voll3", "Groß und zwei kleine, randlos", .bleed, left3), t("rand3", "Groß und zwei kleine", .margin, left3),
+        t("rand3o", "Groß oben, zwei unten", .margin, [[0, 0, 1, 0.58], [0, 0.58, 0.5, 0.42], [0.5, 0.58, 0.5, 0.42]]), t("ganz3", "Drei unbeschnitten", .whole, left3),
+        t("voll4", "Vier randlos", .bleed, quad), t("rand4", "Vier mit Rand", .margin, quad),
+        t("rand4g", "Groß und drei kleine", .margin, [[0, 0, 0.7, 1], [0.7, 0, 0.3, third], [0.7, third, 0.3, third], [0.7, 2*third, 0.3, third]]), t("ganz4", "Vier unbeschnitten", .whole, quad)
+    ]
+    static func find(_ id: String) -> BookTemplate? { all.first { $0.id == id } }
+
+    /// Die Bildfelder auf der Seite. `aspects` ist Breite durch Höhe je Bild, leere Felder zählen als 3:2.
+    func frames(_ format: BookFormat, aspects: [Double?], captions: Bool) -> [CGRect] {
+        if style == .whole { return Self.whole((0..<count).map { ($0 < aspects.count ? aspects[$0] : nil) ?? 1.5 }, in: format.inner, foot: captions ? Self.caption : 0) }
+        let area = style == .bleed ? format.page : format.inner
+        let half = (style == .bleed ? Self.bleedGap : Self.gap)/2, foot = style == .margin && captions ? Self.caption : 0
+        return cells.map { cell in
+            let left = area.minX + cell.minX*area.width + (cell.minX > 0.001 ? half : 0), right = area.minX + cell.maxX*area.width - (cell.maxX < 0.999 ? half : 0)
+            let top = area.minY + cell.minY*area.height + (cell.minY > 0.001 ? half : 0), bottom = area.minY + cell.maxY*area.height - (cell.maxY < 0.999 ? half : 0)
+            return CGRect(x: left, y: top, width: right - left, height: bottom - top - foot)
+        }
+    }
+
+    /// Sucht die Aufteilung in Zeilen oder Spalten, in der die unbeschnittenen Bilder am größten werden.
+    private static func whole(_ aspects: [Double], in area: CGRect, foot: Double) -> [CGRect] {
+        var best = [CGRect](), top = -1.0
+        for cut in 0..<(1 << (aspects.count - 1)) {
+            var groups = [[Double]]()
+            for (i, a) in aspects.enumerated() {
+                if i == 0 || cut & (1 << (i - 1)) != 0 { groups.append([a]) } else { groups[groups.count - 1].append(a) }
+            }
+            for found in [rows(groups, area, foot), columns(groups, area, foot)].compactMap({ $0 }) {
+                // Die Wurzel bevorzugt ausgeglichene Größen vor einem riesigen und lauter winzigen Bildern.
+                let score = found.reduce(0) { $0 + ($1.width*$1.height).squareRoot() }
+                if score > top + 0.001 { top = score; best = found }
+            }
+        }
+        return best
+    }
+    /// Alle Zeilen gleich breit, so breit wie möglich.
+    private static func rows(_ groups: [[Double]], _ area: CGRect, _ foot: Double) -> [CGRect]? {
+        let sums = groups.map { $0.reduce(0, +) }, gaps = groups.map { Double($0.count - 1)*gap }
+        let fixed = Double(groups.count)*foot + Double(groups.count - 1)*gap
+        let width = min(area.width, (area.height - fixed + zip(gaps, sums).reduce(0) { $0 + $1.0/$1.1 }) / sums.reduce(0) { $0 + 1/$1 })
+        let heights = zip(gaps, sums).map { (width - $0)/$1 }
+        guard heights.allSatisfy({ $0 > 0 }) else { return nil }
+        var y = area.midY - (heights.reduce(0, +) + fixed)/2, result = [CGRect]()
+        for (group, h) in zip(groups, heights) {
+            var x = area.midX - width/2
+            for a in group { result.append(CGRect(x: x, y: y, width: h*a, height: h)); x += h*a + gap }
+            y += h + foot + gap
+        }
+        return result
+    }
+    /// Alle Spalten gleich hoch, so hoch wie möglich.
+    private static func columns(_ groups: [[Double]], _ area: CGRect, _ foot: Double) -> [CGRect]? {
+        let sums = groups.map { $0.reduce(0) { $0 + 1/$1 } }, fixed = groups.map { Double($0.count)*foot + Double($0.count - 1)*gap }
+        let gaps = Double(groups.count - 1)*gap
+        let height = min(area.height, (area.width - gaps + zip(fixed, sums).reduce(0) { $0 + $1.0/$1.1 }) / sums.reduce(0) { $0 + 1/$1 })
+        let widths = zip(fixed, sums).map { (height - $0)/$1 }
+        guard widths.allSatisfy({ $0 > 0 }) else { return nil }
+        var x = area.midX - (widths.reduce(0, +) + gaps)/2, result = [CGRect]()
+        for (group, w) in zip(groups, widths) {
+            var y = area.midY - height/2
+            for a in group { result.append(CGRect(x: x, y: y, width: w, height: w/a)); y += w/a + foot + gap }
+            x += w + gap
+        }
+        return result
+    }
+}
+
+/// Ein Bild in einem Feld, mit Ausschnitt.
+struct BookPhoto: Codable, Equatable, Sendable {
+    /// Vollständiger Pfad, damit ein Buch Bilder aus mehreren Ordnern enthalten kann.
+    var file: String
+    static func url(_ file: String) -> URL { URL(fileURLWithPath: file, isDirectory: false) }
+    /// Lage des Ausschnitts, 0 = links oder oben, 1 = rechts oder unten.
+    var x = 0.5, y = 0.5
+    var zoom = 1.0
+    /// Sichtbarer Teil des Bildes in Anteilen.
+    func crop(image: Double, slot: Double) -> CGRect {
+        let w = min(1, slot/image)/max(1, zoom), h = min(1, image/slot)/max(1, zoom)
+        return CGRect(x: x*(1 - w), y: y*(1 - h), width: w, height: h)
+    }
+}
+struct BookSheet: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    var template: String
+    var photos: [BookPhoto?]
+    var layout: BookTemplate { BookTemplate.find(template) ?? BookTemplate.all[0] }
+}
+struct BookLayout: Codable, Equatable, Sendable {
+    var version = 2
+    var name = ""
+    var created = Date()
+    var format = BookFormat.all[0].id
+    var captions = false
+    /// Alle Bilder des Buchs in ihrer Reihenfolge, auch solche ohne Platz auf einer Seite.
+    var album = [String]()
+    var pages = [BookSheet]()
+    /// Hängt Bilder an, die noch fehlen, und liefert deren Anzahl.
+    mutating func add(_ photos: [String]) -> Int {
+        var known = Set(album); let fresh = photos.filter { known.insert($0).inserted }
+        album += fresh; return fresh.count
+    }
+    var used: Set<String> { Set(pages.flatMap { $0.photos.compactMap { $0?.file } }) }
+    var empty: Int { pages.reduce(0) { $0 + $1.photos.filter { $0 == nil }.count } }
+
+    /// Verteilt Bilder der Reihe nach auf Seiten. Wählt Vorlagen, die wenig abschneiden, und wechselt ab.
+    static func suggest(_ files: [(String, Double)], format: BookFormat, captions: Bool) -> [BookSheet] {
+        let rhythm = [1, 2, 3, 1, 4, 2]
+        var next = 0, pages = [BookSheet](), last = [Int: String]()
+        while next < files.count {
+            let group = Array(files[next..<min(files.count, next + rhythm[pages.count % rhythm.count])])
+            func cost(_ t: BookTemplate) -> Double {
+                let losses = zip(group, t.frames(format, aspects: group.map(\.1), captions: captions)).map { photo, slot in
+                    let c = BookPhoto(file: photo.0).crop(image: photo.1, slot: slot.width/slot.height); return 1 - c.width*c.height
+                }
+                // Mehr als ein Drittel abzuschneiden kostet meist Köpfe oder das Motiv.
+                return losses.reduce(0, +)/Double(losses.count) + ((losses.max() ?? 0) > 0.34 ? 1 : 0) + (t.style == .whole ? 0.16 : 0) + (last[t.count] == t.id ? 0.15 : 0)
+            }
+            let best = BookTemplate.all.filter { $0.count == group.count }.map { ($0, cost($0)) }.min { $0.1 < $1.1 }!.0
+            last[best.count] = best.id
+            pages.append(BookSheet(template: best.id, photos: group.map { BookPhoto(file: $0.0) }))
+            next += group.count
+        }
+        return pages
+    }
+}
+
+extension BookLayout {
+    /// Ältere Buchdateien kennen Name, Datum und Bilderliste noch nicht.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        format = try c.decode(String.self, forKey: .format); captions = try c.decode(Bool.self, forKey: .captions); pages = try c.decode([BookSheet].self, forKey: .pages)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""; created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
+        album = try c.decodeIfPresent([String].self, forKey: .album) ?? []
+    }
+}
+
+/// Größe des fertig bearbeiteten Bildes in Bildpunkten.
+func photoSize(_ url: URL, _ edit: PhotoEdit) -> CGSize? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+          let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let w = info[kCGImagePropertyPixelWidth] as? Double, let h = info[kCGImagePropertyPixelHeight] as? Double, w > 0, h > 0 else { return nil }
+    if edit.isNeutral { return (info[kCGImagePropertyOrientation] as? Int ?? 1) >= 5 ? CGSize(width: h, height: w) : CGSize(width: w, height: h) }
+    guard let small = preview(url, pixels: 800), let result = Darkroom.render(small, edit) else { return nil }
+    let k = max(w, h)/Double(max(small.width, small.height))
+    return CGSize(width: Double(result.width)*k, height: Double(result.height)*k)
+}
+
+/// Zeichnet und sichert die Seiten in Druckauflösung.
+enum BookPrint {
+    static let dpi = 300.0, points = 10.0
+    /// Darunter sieht man im Druck einzelne Bildpunkte.
+    static let least = 150.0
+    static func resolution(_ size: CGSize, _ photo: BookPhoto, _ slot: CGRect) -> Double {
+        let crop = photo.crop(image: size.width/size.height, slot: slot.width/slot.height)
+        return size.width*crop.width/(slot.width/25.4)
+    }
+    /// Rechte untere Ecke für den Ort in randlosen Bildern, innerhalb der Schnittkante.
+    static func corner(_ slot: CGRect, _ format: BookFormat) -> CGPoint {
+        let visible = slot.intersection(format.trim); return CGPoint(x: visible.maxX - 5, y: visible.maxY - 5)
+    }
+
+    static func render(_ page: BookSheet, format: BookFormat, captions: Bool, edits: [URL: PhotoEdit], labels: [URL: String]) throws -> CGImage {
+        func fail(_ file: String) -> Error { ReviewError("„\(BookPhoto.url(file).lastPathComponent)“ konnte nicht gelesen werden, deshalb wurden keine Buchseiten erstellt. Lege die Datei wieder an ihren alten Platz oder tausche das Bild im Fotobuch aus. Ihr Platz war: \(BookPhoto.url(file).deletingLastPathComponent().path)") }
+        let photos = page.photos.map { p in p.map { ($0, BookPhoto.url($0.file)) } }
+        let sizes = try photos.map { p -> CGSize? in
+            guard let (photo, url) = p else { return nil }
+            guard let size = photoSize(url, edits[url] ?? PhotoEdit()) else { throw fail(photo.file) }
+            return size
+        }
+        let k = dpi/25.4, w = Int((format.width*k).rounded()), h = Int((format.height*k).rounded())
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw ReviewError("Für die Buchseiten reicht der Arbeitsspeicher nicht.") }
+        c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        c.interpolationQuality = .high
+        let slots = page.layout.frames(format, aspects: sizes.map { $0.map { $0.width/$0.height } }, captions: captions)
+        for (slot, (entry, size)) in zip(slots, zip(photos, sizes)) {
+            guard let (photo, url) = entry, let size else { continue }
+            try autoreleasepool {
+                try Task.checkCancellation()
+                let box = CGRect(x: slot.minX*k, y: Double(h) - slot.maxY*k, width: slot.width*k, height: slot.height*k)
+                let crop = photo.crop(image: size.width/size.height, slot: slot.width/slot.height)
+                let full = CGSize(width: box.width/crop.width, height: box.height/crop.height)
+                let edit = edits[url] ?? PhotoEdit()
+                // Bearbeitete Bilder in voller Größe rechnen, weil ein Zuschnitt nur einen Teil übrig lässt.
+                guard let image = preview(url, pixels: edit.isNeutral ? Int(max(full.width, full.height).rounded(.up)) : 20000).flatMap({ Darkroom.render($0, edit) }) else { throw fail(photo.file) }
+                c.saveGState(); c.clip(to: box)
+                c.draw(image, in: CGRect(x: box.minX - crop.minX*full.width, y: box.maxY + crop.minY*full.height - full.height, width: full.width, height: full.height))
+                c.restoreGState()
+                guard captions, let text = labels[url], !text.isEmpty else { return }
+                let size = points/72*dpi, inside = page.layout.style == .bleed
+                let style: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: inside ? .medium : .regular), .foregroundColor: inside ? NSColor.white : NSColor(white: 0.25, alpha: 1)]
+                var line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: style))
+                let room = box.width - (inside ? 10*k : 0)
+                // Die Schrift bleibt immer gleich groß, ein zu langer Name wird gekürzt.
+                if CTLineGetTypographicBounds(line, nil, nil, nil) > room {
+                    line = CTLineCreateTruncatedLine(line, room, .end, CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: style))) ?? line
+                }
+                let wide = CTLineGetTypographicBounds(line, nil, nil, nil)
+                c.saveGState()
+                if inside {
+                    let p = corner(slot, format)
+                    c.setShadow(offset: CGSize(width: 0, height: -size*0.05), blur: size*0.35, color: CGColor(gray: 0, alpha: 0.85))
+                    c.textPosition = CGPoint(x: p.x*k - wide, y: Double(h) - p.y*k)
+                } else { c.textPosition = CGPoint(x: box.maxX - wide, y: box.minY - 1.5*k - size*0.75) }
+                CTLineDraw(line, c); c.restoreGState()
+            }
+        }
+        guard let result = c.makeImage() else { throw ReviewError("Eine Buchseite konnte nicht erstellt werden.") }
+        return result
+    }
+
+    static func write(_ book: BookLayout, to target: URL, edits: [URL: PhotoEdit], labels: [URL: String], start: Date = Date(), progress: (Int) -> Void = { _ in }) throws {
+        guard let format = BookFormat.find(book.format) else { throw ReviewError("Dieses Buchformat kennt die App nicht.") }
+        let fm = FileManager.default
+        let stage = target.deletingLastPathComponent().appendingPathComponent(".bildauswahl-" + UUID().uuidString)
+        try fm.createDirectory(at: stage, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: stage) }
+        let dates = DateFormatter()
+        dates.locale = Locale(identifier: "en_US_POSIX"); dates.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        for (i, page) in book.pages.enumerated() {
+            try Task.checkCancellation()
+            try autoreleasepool {
+                let image = try render(page, format: format, captions: book.captions, edits: edits, labels: labels)
+                let file = stage.appendingPathComponent(String(format: "Seite %03d.jpg", i + 1))
+                // Fotobuch-Programme sortieren gern nach Aufnahmezeit. Aufsteigende Zeiten halten die Seiten in der richtigen Reihenfolge.
+                let time = dates.string(from: start.addingTimeInterval(Double(i)*60))
+                let info: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.95, kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi,
+                                             kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: time, kCGImagePropertyExifDateTimeDigitized: time],
+                                             kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFDateTime: time]]
+                guard let output = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden.") }
+                CGImageDestinationAddImage(output, image, info as CFDictionary)
+                guard CGImageDestinationFinalize(output) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden. Ist genug Speicherplatz frei?") }
+            }
+            progress(i + 1)
+        }
+        try Task.checkCancellation()
+        try fm.moveItem(at: stage, to: target)
+    }
+}

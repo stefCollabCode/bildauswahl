@@ -35,16 +35,24 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 | H, Z | Bild aussortieren, zurückholen |
 | ⌥←, ⌥→ | Bild in der Auswahl nach vorn oder hinten schieben |
 | O | Orte auf den Bildern ein- oder ausblenden |
-| J | Bücher des Ordners |
+| J | Neues Fotobuch |
 | M, C | Für den Vergleich markieren, Vergleich öffnen |
 | E oder ⌘E | Auswahl in einen neuen Ordner kopieren |
 | ⌘K | Alle Befehle |
 
 ## Eigene Reihenfolge
 
-Unter „Auswahl“ ziehst du die Bilder mit der Maus an die gewünschte Stelle. Die Nummer auf jedem Bild zeigt seine Position. Beim Exportieren wählst du Ort und Namen des neuen Ordners, die Kopien heißen dort `0001 – …`, `0002 – …` und behalten so deine Reihenfolge. Ein Balken zeigt, wie viele Bilder schon fertig sind. Mit „Abbrechen“ hörst du auf, dann bleibt kein halber Ordner zurück. Die Originale bleiben unverändert.
+Unter „Ausgewählt“ ziehst du die Bilder mit der Maus an die gewünschte Stelle. Die Nummer auf jedem Bild zeigt seine Position. Beim Exportieren wählst du Ort und Namen des neuen Ordners, die Kopien heißen dort `0001 – …`, `0002 – …` und behalten so deine Reihenfolge. Ein Balken zeigt, wie viele Bilder schon fertig sind. Mit „Abbrechen“ hörst du auf, dann bleibt kein halber Ordner zurück. Die Originale bleiben unverändert.
 
 Mit „Ort ins Bild schreiben“ im Export-Fenster steht der Aufnahmeort unten rechts in den Kopien, bei Bildern aus dem Ausland mit Land. Die Schrift entspricht Größe 10, wenn die lange Bildseite 20 cm misst. Mit dem Knopf „Orte“ in der oberen Leiste oder der Taste O siehst du die Orte schon vorher auf den Bildern. Anzeige und Häkchen gehören zusammen: Was du siehst, steht auch in den Kopien. In kleinen Vorschauen ist die Schrift zur besseren Lesbarkeit größer, die Großansicht zeigt das richtige Verhältnis. Bilder ohne gespeicherten Ort bleiben ohne Text. Hast du Orte erst in der Fotos-App ergänzt, importiere die Bilder noch einmal, damit die App sie kennt.
+
+## Fotobuch gestalten
+
+Links stehen erst deine Fotos, dann die Auswahl, darunter die Fotobücher. Sie funktionieren wie Alben: Mit „Neu …“ legst du ein Buch an, mit der rechten Maustaste und „Zu Fotobuch hinzufügen“ kommen Bilder hinein, auch aus verschiedenen Ordnern. Beim ersten Öffnen verteilt die App die Bilder auf Buchseiten und zeigt sie wie im aufgeschlagenen Buch. Danach bleibt deine Anordnung, neue Bilder warten unten in der Leiste. Klicke auf eine Seite, um eine von 16 Vorlagen mit 1 bis 4 Bildern zu wählen, randlos, mit Rand oder unbeschnitten. Klicke auf ein Bild, um den Ausschnitt zu verschieben oder zu vergrößern. Bilder tauschst du, indem du eins auf das andere ziehst. Alles wird automatisch gespeichert, für jedes Buch einzeln.
+
+Mit „Orte“ steht der Aufnahmeort in Schriftgröße 10 unter jedem Bild, bei randlosen Bildern unten rechts darin. Ein gelbes Dreieck warnt vor Bildern, die für ihre Größe zu wenig Bildpunkte haben.
+
+„Seiten exportieren“ speichert jede Seite als Bild mit 300 dpi: `Seite 001.jpg`, `Seite 002.jpg` und so weiter. Bei myposter legst du jedes davon über die ganze Seite. Bisher gibt es das Format A4 quer von myposter im Digitaldruck (27,3 × 21,1 cm, davon werden rundherum 3 mm abgeschnitten). Weitere Formate lassen sich in `BookPages.swift` ergänzen.
 
 ## Bilder bearbeiten
 

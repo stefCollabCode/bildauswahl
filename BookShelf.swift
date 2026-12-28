@@ -1,0 +1,139 @@
+import SwiftUI
+
+/// Alle Fotobücher der App. Jedes liegt als eigene Datei vor und merkt sich seine Bilder und Seiten,
+/// so wie ein Album in der Fotos-App. Die Bilddateien selbst bleiben, wo sie sind.
+@MainActor final class BookShelf: ObservableObject {
+    static let shared = BookShelf()
+    struct Info: Identifiable, Equatable { let id: UUID; var name: String, count: Int, created: Date }
+    @Published private(set) var books = [Info]()
+    @Published var error: String?
+    private let root: URL
+    private static let movedKey = "movedBooks"
+
+    init(root: URL? = nil) {
+        self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.stefcollabcode.bildauswahl").appendingPathComponent("Fotobücher")
+        var broken = 0
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: self.root.path)) ?? [] where name.hasSuffix(".json") {
+            guard let id = UUID(uuidString: String(name.dropLast(5))) else { continue }
+            if let book = try? read(id) { books.append(Self.info(id, book)) } else { broken += 1 }
+        }
+        sort()
+        if broken > 0 { error = (broken == 1 ? "Ein Fotobuch ist" : "\(broken) Fotobücher sind") + " nicht lesbar und fehlen deshalb in der Liste. Die Dateien bleiben unverändert erhalten." }
+    }
+    private static func info(_ id: UUID, _ book: BookLayout) -> Info { Info(id: id, name: book.name, count: book.album.count, created: book.created) }
+    private func sort() { books.sort { ($0.created, $0.id.uuidString) < ($1.created, $1.id.uuidString) } }
+    private func file(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString + ".json") }
+
+    func read(_ id: UUID) throws -> BookLayout {
+        let book = try JSONDecoder().decode(BookLayout.self, from: Data(contentsOf: file(id)))
+        guard BookFormat.find(book.format) != nil else { throw ReviewError("Das Buchformat ist unbekannt.") }
+        return book
+    }
+    func write(_ id: UUID, _ book: BookLayout) throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try JSONEncoder().encode(book).write(to: file(id), options: .atomic)
+        let info = Self.info(id, book)
+        if let i = books.firstIndex(where: { $0.id == id }) { if books[i] != info { books[i] = info } } else { books.append(info); sort() }
+    }
+    /// Führt eine Änderung aus und zeigt eine Meldung, falls sie nicht gespeichert werden konnte.
+    @discardableResult private func attempt<T>(_ body: () throws -> T) -> T? {
+        do { return try body() } catch { self.error = "Das Fotobuch konnte nicht gespeichert oder gelesen werden.\n\n" + error.localizedDescription; return nil }
+    }
+    func create(_ name: String, photos: [String], format: String = BookFormat.all[0].id, captions: Bool) -> UUID? {
+        attempt { let id = UUID(); try write(id, BookLayout(name: name, format: format, captions: captions, album: photos)); return id }
+    }
+    /// Hängt neue Bilder hinten an, die Seiten bleiben unverändert. Liefert die Anzahl der wirklich neuen Bilder.
+    func add(_ photos: [String], to id: UUID) -> Int? {
+        attempt { var book = try read(id); let count = book.add(photos); if count > 0 { try write(id, book) }; return count }
+    }
+    func rename(_ id: UUID, _ name: String) { attempt { var book = try read(id); book.name = name; try write(id, book) } }
+    func duplicate(_ id: UUID) { attempt { var book = try read(id); book.name += " Kopie"; book.created = Date(); try write(UUID(), book) } }
+    /// Legt die Buchdatei in den Papierkorb. Die Bilder sind davon nicht betroffen.
+    func delete(_ id: UUID, trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
+        attempt { try trash(file(id)); books.removeAll { $0.id == id } }
+    }
+
+    /// Früher gehörten Bücher fest zu einem Ordner. Übernimmt sie einmalig; die alten Daten bleiben liegen.
+    func migrate(_ folder: URL, captions: Bool, defaults: UserDefaults = .standard) {
+        let base = Library.folderKey(folder)
+        let old = defaults.data(forKey: base + ".books").flatMap { try? JSONDecoder().decode([Library.Book].self, from: $0) } ?? [Library.Book(id: "original", name: folder.lastPathComponent, goal: "")]
+        var moved = defaults.stringArray(forKey: Self.movedKey) ?? []
+        for entry in old where !moved.contains(base + "." + entry.id) {
+            let legacy = root.appendingPathComponent(base + "." + entry.id + ".json"), designed = FileManager.default.fileExists(atPath: legacy.path)
+            let picks = defaults.stringArray(forKey: entry.id == "original" ? base : base + "." + entry.id) ?? []
+            guard designed || (old.count > 1 && !picks.isEmpty) else { continue }
+            func path(_ name: String) -> String { folder.standardizedFileURL.appendingPathComponent(name).path }
+            var book = BookLayout(captions: captions)
+            if designed {
+                if let found = try? JSONDecoder().decode(BookLayout.self, from: Data(contentsOf: legacy)), BookFormat.find(found.format) != nil { book = found }
+                else { error = "Ein älteres Fotobuch ist nicht lesbar und konnte nicht übernommen werden. Die Datei bleibt erhalten." }
+            }
+            for i in book.pages.indices { for s in book.pages[i].photos.indices { if let name = book.pages[i].photos[s]?.file { book.pages[i].photos[s]?.file = path(name) } } }
+            book.name = entry.name; book.album = []
+            _ = book.add(picks.map(path)); _ = book.add(book.pages.flatMap { $0.photos.compactMap { $0?.file } })
+            if !book.album.isEmpty, attempt({ try write(UUID(), book) }) == nil { continue }
+            moved.append(base + "." + entry.id)
+        }
+        defaults.set(moved, forKey: Self.movedKey)
+    }
+}
+
+/// Angaben für ein neues Fotobuch.
+struct NewBook: Identifiable {
+    let id = UUID()
+    let photos: [String]
+    /// Nach dem Anlegen gleich öffnen, statt bei den Fotos zu bleiben.
+    let open: Bool
+}
+struct NewBookPanel: View {
+    let request: NewBook
+    let create: (String, String, [String]) -> Void
+    let close: () -> Void
+    @State private var name = ""
+    @State private var format = BookFormat.all[0].id
+    @State private var fill = true
+    private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Neues Fotobuch", systemImage: "book.closed").font(.title2.bold())
+            TextField("Name, zum Beispiel „Italien 2026“", text: $name).textFieldStyle(.roundedBorder)
+            if BookFormat.all.count > 1 { Picker("Format", selection: $format) { ForEach(BookFormat.all) { Text($0.name).tag($0.id) } } }
+            else { LabeledContent("Format", value: BookFormat.all[0].name) }
+            if request.photos.isEmpty {
+                Text("Das Buch ist zuerst leer. Bilder fügst du später mit der rechten Maustaste über „Zu Fotobuch hinzufügen“ ein.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else { Toggle(request.photos.count == 1 ? "Das Bild gleich einfügen" : "Die \(request.photos.count) ausgewählten Bilder gleich einfügen", isOn: $fill) }
+            HStack {
+                Spacer()
+                Button("Abbrechen", action: close).keyboardShortcut(.cancelAction)
+                Button("Anlegen") { create(title, format, fill ? request.photos : []) }.keyboardShortcut(.defaultAction).disabled(title.isEmpty)
+            }
+        }.padding(24).frame(width: 420)
+    }
+}
+
+/// Fragt, woher neue Fotos kommen.
+struct NewPhotosPanel: View {
+    enum Source { case folder, photos }
+    let choose: (Source, String) -> Void
+    let close: () -> Void
+    @State private var name = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Neue Fotos", systemImage: "photo.badge.plus").font(.title2.bold())
+            TextField("Name in der App (freiwillig)", text: $name).textFieldStyle(.roundedBorder)
+            option("Ordner auf diesem Mac", "Die Bilder bleiben, wo sie sind.", "folder", .folder)
+            option("Aus der Fotos-App", "Album, einzelne Bilder oder Zeitraum. Den Speicherort wählst du im nächsten Schritt.", "photo.on.rectangle.angled", .photos)
+            HStack { Spacer(); Button("Abbrechen", action: close).keyboardShortcut(.cancelAction) }
+        }.padding(24).frame(width: 420)
+    }
+    private func option(_ title: String, _ text: String, _ icon: String, _ source: Source) -> some View {
+        Button { choose(source, name.trimmingCharacters(in: .whitespacesAndNewlines)) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.title2).frame(width: 34).foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) { Text(title).font(.headline); Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            }.padding(12).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}

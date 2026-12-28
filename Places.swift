@@ -95,7 +95,7 @@ actor PlaceBook {
                 try await Task.sleep(for: .seconds(wait))
             }
         }
-        throw ReviewError("Die Ortsnamen konnten gerade nicht abgefragt werden, deshalb wurde nichts exportiert. Prüfe die Internetverbindung und versuche es in ein paar Minuten noch einmal. Schon gefundene Orte sind gemerkt. Ohne das Häkchen „Ort ins Bild schreiben“ klappt der Export auch ohne Internet.")
+        throw ReviewError("Die Ortsnamen konnten gerade nicht abgefragt werden, deshalb wurde nichts exportiert. Prüfe die Internetverbindung und versuche es in ein paar Minuten noch einmal. Schon gefundene Orte sind gemerkt. Ohne das Häkchen für den Ort klappt der Export auch ohne Internet.")
     }
     private func save() {
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
