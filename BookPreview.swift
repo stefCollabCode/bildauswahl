@@ -51,7 +51,7 @@ extension BookDesign {
 struct BoundPage: Shape {
     let right: Bool
     func path(in r: CGRect) -> Path {
-        let dip = r.height*0.009, reach = r.width*0.14
+        let dip = r.height*0.006, reach = r.width*0.12
         var p = Path()
         p.move(to: CGPoint(x: 0, y: dip))
         p.addCurve(to: CGPoint(x: reach, y: 0), control1: CGPoint(x: reach*0.2, y: dip*0.25), control2: CGPoint(x: reach*0.5, y: 0))
@@ -74,9 +74,9 @@ struct OpenBook: View, Animatable {
     private var opens: Bool { leaves.first.map { $0.left == nil } ?? false }
     private var closes: Bool { leaves.last.map { $0.right == nil } ?? false }
     /// So weit steht der feste Einband über die Seiten hinaus.
-    private var rim: Double { width*0.013 }
-    /// Dicke aller Seiten zusammen, ein dickes Buch hat einen höheren Stapel.
-    private var block: Double { width*min(0.032, 0.014 + Double(design.book.pages.count)*0.00015) }
+    private var rim: Double { width*0.014 }
+    /// So weit fächern alle Seiten zusammen am Rand auf. Immer schmaler als der Überstand des Einbands.
+    private var block: Double { width*min(0.0085, 0.004 + Double(design.book.pages.count)*0.00005) }
     /// Dicke des Seitenstapels auf einer Seite. Beim Blättern wandert er von rechts nach links.
     private func stack(right: Bool) -> Double {
         let first = opens ? 1.0 : 0, end = closes ? last - 1 : last
@@ -114,46 +114,46 @@ struct OpenBook: View, Animatable {
         .offset(x: shift).environment(\.bookPlain, true).environment(\.colorScheme, .light)
     }
 
-    /// Einbanddeckel von innen und darauf der Stapel der übrigen Seiten.
+    private var lid: CGSize { CGSize(width: width + rim, height: height + 2*rim) }
+    /// Einbanddeckel von innen und darauf der Stapel der übrigen Seiten. Beide Deckel sind gleich groß, zugeklappt liegen sie genau übereinander.
     private func under(right: Bool) -> some View {
-        let thick = stack(right: right), size = CGSize(width: width + rim + thick, height: height + 2*rim + block*0.5)
+        let thick = stack(right: right), size = lid
         return ZStack(alignment: right ? .topLeading : .topTrailing) {
-            board(right: right, size).shadow(color: .black.opacity(0.35), radius: width*0.022, y: width*0.012)
+            board(right: right).shadow(color: .black.opacity(0.28), radius: width*0.004, y: width*0.002).shadow(color: .black.opacity(0.2), radius: width*0.03, y: width*0.016)
             Canvas { g, area in
-                let step = 1.5, count = Int(thick/step)
+                let step = 0.75, count = Int(thick/step)
                 guard count > 0 else { return }
                 for i in stride(from: count, through: 1, by: -1) {
-                    let out = Double(i)*step, page = CGRect(x: right ? 0 : area.width - width - out, y: out*0.4, width: width + out, height: height)
-                    let path = BoundPage(right: right).path(in: page)
-                    g.fill(path, with: .color(Color(white: i % 2 == 0 ? 0.97 : 0.88)))
-                    g.stroke(path, with: .color(.black.opacity(0.13)), lineWidth: 0.4)
+                    let out = Double(i)*step, page = CGRect(x: right ? 0 : area.width - width - out, y: 0, width: width + out, height: height)
+                    g.fill(BoundPage(right: right).path(in: page), with: .color(Color(white: i % 2 == 0 ? 0.98 : 0.84)))
                 }
-            }.frame(width: size.width, height: size.height - rim).offset(y: rim)
+            }.frame(width: size.width, height: height).offset(y: rim).shadow(color: .black.opacity(0.3), radius: width*0.0025, y: width*0.001)
         }
         .frame(width: size.width, height: size.height)
-        .offset(x: right ? width : width - size.width, y: -rim).accessibilityHidden(true)
+        .offset(x: right ? width : -rim, y: -rim).accessibilityHidden(true)
     }
     /// Innen ist der Bezug des Covers um die Kante geschlagen, deshalb zeigt der Rand das gespiegelte Cover.
-    private func board(right: Bool, _ size: CGSize) -> some View {
+    private func board(right: Bool) -> some View {
         ZStack {
-            Color(white: 0.7)
-            cover(front: !right, size).scaleEffect(x: -1)
-            LinearGradient(stops: [.init(color: .black.opacity(0.6), location: 0), .init(color: .black.opacity(0.14), location: 0.03)], startPoint: right ? .leading : .trailing, endPoint: right ? .trailing : .leading)
-        }.frame(width: size.width, height: size.height).clipShape(corners(right: right))
-    }
-    private func corners(right: Bool) -> UnevenRoundedRectangle {
-        let r = width*0.006
-        return UnevenRoundedRectangle(topLeadingRadius: right ? 0 : r, bottomLeadingRadius: right ? 0 : r, bottomTrailingRadius: right ? r : 0, topTrailingRadius: right ? r : 0)
+            Color(white: 0.8)
+            cover(front: !right, lid).scaleEffect(x: -1)
+            LinearGradient(stops: [.init(color: .black.opacity(0.3), location: 0), .init(color: .black.opacity(0.09), location: 0.012)], startPoint: right ? .leading : .trailing, endPoint: right ? .trailing : .leading)
+        }.frame(width: lid.width, height: lid.height).clipped()
     }
 
     @ViewBuilder private func side(_ face: BookLeaf.Side?, _ n: Int, right: Bool) -> some View {
         if let face {
             let share = Self.share(position, n, right: right), turning = share > 0 && share < 1
             // Beim Auf- und Zuklappen dreht sich der ganze Deckel mit der Innenseite.
-            let lid = turning && (right ? closes && n == leaves.count - 2 && position > last - 1 : opens && n == 1 && position < 1)
-            leaf(face, right: right, lid: lid)
-                .overlay { Color.black.opacity(turning ? 0.25*(1 - share) : 0).padding(.vertical, isCover(face) || lid ? -rim : 0).clipShape(BoundPage(right: right)) }
-                .shadow(color: .black.opacity(turning ? 0.35 : 0), radius: width*0.02)
+            let whole = turning && (right ? closes && n == leaves.count - 2 && position > last - 1 : opens && n == 1 && position < 1)
+            leaf(face, right: right, whole: whole, dim: turning ? 0.22*(1 - share) : 0)
+                .background(alignment: right ? .leading : .trailing) {
+                    // Der Schatten liegt nur unter dem ganzen Blatt, nicht zwischen Seite und Deckel.
+                    if turning {
+                        let size = isCover(face) || whole ? lid : CGSize(width: width, height: height)
+                        BoundPage(right: right).fill(Color(white: 0.8)).frame(width: size.width, height: size.height).shadow(color: .black.opacity(0.3), radius: width*0.018)
+                    }
+                }
                 .rotation3DEffect(.radians((right ? -1 : 1)*acos(min(1, max(0, share)))), axis: (x: 0, y: 1, z: 0), anchor: right ? .leading : .trailing, perspective: 0.15)
                 .offset(x: right ? width : 0).opacity(share > 0 ? 1 : 0).zIndex(turning || isCover(face) ? 1 : 0)
                 .accessibilityHidden(share < 1)
@@ -162,31 +162,30 @@ struct OpenBook: View, Animatable {
     private func isCover(_ face: BookLeaf.Side) -> Bool {
         switch face { case .front, .back: return true; default: return false }
     }
-    @ViewBuilder private func leaf(_ face: BookLeaf.Side, right: Bool, lid: Bool) -> some View {
-        let size = CGSize(width: width + rim, height: height + 2*rim)
+    /// `dim` dunkelt ein Blatt ab, das sich beim Umblättern vom Licht wegdreht.
+    @ViewBuilder private func leaf(_ face: BookLeaf.Side, right: Bool, whole: Bool, dim: Double) -> some View {
+        let shade = Color.black.opacity(dim)
         if isCover(face) {
-            cover(front: right, size).overlay { joint(right: right) }.clipShape(corners(right: right))
-                .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+            cover(front: right, lid).overlay { joint(right: right) }.overlay { shade }
                 .frame(width: width, height: height, alignment: right ? .leading : .trailing)
         } else {
-            page(face).frame(width: width, height: height).overlay { curve(right: right) }.clipShape(BoundPage(right: right))
-                .background(alignment: right ? .leading : .trailing) { if lid { board(right: right, size) } }
+            page(face).frame(width: width, height: height).overlay { curve(right: right) }.overlay { shade }.clipShape(BoundPage(right: right))
+                .background(alignment: right ? .leading : .trailing) { if whole { board(right: right).overlay { shade } } }
         }
     }
     @ViewBuilder private func page(_ face: BookLeaf.Side) -> some View {
         if case .page(let sheet) = face { BookPageView(design: design, sheet: sheet, width: width) } else { Color(white: 0.95) }
     }
-    /// Licht und Schatten der gewölbten Seite: dunkel in der Bindung, auf der Wölbung am hellsten.
+    /// Licht und Schatten der gewölbten Seite: dunkel in der Bindung, dann weich auslaufend.
     private func curve(right: Bool) -> some View {
-        LinearGradient(stops: [.init(color: .black.opacity(right ? 0.42 : 0.5), location: 0), .init(color: .black.opacity(right ? 0.2 : 0.27), location: 0.018), .init(color: .black.opacity(right ? 0.09 : 0.14), location: 0.05),
-                               .init(color: .black.opacity(right ? 0.03 : 0.06), location: 0.11), .init(color: .clear, location: 0.2), .init(color: .clear, location: 0.8), .init(color: .black.opacity(0.045), location: 1)],
-                       startPoint: right ? .leading : .trailing, endPoint: right ? .trailing : .leading)
+        let k = right ? 0.85 : 1.0, stops = [(0.32, 0.0), (0.2, 0.008), (0.12, 0.025), (0.065, 0.055), (0.03, 0.1), (0.01, 0.15), (0, 0.2)]
+        return LinearGradient(stops: stops.map { .init(color: .black.opacity($0.0*k), location: $0.1) }, startPoint: right ? .leading : .trailing, endPoint: right ? .trailing : .leading)
     }
-    /// Gelenk des Einbands: die Rille neben dem Buchrücken, an der sich der Deckel öffnet.
+    /// Falz des Einbands: eine schmale, flache Rille neben dem geraden Buchrücken. Sonst ist der Deckel eben.
     private func joint(right: Bool) -> some View {
-        LinearGradient(stops: [.init(color: .black.opacity(0.32), location: 0), .init(color: .white.opacity(0.12), location: 0.012), .init(color: .clear, location: 0.026), .init(color: .black.opacity(0.26), location: 0.038),
-                               .init(color: .white.opacity(0.2), location: 0.05), .init(color: .clear, location: 0.065), .init(color: .clear, location: 1)],
-                       startPoint: right ? .leading : .trailing, endPoint: right ? .trailing : .leading)
+        let stops: [(Color, Double)] = [(.clear, 0), (.clear, 0.026), (.black.opacity(0.13), 0.0285), (.black.opacity(0.07), 0.032), (.black.opacity(0.02), 0.036), (.white.opacity(0.22), 0.038), (.clear, 0.041), (.clear, 1)]
+        return LinearGradient(stops: stops.map { .init(color: $0.0, location: $0.1) }, startPoint: right ? .leading : .trailing, endPoint: right ? .trailing : .leading)
+            .overlay(alignment: right ? .leading : .trailing) { Color.black.opacity(0.14).frame(width: 0.75) }
     }
     @ViewBuilder private func cover(front: Bool, _ size: CGSize) -> some View {
         if let cover = design.book.cover, let shape = design.shape {
@@ -208,7 +207,7 @@ struct BookPreview: View {
         let leaves = BookLeaf.all(design), last = max(0, leaves.count - 1), at = min(design.leaf ?? 0, last)
         VStack(spacing: 0) {
             GeometryReader { geo in
-                let trim = design.format.trim, width = max(60, min((geo.size.width - 72)/2.09, (geo.size.height - 64)/1.05*trim.width/trim.height))
+                let trim = design.format.trim, width = max(60, min((geo.size.width - 72)/2.03, (geo.size.height - 64)/1.03*trim.width/trim.height))
                 ZStack {
                     OpenBook(design: design, leaves: leaves, width: width, position: min(position, Double(last))).allowsHitTesting(false)
                     HStack(spacing: 0) {

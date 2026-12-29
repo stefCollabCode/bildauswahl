@@ -37,6 +37,13 @@ struct CoverShape: Equatable {
     var middle: CGRect { CGRect(x: size.width, y: 0, width: spine, height: size.height) }
     var front: CGRect { CGRect(x: size.width + spine, y: 0, width: size.width, height: size.height) }
     var front0: CGRect { front.intersection(trim) }
+    /// Neben dem Buchrücken liegt der Falz, eine Rille zum Aufklappen. So weit vom Rücken endet sie, geschätzt nach Fotos fertiger Bücher.
+    static let hinge = 11.0
+    /// Ebene Fläche neben dem Falz. Fotos und Titel sitzen in ihrer Mitte, sonst wirken sie zum Rücken hin verschoben.
+    var frontFlat: CGRect { CGRect(x: front0.minX + Self.hinge, y: front0.minY, width: front0.width - Self.hinge, height: front0.height) }
+    var backFlat: CGRect { CGRect(x: back0.minX, y: back0.minY, width: back0.width - Self.hinge, height: back0.height) }
+    /// Platz für Foto mit Rand und Titel.
+    var panel: CGRect { frontFlat.insetBy(dx: 22 - Self.hinge/2, dy: 20) }
 }
 
 struct BookCover: Codable, Equatable, Sendable {
@@ -94,11 +101,11 @@ struct BookCover: Codable, Equatable, Sendable {
         case .front: result[0] = shape.front
         case .wrap: result[0] = shape.whole
         case .margin:
-            let area = shape.front0.insetBy(dx: 22, dy: 20), foot = textHeight(area.width)
+            let area = shape.panel, foot = textHeight(area.width)
             result[0] = CGRect(x: area.minX, y: area.minY, width: area.width, height: area.height - (foot > 0 ? foot + 9 : 0))
         case .text: break
         }
-        if hasBack { result[1] = CGRect(x: shape.back0.midX - 60, y: shape.back0.midY - 40, width: 120, height: 80) }
+        if hasBack { result[1] = CGRect(x: shape.backFlat.midX - 60, y: shape.backFlat.midY - 40, width: 120, height: 80) }
         return result
     }
 
@@ -152,7 +159,7 @@ struct BookCover: Codable, Equatable, Sendable {
     /// Zeichnet Titel und Buchrücken. Vorschau und Druck benutzen dieselbe Funktion.
     /// `c` rechnet in Millimetern mit Ursprung unten links, so hoch wie das Cover.
     func drawText(_ c: CGContext, _ shape: CoverShape) {
-        let area = shape.front0.insetBy(dx: 22, dy: 20)
+        let area = shape.panel
         let onPhoto = style.over && shown(0) != nil, color = onPhoto ? NSColor.white : ink
         func shadow(_ size: Double) {
             guard onPhoto else { return }
@@ -262,7 +269,7 @@ private struct CoverIcon: View {
         Canvas { c, size in
             c.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
             if let f = frames[0] { c.fill(Path(CGRect(x: (f.minX - b)*k, y: (f.minY - b)*k, width: f.width*k, height: f.height*k)), with: .color(Color(white: 0.55))) }
-            let front = shape.front0
+            let front = shape.frontFlat
             let y = style == .text ? front.midY : front.maxY - 26
             c.fill(Path(CGRect(x: (front.midX - 50 - b)*k, y: (y - b)*k, width: 100*k, height: 2.5)), with: .color(style.over ? .white : Color(white: 0.2)))
             for x in [shape.middle.minX, shape.middle.maxX] { c.stroke(Path { p in p.move(to: CGPoint(x: (x - b)*k, y: 0)); p.addLine(to: CGPoint(x: (x - b)*k, y: size.height)) }, with: .color(Color(white: 0.75)), lineWidth: 0.7) }
