@@ -323,15 +323,7 @@ struct TextPanel: View {
             .onExitCommand { design.text = nil; design.leaveField() }
             .onAppear(perform: start).onChange(of: design.typing) { _, _ in start() }
         TextStyleRow(styles: design.styles, text: text, choose: { style in set { style.apply(to: &$0) } }, ask: ask)
-        FontChooser(family: text.family, face: text.face) { family, face in set { $0.family = family; if let face { $0.face = face } } }
-        HStack {
-            Picker("Schriftgröße", selection: bind(\.points)) { ForEach(Set(BookText.sizes + [text.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) } }.pickerStyle(.menu)
-            Toggle(isOn: bind(\.bold)) { Image(systemName: "bold") }.help("Fett").accessibilityLabel("Fett")
-            Toggle(isOn: bind(\.italic)) { Image(systemName: "italic") }.help("Kursiv, falls die Schrift das hat").accessibilityLabel("Kursiv")
-        }.toggleStyle(.button)
-        Picker("Ausrichtung", selection: bind(\.align)) { ForEach(BookText.Align.allCases, id: \.self) { Image(systemName: $0.icon).accessibilityLabel($0.title).tag($0) } }.pickerStyle(.segmented)
-        InkRow(inks: BookText.inks, chosen: text.ink) { v in set { $0.ink = v } }
-        Picker("Hintergrund", selection: bind(\.back)) { ForEach(BookText.Back.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.menu)
+        TextLook(style: Binding(get: { TextStyle(name: "", from: text) }, set: { style in set { style.apply(to: &$0) } }))
         HStack {
             Text("Mittig"); Spacer()
             Button("Waagerecht") { center(true) }; Button("Senkrecht") { center(false) }

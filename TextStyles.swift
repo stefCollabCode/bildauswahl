@@ -103,14 +103,41 @@ struct NewTextButton: View {
     }
 }
 
-/// Ein Wort im Aussehen des Stils. Große Schriften erscheinen kleiner, damit die Zeile passt.
+/// Schriftart, Größe, Ausrichtung, Farbe und Hintergrund. Beim markierten Text und beim Bearbeiten eines Stils gleich.
+struct TextLook: View {
+    @Binding var style: TextStyle
+    var body: some View {
+        FontChooser(family: style.family, face: style.face) { family, face in var next = style; next.family = family; if let face { next.face = face }; style = next }
+        HStack {
+            Picker("Schriftgröße", selection: $style.points) { ForEach(Set(BookText.sizes + [style.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) } }.pickerStyle(.menu)
+            Toggle(isOn: $style.bold) { Image(systemName: "bold") }.help("Fett").accessibilityLabel("Fett")
+            Toggle(isOn: $style.italic) { Image(systemName: "italic") }.help("Kursiv, falls die Schrift das hat").accessibilityLabel("Kursiv")
+        }.toggleStyle(.button)
+        Picker("Ausrichtung", selection: $style.align) { ForEach(BookText.Align.allCases, id: \.self) { Image(systemName: $0.icon).accessibilityLabel($0.title).tag($0) } }.pickerStyle(.segmented)
+        InkRow(inks: BookText.inks, chosen: style.ink) { style.ink = $0 }
+        Picker("Hintergrund", selection: $style.back) { ForEach(BookText.Back.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.menu)
+    }
+}
+
+/// Ein Wort im Aussehen des Stils. Schriften über `limit` erscheinen kleiner, damit die Zeile passt.
 struct TextStyleSample: View {
     let style: TextStyle, words: String
+    var limit = 24.0
     var body: some View {
-        var text = BookText(); let _ = style.apply(to: &text); let _ = (text.points = min(24, style.points))
-        Text(words).font(Font(text.font as CTFont)).foregroundStyle(Color(cgColor: BookText.color(style.ink))).lineLimit(1)
-            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 40, alignment: style.align == .left ? .leading : style.align == .center ? .center : .trailing)
-            .background(text.light ? Color(white: 0.35) : .white, in: RoundedRectangle(cornerRadius: 5))
+        let text: BookText = { var t = BookText(); style.apply(to: &t); t.points = min(limit, style.points); return t }()
+        let field = style.back == .field, shade = style.back == .shadow
+        Text(words).font(Font(text.font as CTFont)).foregroundStyle(Color(cgColor: BookText.color(style.ink))).lineLimit(1).minimumScaleFactor(0.3)
+            .shadow(color: shade ? (text.light ? .black.opacity(0.75) : .white) : .clear, radius: shade ? 4 : 0)
+            .padding(.horizontal, field ? 8 : 0).padding(.vertical, field ? 3 : 0)
+            .background { if field { RoundedRectangle(cornerRadius: 4).fill(Color(white: text.light ? 0.13 : 1).opacity(0.86)) } }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: 40, alignment: style.align == .left ? .leading : style.align == .center ? .center : .trailing)
+            // Feld und Schatten sind erst auf einem Foto zu erkennen, deshalb steht dann eine Landschaft dahinter.
+            .background {
+                if field || shade { LinearGradient(colors: [Color(red: 0.55, green: 0.68, blue: 0.8), Color(red: 0.42, green: 0.52, blue: 0.42)], startPoint: .top, endPoint: .bottom) }
+                else { text.light ? Color(white: 0.35) : .white }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 5))
             .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.gray.opacity(0.35)) }
             .accessibilityHidden(true)
     }
@@ -121,11 +148,13 @@ struct TextStylePanel: View {
     let task: TextStyleTask, close: () -> Void
     @State private var name = ""
     @State private var draft = [TextStyle]()
+    /// Der Stil, dessen Einstellungen aufgeklappt sind.
+    @State private var open: UUID?
     @State private var message: String?
-    init(styles: TextStyles, task: TextStyleTask, close: @escaping () -> Void) {
+    init(styles: TextStyles, task: TextStyleTask, open: UUID? = nil, close: @escaping () -> Void) {
         self.styles = styles; self.task = task; self.close = close
         if case .save(_, let name) = task { _name = State(initialValue: name) }
-        _draft = State(initialValue: styles.list)
+        _draft = State(initialValue: styles.list); _open = State(initialValue: open)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -146,22 +175,27 @@ struct TextStylePanel: View {
         Text("Textstile verwalten").font(.title2.bold())
         if draft.isEmpty { Text("Es gibt keine Textstile. Gestalte einen Text und wähle „Als Stil sichern …“.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         else {
-            ScrollView {
+            ScrollViewReader { reader in ScrollView {
                 VStack(spacing: 14) {
                     ForEach($draft) { $style in
-                        VStack(spacing: 6) {
+                        let editing = open == style.id
+                        VStack(alignment: .leading, spacing: editing ? 10 : 6) {
                             HStack {
                                 TextField("Name", text: $style.name).textFieldStyle(.roundedBorder)
+                                Button { open = editing ? nil : style.id } label: { Image(systemName: editing ? "chevron.up" : "pencil") }.help(editing ? "Einstellungen schließen" : "Aussehen bearbeiten").accessibilityLabel(editing ? "Einstellungen schließen" : "Stil „\(style.name)“ bearbeiten")
                                 Button { let id = style.id; draft.removeAll { $0.id == id } } label: { Image(systemName: "trash") }.help("Stil löschen").accessibilityLabel("Stil „\(style.name)“ löschen")
                             }
-                            TextStyleSample(style: style, words: style.name)
+                            TextStyleSample(style: style, words: style.name, limit: editing ? 96 : 24)
+                                .contentShape(Rectangle()).onTapGesture { open = editing ? nil : style.id }
+                            if editing { TextLook(style: $style); Divider() }
                         }
                     }
                 }.padding(2)
-            }.frame(height: min(340, Double(draft.count)*92))
+            }.frame(height: min(440, Double(draft.count)*92 + (open == nil ? 0 : 280)))
+                .onChange(of: open) { _, now in if let now { DispatchQueue.main.async { reader.scrollTo(now, anchor: .top) } } } }
         }
         if twice { Label("Jeder Stil braucht einen eigenen Namen.", systemImage: "exclamationmark.triangle").font(.callout) }
-        note("Texte in deinen Fotobüchern behalten ihr Aussehen, auch wenn du ihren Stil löschst.")
+        note("Texte in deinen Fotobüchern behalten ihr Aussehen, auch wenn du ihren Stil änderst oder löschst. Zum Angleichen wählst du den Stil beim Text noch einmal aus.")
         buttons("Sichern", ready: !twice && !names.contains("")) { try styles.set(draft.map { var s = $0; s.name = TextStyle.clean(s.name); return s }) }
     }
     private func note(_ words: String) -> some View { Text(words).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
