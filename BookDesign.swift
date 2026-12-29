@@ -190,7 +190,7 @@ import SwiftUI
         checkSelection()
         save()
     }
-    private func edit(_ id: UUID, _ same: String? = nil, _ body: (inout BookSheet) -> Void) {
+    func edit(_ id: UUID, _ same: String? = nil, _ body: (inout BookSheet) -> Void) {
         change(same) { b in if let i = b.pages.firstIndex(where: { $0.id == id }) { body(&b.pages[i]) } }
     }
     func undo() {
@@ -219,7 +219,7 @@ import SwiftUI
         new.x = area.midX - new.width/2; new.y = sheet.map == nil && sheet.photos.allSatisfy { $0 == nil } ? area.midY - tall/2 : area.maxY - 30 - tall
         while sheet.words.contains(where: { abs($0.x - new.x) < 4 && abs($0.y - new.y) < 4 }) { new.x += 6; new.y -= 10 }
         // Über einem Foto oder einer Karte braucht die Schrift einen ruhigen Grund.
-        let box = new.frame(format), covered = sheet.map != nil || zip(sheet.photos, frames(sheet)).contains { $0 != nil && $1.intersects(box) }
+        let box = new.frame(format), covered = sheet.map != nil || sheet.list != nil || zip(sheet.photos, frames(sheet)).contains { $0 != nil && $1.intersects(box) }
         if covered, new.back == .none { new.back = .field } else if !covered { new.back = .none; if new.ink == 0xFFFFFF { new.ink = 0x262626 } }
         edit(home) { $0.texts = $0.words + [new] }
         page = home; slot = nil; swapping = nil; text = new.id; typing = true
@@ -364,7 +364,7 @@ import SwiftUI
     }
     /// Die Seite, wie sie mit dieser Vorlage wäre. Auch die Bildchen zur Auswahl entstehen daraus und stimmen deshalb immer.
     static func trial(_ sheet: BookSheet, _ template: BookTemplate) -> BookSheet {
-        var p = sheet
+        var p = sheet; p.list = nil
         // Die gewählte Vorlage behält auch leere Felder an ihrem Platz.
         if template.count == p.photos.count { p.template = template.id; return p }
         let kept = p.photos.compactMap { $0 }.prefix(template.count)
@@ -598,6 +598,7 @@ struct BookPageView: View {
             Color.white.contentShape(Rectangle()).onTapGesture { design.page = sheet.id; design.slot = nil; design.text = nil; design.swapping = nil }
                 .contextMenu { if design.copied { Button("Text einfügen") { design.pasteText(sheet.id) } } }
             if sheet.map != nil { BookMapView(design: design, sheet: sheet, scale: scale) }
+            if sheet.list != nil { StageListView(sheet: sheet, format: format, scale: scale, tours: design.tours) }
             ForEach(Array(slots.enumerated()), id: \.offset) { i, slot in
                 let spot = BookDesign.Spot(page: sheet.id, slot: i)
                 field(spot, slot, scale, format).frame(width: slot.width*scale, height: slot.height*scale)
@@ -866,13 +867,22 @@ struct BookPanel: View {
                         Button { design.addPage() } label: { Image(systemName: "plus") }.help("Neue Doppelseite dahinter").accessibilityLabel("Neue Doppelseite dahinter")
                         Button { design.deletePage() } label: { Image(systemName: "trash") }.help("Seite entfernen. Ihre Fotos bleiben im Fotobuch.").accessibilityLabel("Seite entfernen")
                     }
-                    if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else { ForEach(0...4, id: \.self) { n in
+                    if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else {
+                    if let list = sheet.list { StageListPanel(design: design, page: sheet.id, list: list, tours: design.tours); Divider() }
+                    ForEach(0...4, id: \.self) { n in
                         Text(n == 0 ? "Ohne Foto" : n == 1 ? "1 Foto" : "\(n) Fotos").font(.callout).foregroundStyle(.secondary)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
-                            ForEach(design.options(sheet, n), id: \.template.id) { t, frames, on in
+                            ForEach(design.options(sheet, n), id: \.template.id) { t, frames, chosen in
+                                let on = chosen && sheet.list == nil
                                 Button { design.apply(t) } label: {
                                     TemplateIcon(template: t, frames: frames, format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
                                 }.buttonStyle(.plain).help(t.name).accessibilityLabel(t.name).accessibilityAddTraits(on ? .isSelected : [])
+                            }
+                            if n == 0, let tour = design.tourForList(sheet.id) {
+                                let on = sheet.list != nil
+                                Button { if !on { design.addList() } } label: {
+                                    StageListIcon(format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
+                                }.buttonStyle(.plain).help("Etappenliste: alle Etappen von „\(tour.name)“ als Tabelle").accessibilityLabel("Etappenliste").accessibilityAddTraits(on ? .isSelected : [])
                             }
                         }
                     }

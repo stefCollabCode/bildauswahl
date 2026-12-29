@@ -48,7 +48,9 @@ struct StageMap: Equatable, Sendable {
 
     // MARK: Infofeld
     static let mm = 25.4/72
-    private static let ink = NSColor(srgbRed: 0.13, green: 0.16, blue: 0.19, alpha: 1), accent = NSColor(srgbRed: 0.05, green: 0.36, blue: 0.90, alpha: 1)
+    private static let ink = NSColor(srgbRed: 0.13, green: 0.16, blue: 0.19, alpha: 1)
+    /// Farbe der Etappennummern.
+    static let accent = NSColor(srgbRed: 0.05, green: 0.36, blue: 0.90, alpha: 1)
     private static func font(_ size: Double, _ weight: NSFont.Weight, italic: Bool = false) -> NSFont {
         let base = NSFont.systemFont(ofSize: size, weight: weight)
         return italic ? NSFont(descriptor: base.fontDescriptor.withSymbolicTraits(.italic), size: size) ?? base : base
@@ -74,10 +76,11 @@ struct StageMap: Equatable, Sendable {
     private static let day = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "d. MMMM"; return f }()
     private static let bare = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "d."; return f }()
     /// Bei der Übersichtskarte „3. – 21. August“ oder „28. Juli – 14. August“.
-    var dates: String? {
-        guard let from = stage.date else { return nil }
-        guard let until = stage.whole?.until, !Calendar.current.isDate(from, inSameDayAs: until) else { return Self.day.string(from: from) }
-        return (Calendar.current.isDate(from, equalTo: until, toGranularity: .month) ? Self.bare : Self.day).string(from: from) + " – " + Self.day.string(from: until)
+    var dates: String? { Self.span(stage.date, stage.whole?.until) }
+    static func span(_ from: Date?, _ until: Date?) -> String? {
+        guard let from else { return nil }
+        guard let until, !Calendar.current.isDate(from, inSameDayAs: until) else { return day.string(from: from) }
+        return (Calendar.current.isDate(from, equalTo: until, toGranularity: .month) ? bare : day).string(from: from) + " – " + day.string(from: until)
     }
     private var dateLine: CTLine? {
         dates.map { CTLineCreateWithAttributedString(Self.string($0, Self.font(11, .medium), Self.accent)) }

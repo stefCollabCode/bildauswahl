@@ -187,6 +187,8 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     var map: BookMap?
     /// Frei platzierte Texte; nil, wenn die Seite nie welche hatte.
     var texts: [BookText]?
+    /// Gesetzt, wenn die Seite alle Etappen einer Tour auflistet. Ihre Vorlage ist dann die leere Seite.
+    var list: StageList?
     static func blank() -> BookSheet { BookSheet(template: BookTemplate.whole(1).id, photos: [nil]) }
     /// Mit Absicht leer. Solche Seiten räumt die App nicht weg und füllt sie nicht mit Fotos.
     var open: Bool { map == nil && template == BookTemplate.empty }
@@ -394,7 +396,7 @@ enum BookPrint {
         guard CGImageDestinationFinalize(output) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden. Ist genug Speicherplatz frei?") }
     }
 
-    static func render(_ page: BookSheet, format: BookFormat, captions: Bool, countries: [String]? = nil, lettering: BookLettering = BookLettering(), edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil) throws -> CGImage {
+    static func render(_ page: BookSheet, format: BookFormat, captions: Bool, countries: [String]? = nil, lettering: BookLettering = BookLettering(), edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil, table: StageTable? = nil) throws -> CGImage {
         if page.map != nil {
             guard let image = map?.map.image(map!.data, width: Int((format.width*dpi/25.4).rounded())) else { throw ReviewError("Eine Karte konnte nicht gezeichnet werden.") }
             guard page.hasText else { return image }
@@ -422,12 +424,16 @@ enum BookPrint {
                 c.restoreGState()
             }
         }
+        if page.list != nil {
+            guard let table else { throw ReviewError("Die Tour zu einer Etappenliste gibt es nicht mehr, deshalb wurden keine Buchseiten erstellt. Wähle im Reiter „Layout“ eine andere Tour oder ein anderes Layout.") }
+            c.saveGState(); c.scaleBy(x: k, y: k); c.translateBy(x: 0, y: Double(h)/k - format.height); table.draw(c); c.restoreGState()
+        }
         page.drawTexts(c, format)
         guard let result = c.makeImage() else { throw ReviewError("Eine Buchseite konnte nicht erstellt werden.") }
         return result
     }
 
-    static func write(_ book: BookLayout, to target: URL, edits: [URL: PhotoEdit], labels: [URL: Place], maps: [UUID: PreparedMap] = [:], start: Date = Date(), progress: (Int) -> Void = { _ in }) throws {
+    static func write(_ book: BookLayout, to target: URL, edits: [URL: PhotoEdit], labels: [URL: Place], maps: [UUID: PreparedMap] = [:], tables: [UUID: StageTable] = [:], start: Date = Date(), progress: (Int) -> Void = { _ in }) throws {
         guard let format = BookFormat.find(book.format) else { throw ReviewError("Dieses Buchformat kennt die App nicht.") }
         let fm = FileManager.default
         let stage = target.deletingLastPathComponent().appendingPathComponent(".bildauswahl-" + UUID().uuidString)
@@ -438,7 +444,7 @@ enum BookPrint {
         for (i, page) in book.pages.enumerated() {
             try Task.checkCancellation()
             try autoreleasepool {
-                let image = try render(page, format: format, captions: book.captions, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id])
+                let image = try render(page, format: format, captions: book.captions, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id], table: tables[page.id])
                 let file = stage.appendingPathComponent(String(format: "Seite %03d.jpg", i + 1))
                 try save(image, file, dates.string(from: start.addingTimeInterval(Double(i)*60)))
             }

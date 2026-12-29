@@ -129,19 +129,23 @@ extension BookLayout {
         let ids = Set(legs.map(\.id))
         // Reine Textseiten bleiben bei ihrer Etappe, vor oder hinter deren Fotos.
         var solos = [(leg: UUID?, first: Bool, page: BookSheet)](), leg: UUID?, seen = false
+        // Seiten direkt hinter einer Übersichtskarte, etwa die Etappenliste, bleiben hinter ihr.
+        var beside = [UUID: [BookSheet]](), card: UUID?
         for page in old {
-            if let stage = page.map?.stage, ids.contains(stage) { leg = stage; seen = false }
+            if let stage = page.map?.stage, ids.contains(stage) { leg = stage; seen = false; card = nil }
+            else if let stage = page.map?.stage { card = fronts.contains { $0.value == stage && ids.contains($0.key) } ? stage : nil }
+            else if page.solo, let card { beside[card, default: []].append(page) }
             else if page.solo { solos.append((leg, !seen, page)) }
-            else if page.map == nil, !page.isBlank { seen = true }
+            else if !page.isBlank { seen = true; card = nil }
         }
         for page in old { if let stage = page.map?.stage { if ids.contains(stage) || fronts.values.contains(stage), maps[stage] == nil { maps[stage] = page } else { others.append(page) } } }
-        let legs = legs.filter { maps[$0.id] != nil }, front = legs.map { fronts[$0.id].flatMap { maps[$0] } }, cards = legs.count + others.count + solos.count + front.compactMap { $0 }.count
+        let legs = legs.filter { maps[$0.id] != nil }, front = legs.map { leg in fronts[leg.id].flatMap { id in maps[id].map { [$0] + (beside[id] ?? []) } } ?? [] }, cards = legs.count + others.count + solos.count + front.reduce(0) { $0 + $1.count }
         guard let cuts = cuts(files.map { dates[$0.0] }, legs) else { return nil }
         let edges = [0] + cuts + [files.count], parts = (0...legs.count).map { Array(files[edges[$0]..<edges[$0 + 1]]) }
         let room = (count ?? format.allowed(suggest(files, format: format, captions: captions).count + cards)) - cards
         // Mit einer ungeraden Zahl von Fotoseiten je Abschnitt liegt die nächste Karte wieder links.
         let own = parts.indices.map { i in solos.filter { s in (s.leg.flatMap { l in legs.firstIndex { $0.id == l } } ?? -1) + 1 == i } }
-        var sizes = parts.indices.map { (own[$0].count + ($0 < front.count && front[$0] != nil ? 1 : 0)) % 2 == 0 ? 1 : parts[$0].isEmpty ? 0 : 2 }
+        var sizes = parts.indices.map { (own[$0].count + ($0 < front.count ? front[$0].count : 0)) % 2 == 0 ? 1 : parts[$0].isEmpty ? 0 : 2 }
         if (room - sizes.reduce(0, +)) % 2 != 0 { let n = sizes.count - 1; sizes[n] = parts[n].isEmpty ? 1 - sizes[n] : 3 - sizes[n] }
         guard room >= sizes.reduce(0, +) else { return nil }
         while room - sizes.reduce(0, +) >= 2 {
@@ -151,7 +155,7 @@ extension BookLayout {
         }
         var result = [BookSheet]()
         for (i, files) in parts.enumerated() {
-            if i > 0 { if let page = front[i - 1] { result.append(page) }; result.append(maps[legs[i - 1].id]!) }
+            if i > 0 { result += front[i - 1]; result.append(maps[legs[i - 1].id]!) }
             result += own[i].filter(\.first).map(\.page) + suggest(files, format: format, captions: captions, count: sizes[i]) + own[i].filter { !$0.first }.map(\.page)
         }
         return result + others

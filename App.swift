@@ -632,13 +632,13 @@ struct Workspace: View {
         if !long.isEmpty { notes.append("Ein Text ist zu lang für seine Seite, das Ende fehlt (Seite \(long.joined(separator:", ")))." ) }
         if design.coarseCount>0 { notes.append(design.coarseCount==1 ? "Ein Foto hat zu wenig Bildpunkte für seine Größe." : "\(design.coarseCount) Fotos haben zu wenig Bildpunkte für ihre Größe.") }
         guard let chosen=chooseTarget(title:"Fotobuch exportieren",message:notes.joined(separator:"\n"),name:book.name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")+" – Seiten",source:library.folder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")) else { return }
-        let maps=tours.maps(book)
+        let maps=tours.maps(book), tables=tours.tables(book)
         let changes=Dictionary(uniqueKeysWithValues:book.printed.map(BookPhoto.url).filter(edits.isEdited).map { ($0,edits[$0]) })
         Task {
             defer { refocus() }
             do {
                 let destination=Self.freeURL(chosen)
-                guard try await exporter.run(book:book,to:destination,edits:changes,places:.shared,maps:maps) else { return }
+                guard try await exporter.run(book:book,to:destination,edits:changes,places:.shared,maps:maps,tables:tables) else { return }
                 NSWorkspace.shared.open(destination)
             } catch { library.error=error.localizedDescription }
         }
