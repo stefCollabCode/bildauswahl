@@ -6,6 +6,68 @@ private struct BookPlainKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     /// Seiten nur so zeigen, wie sie gedruckt werden: ohne Warnungen, Platzhalter und Hilfslinien.
     var bookPlain: Bool { get { self[BookPlainKey.self] } set { self[BookPlainKey.self] = newValue } }
+    /// Seiten, die gerade nicht aufgeschlagen sind, laden Fotos nur so genau wie ohne Vergrößerung. Das spart Speicher.
+    var bookCoarse: Double { get { self[BookCoarseKey.self] } set { self[BookCoarseKey.self] = newValue } }
+}
+private struct BookCoarseKey: EnvironmentKey { static let defaultValue = 1.0 }
+
+/// Vergrößerter Ausschnitt der Vorschau. `x` und `y` verschieben ihn, gemessen in Breiten und Höhen der Ansicht. So passt er auch nach einer Größenänderung des Fensters.
+struct BookLens: Equatable {
+    static let most = 4.0
+    private(set) var zoom = 1.0, x = 0.0, y = 0.0
+    var active: Bool { zoom > 1 }
+    /// `at` ist die Stelle, die beim Vergrößern stehen bleibt: (0, 0) ist die Mitte, (0,5, 0,5) die Ecke unten rechts.
+    mutating func set(_ wish: Double, at p: CGPoint = .zero) {
+        // Knapp über 100 % rastet die Ansicht ein, damit das Buch wieder sauber in der Mitte liegt.
+        let new = wish < 1.02 ? 1 : min(Self.most, wish), k = new/zoom
+        x = p.x - (p.x - x)*k; y = p.y - (p.y - y)*k; zoom = new; keep()
+    }
+    mutating func step(_ n: Double) { set(((zoom*2).rounded() + n)/2) }
+    mutating func move(_ dx: Double, _ dy: Double) { x += dx; y += dy; keep() }
+    private mutating func keep() { let room = (zoom - 1)/2; x = min(room, max(-room, x)); y = min(room, max(-room, y)) }
+}
+
+/// Nimmt Klicks, Ziehen, Scrollen und das Spreizen zweier Finger auf dem Trackpad entgegen.
+struct BookTouch: NSViewRepresentable {
+    @ObservedObject var design: BookDesign
+    func makeNSView(context: Context) -> Pad { Pad() }
+    func updateNSView(_ pad: Pad, context: Context) {
+        pad.design = design
+        if pad.hand != design.lens.active { pad.hand = design.lens.active; pad.window?.invalidateCursorRects(for: pad) }
+    }
+    final class Pad: NSView {
+        weak var design: BookDesign?
+        var hand = false
+        private var last: CGPoint?, dragged = false
+        override var isFlipped: Bool { true }
+        override func resetCursorRects() { if hand { addCursorRect(bounds, cursor: .openHand) } }
+        private func spot(_ e: NSEvent) -> CGPoint {
+            let p = convert(e.locationInWindow, from: nil)
+            return CGPoint(x: p.x/max(1, bounds.width) - 0.5, y: p.y/max(1, bounds.height) - 0.5)
+        }
+        private func move(_ dx: Double, _ dy: Double) { design?.lens.move(dx/max(1, bounds.width), dy/max(1, bounds.height)) }
+        override func magnify(with e: NSEvent) { guard let design else { return }; design.lens.set(design.lens.zoom*(1 + e.magnification), at: spot(e)) }
+        override func scrollWheel(with e: NSEvent) {
+            guard let design else { return }
+            let k = e.hasPreciseScrollingDeltas ? 1.0 : 10
+            if e.modifierFlags.contains(.command) { design.lens.set(design.lens.zoom*exp(e.scrollingDeltaY*k*0.005), at: spot(e)) }
+            else if design.lens.active { move(e.scrollingDeltaX*k, e.scrollingDeltaY*k) }
+        }
+        override func mouseDown(with e: NSEvent) { last = convert(e.locationInWindow, from: nil); dragged = false }
+        override func mouseDragged(with e: NSEvent) {
+            guard let from = last, design?.lens.active == true else { return }
+            let to = convert(e.locationInWindow, from: nil)
+            if !dragged { dragged = true; NSCursor.closedHand.push() }
+            move(to.x - from.x, to.y - from.y); last = to
+        }
+        override func mouseUp(with e: NSEvent) {
+            if dragged { NSCursor.pop() }
+            defer { last = nil; dragged = false }
+            // Vergrößert dient die Maus nur zum Verschieben, sonst blättert man aus Versehen.
+            guard last != nil, !dragged, let design, !design.lens.active, bounds.contains(convert(e.locationInWindow, from: nil)) else { return }
+            design.turn(spot(e).x < 0 ? -1 : 1)
+        }
+    }
 }
 
 /// Was beim Blättern gleichzeitig zu sehen ist, links und rechts. nil heißt: Dort liegt nichts, das Buch ist zu.
@@ -35,13 +97,13 @@ extension BookDesign {
         guard !leaves.isEmpty else { return }
         let at = leaves.firstIndex { l in [l.left, l.right].contains { if case .page(let s) = $0 { return s.id == page }; return false } }
         // Ohne Markierung zeigen die Seiten keine farbigen Rahmen.
-        page = nil; slot = nil; swapping = nil; leaf = at ?? 0
+        page = nil; slot = nil; swapping = nil; lens = BookLens(); leaf = at ?? 0
     }
     /// Zurück zum Bearbeiten, und zwar auf der Seite, die gerade zu sehen war.
     func endPreview() {
         guard let leaf else { return }
         let leaves = BookLeaf.all(self)
-        self.leaf = nil; page = leaves.isEmpty ? nil : leaves[min(leaf, leaves.count - 1)].home
+        self.leaf = nil; lens = BookLens(); page = leaves.isEmpty ? nil : leaves[min(leaf, leaves.count - 1)].home
     }
     func turn(_ n: Int) { if let leaf { turn(to: leaf + n) } }
     func turn(to n: Int) { if leaf != nil { leaf = min(max(0, BookLeaf.all(self).count - 1), max(0, n)) } }
@@ -67,6 +129,8 @@ struct OpenBook: View, Animatable {
     @ObservedObject var design: BookDesign
     let leaves: [BookLeaf], width: Double
     var position: Double
+    /// Um wie viel `width` schon vergrößert ist.
+    var zoom = 1.0
     var animatableData: Double { get { position } set { position = newValue } }
 
     private var height: Double { width*design.format.trim.height/design.format.trim.width }
@@ -106,8 +170,10 @@ struct OpenBook: View, Animatable {
             if !opens || position >= 1 { under(right: false).zIndex(-1) }
             if !closes || position <= last - 1 { under(right: true).zIndex(-1) }
             ForEach(near, id: \.self) { n in
-                side(leaves[n].left, n, right: false)
-                side(leaves[n].right, n, right: true)
+                Group {
+                    side(leaves[n].left, n, right: false)
+                    side(leaves[n].right, n, right: true)
+                }.environment(\.bookCoarse, n == Int(position.rounded()) ? 1 : zoom)
             }
         }
         .frame(width: width*2, height: height, alignment: .topLeading)
@@ -208,12 +274,11 @@ struct BookPreview: View {
         VStack(spacing: 0) {
             GeometryReader { geo in
                 let trim = design.format.trim, width = max(60, min((geo.size.width - 72)/2.03, (geo.size.height - 64)/1.03*trim.width/trim.height))
+                let lens = design.lens
                 ZStack {
-                    OpenBook(design: design, leaves: leaves, width: width, position: min(position, Double(last))).allowsHitTesting(false)
-                    HStack(spacing: 0) {
-                        Color.clear.contentShape(Rectangle()).onTapGesture { design.turn(-1) }
-                        Color.clear.contentShape(Rectangle()).onTapGesture { design.turn(1) }
-                    }.accessibilityHidden(true)
+                    OpenBook(design: design, leaves: leaves, width: width*lens.zoom, position: min(position, Double(last)), zoom: lens.zoom)
+                        .offset(x: lens.x*geo.size.width, y: lens.y*geo.size.height).allowsHitTesting(false)
+                    BookTouch(design: design).accessibilityHidden(true)
                 }.frame(width: geo.size.width, height: geo.size.height)
             }.background(Color(nsColor: .underPageBackgroundColor)).clipped()
             Divider()
@@ -222,7 +287,11 @@ struct BookPreview: View {
                 Slider(value: Binding(get: { Double(at) }, set: { let n = Int($0.rounded()); if n != at { design.turn(to: n) } }), in: 0...Double(max(1, last)))
                     .disabled(last == 0).frame(maxWidth: 420).accessibilityLabel("Stelle im Buch").accessibilityValue(leaves.isEmpty ? "" : leaves[at].title)
                 Button { design.turn(1) } label: { Image(systemName: "chevron.right") }.disabled(at == last).help("Weiterblättern (Pfeil rechts)").accessibilityLabel("Weiterblättern")
-                Text(leaves.isEmpty ? "" : leaves[at].title).font(.callout).monospacedDigit().foregroundStyle(.secondary).frame(width: 170, alignment: .leading)
+                Text(leaves.isEmpty ? "" : leaves[at].title).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).frame(width: 150, alignment: .leading)
+                Divider().frame(height: 18)
+                Button { design.lens.step(-1) } label: { Image(systemName: "minus.magnifyingglass") }.disabled(!design.lens.active).keyboardShortcut("-").help("Verkleinern (−)").accessibilityLabel("Verkleinern")
+                Button { design.lens = BookLens() } label: { Text("\(Int((design.lens.zoom*100).rounded())) %").monospacedDigit().frame(width: 46) }.disabled(!design.lens.active).help("Ganzes Buch zeigen (0)").accessibilityLabel("Ganzes Buch zeigen")
+                Button { design.lens.step(1) } label: { Image(systemName: "plus.magnifyingglass") }.disabled(design.lens.zoom >= BookLens.most).keyboardShortcut("+").help("Vergrößern (+)").accessibilityLabel("Vergrößern")
             }.padding(.horizontal, 16).frame(height: 44).frame(maxWidth: .infinity)
         }
         .onChange(of: design.leaf) { old, new in

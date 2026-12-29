@@ -577,6 +577,9 @@ struct Workspace: View {
             case .home: later { design.turn(to:0) }
             case .end: later { design.turn(to:.max) }
             case .escape: later { design.endPreview() }
+            case "+": later { design.lens.step(1) }
+            case "-": later { design.lens.step(-1) }
+            case "0": later { design.lens = BookLens() }
             default: return .ignored
             }
             return .handled
@@ -745,6 +748,18 @@ struct Workspace: View {
                     }
                 }
             }
+            Section("Karten") {
+                ForEach(tours.tours) { t in
+                    Label(t.name,systemImage:"map").badge(t.stages.count).tag(SidebarItem.tour(t.id))
+                        .contextMenu {
+                            Button("Umbenennen …") { renaming = .tour(t.id) }
+                            Divider()
+                            Button("Löschen …") { deletingTour=t }
+                        }
+                }
+                sidebarButton("Aus komoot laden …","arrow.down.circle") { komoot=KomootRun() }.help("Alle Etappen einer komoot-Collection als Karten laden")
+                sidebarButton("Neu …","plus") { newTour=true }.help("Neue Tour mit Etappenkarten anlegen")
+            }
             Section("Fotobücher") {
                 ForEach(shelf.books) { book in
                     Label(book.name,systemImage:"book.closed").badge(book.count).tag(SidebarItem.book(book.id))
@@ -758,18 +773,6 @@ struct Workspace: View {
                         }
                 }
                 sidebarButton("Neu …","plus") { newBook=NewBook(photos:bookPaths(pickSequence),open:true) }.help("Neues Fotobuch anlegen")
-            }
-            Section("Karten") {
-                ForEach(tours.tours) { t in
-                    Label(t.name,systemImage:"map").badge(t.stages.count).tag(SidebarItem.tour(t.id))
-                        .contextMenu {
-                            Button("Umbenennen …") { renaming = .tour(t.id) }
-                            Divider()
-                            Button("Löschen …") { deletingTour=t }
-                        }
-                }
-                sidebarButton("Aus komoot laden …","arrow.down.circle") { komoot=KomootRun() }.help("Alle Etappen einer komoot-Collection als Karten laden")
-                sidebarButton("Neu …","plus") { newTour=true }.help("Neue Tour mit Etappenkarten anlegen")
             }
         }.listStyle(.sidebar).navigationSplitViewColumnWidth(min:180,ideal:215,max:320)
     }

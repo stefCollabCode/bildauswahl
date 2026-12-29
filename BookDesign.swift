@@ -17,6 +17,8 @@ import SwiftUI
     @Published var error: String?
     /// Aufgeschlagene Stelle in der Vorschau, nil beim Bearbeiten.
     @Published var leaf: Int?
+    /// Vergrößerung in der Vorschau.
+    @Published var lens = BookLens()
     @Published private(set) var past = [BookLayout]()
     private var lastChange: String?
     private var saving: Task<Void, Never>?, opening: Task<Void, Never>?
@@ -438,9 +440,12 @@ struct CroppedPhoto: View {
     @ObservedObject private var edits = EditStore.shared
     @State private var bitmap: CGImage?
     @State private var failed = false
+    @Environment(\.bookPlain) private var plain
+    @Environment(\.bookCoarse) private var coarse
     var body: some View {
-        let full = CGSize(width: size.width/crop.width, height: size.height/crop.height)
-        let pixels = max(full.width, full.height) > 420 ? 1600 : 800
+        let full = CGSize(width: size.width/crop.width, height: size.height/crop.height), long = max(full.width, full.height)/coarse
+        // Vergrößert in der Vorschau braucht es mehr Bildpunkte, sonst wird das Foto unscharf.
+        let pixels = plain && long > 1300 ? 3600 : long > 420 ? 1600 : 800
         ZStack(alignment: .topLeading) {
             Color.gray.opacity(0.25)
             if let bitmap {

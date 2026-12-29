@@ -16,9 +16,11 @@ struct StageMapImage: View {
     @State private var round = 0
     /// Stil des Bildes, das gerade zu sehen ist.
     @State private var shown: MapStyle?
+    @Environment(\.bookPlain) private var plain
+    @Environment(\.bookCoarse) private var coarse
     var body: some View {
         // Stufen, damit nicht jede kleine Größenänderung neu gezeichnet wird.
-        let pixels = [700, 1300, 2000, 2800].first { Double($0) >= width*1.8 } ?? 2800
+        let steps = [700, 1300, 2000, 2800] + (plain ? [4200] : []), pixels = steps.first { Double($0) >= width/coarse*1.8 } ?? steps.last!
         ZStack {
             Color(red: 0.97, green: 0.96, blue: 0.93)
             if let bitmap { Image(decorative: bitmap, scale: 1).resizable().interpolation(.high) }
