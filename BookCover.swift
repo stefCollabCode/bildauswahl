@@ -256,7 +256,7 @@ struct CoverView: View {
             }
         }.contentShape(Rectangle()).onTapGesture { design.select(spot) }
             .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel((spot.slot == 0 ? "Cover vorne, " : "Cover hinten, ") + (photo.map { "Foto " + design.url($0.file).lastPathComponent } ?? "leeres Feld"))
-            .contextMenu { if let photo { Button("Vom Cover nehmen") { design.clear(spot) }; Divider(); PhotoMapMenu(url: design.url(photo.file)) } }
+            .contextMenu { if let photo { Button("Vom Cover nehmen") { design.clear(spot) }; Divider(); Button("Ort und Datum festlegen …") { design.note(photo.file) }; PhotoMapMenu(url: design.url(photo.file)) } }
     }
 }
 

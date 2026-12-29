@@ -17,7 +17,7 @@ import SwiftUI
         if fixed.contains(path) || ["/", "/Volumes", "/Users"].contains(parent) { return "Diesen Ordner braucht macOS unter seinem jetzigen Namen." }
         return nil
     }
-    static func run(_ folder: URL, to name: String, sources: Sources, shelf: BookShelf, edits: EditStore, defaults: UserDefaults = .standard) throws -> URL {
+    static func run(_ folder: URL, to name: String, sources: Sources, shelf: BookShelf, edits: EditStore, notes: PhotoNotes = .shared, defaults: UserDefaults = .standard) throws -> URL {
         let fm = FileManager.default, source = folder.standardizedFileURL, old = source.path, parent = source.deletingLastPathComponent()
         if name == source.lastPathComponent { return source }
         if let reason = obstacle(source) { throw ReviewError(reason) }
@@ -37,7 +37,10 @@ import SwiftUI
         let target = parent.appendingPathComponent(actual, isDirectory: true).standardizedFileURL, new = target.path
         do {
             try shelf.relocate(old, new)
-            for path in known { try edits.copy(URL(fileURLWithPath: path, isDirectory: true), to: URL(fileURLWithPath: moved(path, old, new)!, isDirectory: true)) }
+            for path in known {
+                let from = URL(fileURLWithPath: path, isDirectory: true), to = URL(fileURLWithPath: moved(path, old, new)!, isDirectory: true)
+                try edits.copy(from, to: to); try notes.copy(from, to: to)
+            }
         } catch {
             try? fm.moveItem(at: target, to: source)
             for (id, book) in books { try? shelf.write(id, book) }
@@ -49,7 +52,7 @@ import SwiftUI
             let a = Library.folderKey(from), b = Library.folderKey(to)
             for (key, value) in stored where key.hasPrefix(b) { _ = value; defaults.removeObject(forKey: key) }
             for (key, value) in stored where key.hasPrefix(a) { defaults.set(value, forKey: b + key.dropFirst(a.count)); defaults.removeObject(forKey: key) }
-            edits.forget(from)
+            edits.forget(from); notes.forget(from)
             BookShelf.renameMoved(a, b, defaults)
             for photo in (try? catalog(to)) ?? [] { if let was = before[path]?[photo.lastPathComponent] { for provider in Provider.allCases { PhotoReview.carry(photo, from: was, provider: provider) } } }
         }

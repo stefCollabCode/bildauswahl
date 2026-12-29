@@ -44,6 +44,16 @@ import SwiftUI
     private var lastPages = [UUID: UUID]()
     /// Wechselt zu den Angaben einer Tour.
     var openTour: (UUID) -> Void = { _ in }
+    /// Öffnet „Ort und Datum festlegen“.
+    var askNote: (PhotoNoteRequest) -> Void = { _ in }
+    func note(_ name: String) {
+        let placed = book.pages.flatMap { $0.photos.compactMap { $0?.file } }
+        askNote(PhotoNoteRequest(url(name), in: (placed.contains(name) ? placed : book.album).map(url)))
+    }
+    /// Liest das Aufnahmedatum beim nächsten Ordnen neu.
+    func renewDate(_ url: URL) {
+        for name in asked where BookPhoto.url(name).standardizedFileURL.path == url.standardizedFileURL.path { asked.remove(name); taken[name] = nil }
+    }
     var tours = TourShelf.shared
     /// Karten werden gerade eingeordnet.
     @Published private(set) var sorting = false
@@ -647,6 +657,7 @@ struct BookPageView: View {
                     Button("Aus dem Fotobuch entfernen") { design.remove(photo.file) }
                     if design.copied { Button("Text einfügen") { design.pasteText(spot.page) } }
                     Divider()
+                    Button("Ort und Datum festlegen …") { design.note(photo.file) }
                     PhotoMapMenu(url: design.url(photo.file))
                     Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([design.url(photo.file)]) }
                 } else if design.copied { Button("Text einfügen") { design.pasteText(spot.page) } }

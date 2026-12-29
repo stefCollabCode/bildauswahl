@@ -35,7 +35,7 @@ import SwiftUI
         let copy = Task.detached(priority: .userInitiated) {
             var labels = [URL: Place]()
             if let places {
-                labels = try await places.places(photoCoordinates(photos)) { count, all in
+                labels = try await places.places(of: photos) { count, all in
                     DispatchQueue.main.async { self.done = count; self.total = all }
                 }
                 let found = photos.filter { labels[$0] != nil }.count

@@ -140,6 +140,7 @@ struct Workspace: View {
     @State private var komoot: KomootRun?
     @State private var deletingTour: Tour?
     @State private var asksPropose = false
+    @State private var noting: PhotoNoteRequest?
     @State private var asksPages = false
     @State private var notice: String?
     @State private var sourcePanel = false
@@ -492,6 +493,7 @@ struct Workspace: View {
             for folder in Set(((try? shelf.read(id))?.album ?? []).map { BookPhoto.url($0).deletingLastPathComponent() }) { try edits.prepare(folder) }
         } catch { library.error="Die Bearbeitungen einiger Fotos sind nicht lesbar. Im Fotobuch erscheinen diese Fotos unbearbeitet.\n\n"+error.localizedDescription }
         design.openTour=openTour
+        design.askNote={ noting=$0 }
         design.leaveField={ refocus() }
         design.open(id) { edits[$0] }
         refocus()
@@ -1007,6 +1009,7 @@ struct Workspace: View {
             if selection { Button("Änderungen in die ganze Auswahl einsetzen") { pasteEdits(library.picks) }.disabled(edits.clipboard==nil) }
             Button("Zurück zum Original") { store([u:PhotoEdit()]) }.disabled(!edits.isEdited(u))
             Divider()
+            Button("Ort und Datum festlegen …") { noting=PhotoNoteRequest(u,in:sectionItems) }
             Button("Aussortieren") { discard(u) }
         }
         Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([u]) }
@@ -1302,6 +1305,11 @@ struct Workspace: View {
             Button("Löschen",role:.destructive) { if design.id == book.id { design.close(keep:false) }; shelf.delete(book.id); refocus() }
             Button("Abbrechen",role:.cancel) {}
         } message:{ _ in Text("Die Gestaltung geht verloren. Deine Fotos bleiben erhalten.") }
+        .sheet(item:$noting,onDismiss:{focused=true}) { request in
+            PhotoNotePanel(request:request,saved:{ u in
+                PlaceNames.shared.renew(u); dates.renew(u); design.renewDate(u); search.renew()
+            },close:{ noting=nil })
+        }
         .sheet(isPresented:$newTour,onDismiss:{focused=true}) {
             NewTourPanel(create:{ name in newTour=false; if let id=tours.create(name) { openTour(id) } },close:{ newTour=false })
         }

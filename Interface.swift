@@ -62,7 +62,8 @@ struct PhotoFacts: Sendable {
         if let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
            let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
             let tiff = info[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
-            if let date = captureDate(info) { facts.rows.append(("Aufnahme", date.formatted(date: .abbreviated, time: .shortened))) }
+            if let date = PhotoNotes.shared[url]?.date ?? captureDate(info) { facts.rows.append(("Aufnahme", date.formatted(date: .abbreviated, time: .shortened))) }
+            if let place = PhotoNotes.shared[url]?.place { facts.rows.append(("Ort", place.text(country: true))) }
             if let camera = tiff?[kCGImagePropertyTIFFModel] as? String { facts.rows.append(("Kamera", camera)) }
             if let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int {
                 // Orientierung 5 bis 8: Das Bild ist gedreht gespeichert.
@@ -80,6 +81,7 @@ struct PhotoFacts: Sendable {
 struct PhotoFactsView: View {
     let url: URL
     @State private var facts = PhotoFacts()
+    @ObservedObject private var places = PlaceNames.shared
     var body: some View {
         VStack(spacing: 6) {
             ForEach(facts.rows, id: \.0) { row in
@@ -89,7 +91,7 @@ struct PhotoFactsView: View {
                     Text(row.1).multilineTextAlignment(.trailing).textSelection(.enabled)
                 }
             }
-        }.font(.callout).task(id: url) {
+        }.font(.callout).task(id: "\(places.round)|\(url.path)") {
             let url = url
             let value = await Loading.run(url) { PhotoFacts.read(url) }
             if !Task.isCancelled, let value { facts = value }

@@ -49,6 +49,8 @@ Mit „Ort ins Foto schreiben“ im Export-Fenster steht der Aufnahmeort unten r
 
 ## Suchen
 
+Fehlen einem Foto Ort oder Aufnahmedatum, klicke es mit der rechten Maustaste an und wähle „Ort und Datum festlegen …“. Das geht in der Fotoübersicht und im Fotobuch. Du tippst den Ort ein, wählst das Datum oder übernimmst beides vom Foto davor oder danach. Die Angaben gelten überall in der App: beim Sortieren, in der Suche, im Fotobuch und für den Ortsnamen beim Export. Die Fotodatei selbst bleibt unverändert.
+
 Das Suchfeld oben rechts filtert die Fotos des geöffneten Ordners nach Dateiname und Ort, zum Beispiel „Bergen“ oder „Norwegen“. Orte findet es nur, wenn die App sie schon einmal ermittelt hat, etwa mit dem Knopf „Orte“. Passt der Name eines anderen Ordners oder eines Fotobuchs, erscheint er darüber zum Anklicken. ⌘A wählt beim Suchen nur die gefundenen Fotos aus.
 
 ## Fotobuch gestalten

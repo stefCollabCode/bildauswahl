@@ -22,12 +22,13 @@ private func usable(_ lat: Double, _ lon: Double) -> CLLocationCoordinate2D? {
     let c = CLLocationCoordinate2D(latitude: lat, longitude: lon)
     return CLLocationCoordinate2DIsValid(c) && !(abs(lat) < 0.0001 && abs(lon) < 0.0001) ? c : nil
 }
-/// Der beim Import gemerkte Ort geht vor, weil er auch in der Fotos-App ergänzte Orte kennt.
-func photoCoordinates(_ photos: [URL]) -> [URL: CLLocationCoordinate2D] {
+/// Der beim Import gemerkte Ort geht vor, weil er auch in der Fotos-App ergänzte Orte kennt. Noch davor kommt ein selbst übernommener.
+func photoCoordinates(_ photos: [URL], notes: PhotoNotes? = .shared) -> [URL: CLLocationCoordinate2D] {
     var imported = [URL: [String: [Double]]]()
     var result = [URL: CLLocationCoordinate2D]()
     for photo in Set(photos) {
         if Task.isCancelled { break }
+        if let p = notes?[photo]?.spot, p.count == 2, let c = usable(p[0], p[1]) { result[photo] = c; continue }
         let folder = photo.deletingLastPathComponent()
         if imported[folder] == nil {
             imported[folder] = Dictionary((ImportIndex.load(folder)?.items.values.compactMap { i in i.place.map { (i.file, $0) } }) ?? [], uniquingKeysWith: { a, _ in a })
@@ -124,9 +125,20 @@ actor PlaceBook {
         progress(open.count, open.count)
         return spots.compactMapValues { known[Self.key(Self.cell($0))] }.filter { $0.value != Place() }
     }
-    /// Ort und Land, soweit schon bekannt. Fragt nicht im Internet nach.
-    func remembered(_ spots: [URL: CLLocationCoordinate2D]) -> [URL: String] {
-        spots.compactMapValues { known[Self.key(Self.cell($0))].map { $0.name + " " + $0.country } }
+    /// Orte von Fotos. Selbst festgelegte gehen vor und werden nicht abgefragt.
+    nonisolated func places(of photos: [URL], notes: PhotoNotes = .shared, progress: @Sendable (Int, Int) -> Void = { _, _ in }) async throws -> [URL: Place] {
+        var own = [URL: Place]()
+        for photo in photos { if let place = notes[photo]?.place { own[photo] = place } }
+        return try await places(photoCoordinates(photos.filter { own[$0] == nil }), progress: progress).merging(own) { _, new in new }
+    }
+    /// Orte, soweit schon bekannt. Fragt nicht im Internet nach.
+    func recall(_ spots: [URL: CLLocationCoordinate2D]) -> [URL: Place] {
+        spots.compactMapValues { known[Self.key(Self.cell($0))] }.filter { $0.value != Place() }
+    }
+    /// Der schon einmal gefundene Ort mit diesem Namen, wenn es nur einen gibt.
+    func known(_ name: String) -> Place? {
+        let found = Set(known.values.filter { $0.name.compare(name, options: .caseInsensitive) == .orderedSame })
+        return found.count == 1 ? found.first : nil
     }
     /// Nur der Ortsname ohne Land, für Start und Ziel einer Etappe.
     func name(_ spot: CLLocationCoordinate2D) async throws -> String {
@@ -231,6 +243,11 @@ struct ExportOptions: View {
     func drop(_ url: URL) { queue.removeAll { $0 == url } }
     /// Der Ort ist geklärt, auch wenn das Foto keinen hat.
     func knows(_ url: URL) -> Bool { done.contains(url) }
+    /// Fragt für ein Foto neu, nachdem sein Ort festgelegt wurde.
+    func renew(_ url: URL) {
+        for u in done.union([url]) where u.standardizedFileURL.path == url.standardizedFileURL.path { done.remove(u); names[u] = nil; places[u] = nil }
+        round += 1
+    }
     func reset() {
         worker?.cancel(); worker = nil
         names = [:]; places = [:]; done = []; queue = []; problem = false; round += 1
@@ -238,11 +255,14 @@ struct ExportOptions: View {
     private func work() async {
         // Zuletzt gezeigte Bilder zuerst, damit beim Blättern das sichtbare nicht warten muss.
         while let url = queue.last {
-            let spot = await Loading.run(url) { photoCoordinates([url])[url] }
+            let own = PhotoNotes.shared[url]?.place, asked = round
+            let spot = own != nil ? nil : await Loading.run(url) { photoCoordinates([url])[url] }
             if Task.isCancelled { return }
             do {
-                let place = try await book.places(spot.map { [url: $0] } ?? [:])[url]
+                let found = own == nil ? try await book.places(spot.map { [url: $0] } ?? [:])[url] : nil, place = own ?? found
                 if Task.isCancelled { return }
+                // Zwischendurch wurde ein Ort festgelegt: noch einmal ansehen.
+                if asked != round, PhotoNotes.shared[url]?.place != own { continue }
                 done.insert(url); drop(url)
                 // Auch ohne Ort melden, damit Buchseiten nicht weiter auf ihn warten.
                 places[url] = place

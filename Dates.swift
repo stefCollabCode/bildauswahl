@@ -3,15 +3,22 @@ import SwiftUI
 
 // Aufnahmedatum: lesen, nach Tagen gruppieren und Tage zur Auswahl hinzufügen.
 
-func captureDate(_ info: [CFString: Any]) -> Date? {
-    let exif = info[kCGImagePropertyExifDictionary] as? [CFString: Any]
-    guard let raw = (exif?[kCGImagePropertyExifDateTimeOriginal] ?? exif?[kCGImagePropertyExifDateTimeDigitized]) as? String else { return nil }
+/// Schreibweise der Aufnahmezeit in Fotodateien.
+let exifDates: DateFormatter = {
     let parser = DateFormatter()
     parser.locale = Locale(identifier: "en_US_POSIX")
     parser.dateFormat = "yyyy:MM:dd HH:mm:ss"
-    return parser.date(from: raw)
+    return parser
+}()
+func captureDate(_ info: [CFString: Any]) -> Date? {
+    let exif = info[kCGImagePropertyExifDictionary] as? [CFString: Any]
+    guard let raw = (exif?[kCGImagePropertyExifDateTimeOriginal] ?? exif?[kCGImagePropertyExifDateTimeDigitized]) as? String else { return nil }
+    return exifDates.date(from: raw)
 }
-func captureDate(_ url: URL) -> Date? {
+/// Das selbst festgelegte Datum geht vor.
+func captureDate(_ url: URL) -> Date? { PhotoNotes.shared[url]?.date ?? captureDate(file: url) }
+/// Nur was in der Datei steht.
+func captureDate(file url: URL) -> Date? {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
           let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
     return captureDate(info)
@@ -49,6 +56,11 @@ func captureDays(_ files: [URL], _ dates: [URL: Date], calendar: Calendar = .cur
     private var files: [URL]?
     private var worker: Task<Void, Never>?
 
+    /// Liest ein einzelnes Foto neu, nachdem sein Datum festgelegt wurde.
+    func renew(_ url: URL) {
+        guard let all = files, let known = all.first(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path }) else { return }
+        if loading { files = nil; load(all) } else { values[known] = captureDate(known) }
+    }
     func load(_ next: [URL]) {
         guard files != next else { return }
         worker?.cancel(); files = next; values = [:]; loading = true

@@ -25,6 +25,11 @@ import SwiftUI
         files = next; places = [:]; shown = [:]; worker?.cancel(); worker = nil
         refresh(); if active { learnPlaces() }
     }
+    /// Liest die Orte neu, nachdem einer festgelegt wurde.
+    func renew() {
+        places = [:]; shown = [:]; worker?.cancel(); worker = nil
+        refresh(); if active { learnPlaces() }
+    }
     /// Orte, die gerade auf den Fotos stehen.
     func see(_ names: [URL: String]) {
         guard names != shown, !names.isEmpty else { return }
@@ -43,11 +48,11 @@ import SwiftUI
         worker = Task {
             for start in stride(from: 0, to: all.count, by: 60) {
                 let part = Array(all[start..<min(all.count, start + 60)])
-                let spots = await Task.detached(priority: .utility) {
+                let (spots, own) = await Task.detached(priority: .utility) {
                     // Fotos, die nur in der Cloud liegen, müssten sonst alle geladen werden.
-                    photoCoordinates(part.filter { !Loading.isRemote($0) })
+                    (photoCoordinates(part.filter { !Loading.isRemote($0) }), Dictionary(uniqueKeysWithValues: part.compactMap { u in PhotoNotes.shared[u]?.place.map { (u, $0) } }))
                 }.value
-                let names = await book.remembered(spots)
+                let names = await book.recall(spots).merging(own) { _, new in new }.mapValues { $0.name + " " + $0.country }
                 if Task.isCancelled { return }
                 if !names.isEmpty { places.merge(names) { _, new in new }; refresh() }
             }

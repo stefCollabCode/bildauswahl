@@ -95,6 +95,7 @@ struct BookPhotos: View {
                 }
                 Button("Aus dem Fotobuch entfernen") { design.remove(name) }
                 Divider()
+                Button("Ort und Datum festlegen …") { design.note(name) }
                 PhotoMapMenu(url: design.url(name))
                 Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([design.url(name)]) }
             }
