@@ -95,7 +95,7 @@ struct BookMapView: View {
                     .contextMenu { if design.copied { Button("Text einfügen") { design.pasteText(sheet.id) } } }
                     .accessibilityElement().accessibilityLabel("Karte, " + map.stage.menuTitle)
                 let home = map.infoFrame.origin, at = drag ?? home, edge = StageInfoView.edge
-                StageInfoView(map: map, scale: scale)
+                if !map.bare { StageInfoView(map: map, scale: scale)
                     .overlay { if design.page == sheet.id { RoundedRectangle(cornerRadius: 1.8*scale).strokeBorder(Color.accentColor, lineWidth: drag == nil ? 1 : 2).padding(edge*scale) } }
                     .contentShape(Rectangle()).onHover { inside in (inside ? NSCursor.openHand : NSCursor.arrow).set() }
                     .onTapGesture { pick() }
@@ -104,7 +104,7 @@ struct BookMapView: View {
                     }.onEnded { _ in if let drag { design.moveInfo(sheet.id, drag) }; drag = nil })
                     .offset(x: (at.x - edge)*scale, y: (at.y - edge)*scale)
                     .help("Mit der Maus verschieben")
-                    .accessibilityElement().accessibilityLabel("Infofeld, " + map.stage.menuTitle)
+                    .accessibilityElement().accessibilityLabel("Infofeld, " + map.stage.menuTitle) }
             } else {
                 Color.gray.opacity(0.12).frame(width: wide, height: format.height*scale)
                 Label("Etappe fehlt", systemImage: "map").font(.callout).foregroundStyle(.secondary).frame(width: wide, height: format.height*scale).allowsHitTesting(false)
@@ -122,12 +122,15 @@ struct MapPanel: View {
     var body: some View {
         if let map = tours.map(sheet, design.book, design.format), let tour = tours.tour(of: map.stage.id) {
             Text(map.stage.menuTitle).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            Toggle("Infofeld anzeigen", isOn: Binding(get: { !map.bare }, set: { design.showInfo(sheet.id, $0) })).help("Das weiße Feld mit Strecke, Datum und Zahlen, nur auf dieser Karte")
+            if !map.bare {
             Text("Ziehe das Feld mit den Angaben an die gewünschte Stelle oder wähle eine Ecke:").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 corner(map, .topLeft, "arrow.up.left", "Oben links"); corner(map, .topRight, "arrow.up.right", "Oben rechts")
                 corner(map, .bottomLeft, "arrow.down.left", "Unten links"); corner(map, .bottomRight, "arrow.down.right", "Unten rechts")
                 Button("Automatisch") { design.moveInfo(sheet.id, nil) }.disabled(sheet.map?.spot == nil).help("Die Ecke, in der am wenigsten Strecke verdeckt ist")
             }.controlSize(.small)
+            }
             Divider()
             if map.stage.whole == nil { StageScale(stage: map.stage, common: tours.scale(design.book, design.format) ?? map.scale, format: design.format) { s in tours.change(stage: map.stage.id) { $0.scale = s } } }
             StylePicker(tour: tour) { s in tours.change(tour.id) { $0.style = s } }

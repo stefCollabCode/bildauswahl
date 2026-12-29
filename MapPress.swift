@@ -9,6 +9,8 @@ struct BookMap: Codable, Equatable, Sendable {
     var stage: UUID
     /// Linke obere Ecke des Infofelds; nil sucht den Platz selbst.
     var spot: CGPoint?
+    /// `true` zeigt die Karte ohne Infofeld. Sein Platz bleibt gemerkt.
+    var bare: Bool?
 }
 
 /// Alles, was zum Zeichnen einer Karte geladen sein muss.
@@ -18,8 +20,12 @@ struct StageMap: Equatable, Sendable {
     let stage: Stage, scale: Double, format: BookFormat
     var spot: CGPoint?
     var style = MapStyle.terrain
+    /// Karte ohne Infofeld.
+    var bare = false
+    /// Fläche, die das Infofeld verdeckt.
+    private var covered: [CGRect] { bare ? [] : [infoFrame] }
     /// Alles, wovon der Kartenhintergrund abhängt.
-    var key: String { "\(stage.id)|\(stage.start)|\(stage.goal)|\(scale)|\(format.id)|\(infoFrame)|\(style)|\(stage.whole.map { "\($0.stops)" } ?? "")" }
+    var key: String { "\(stage.id)|\(stage.start)|\(stage.goal)|\(scale)|\(format.id)|\(bare ? "ohne" : "\(infoFrame)")|\(style)|\(stage.whole.map { "\($0.stops)" } ?? "")" }
 
     // MARK: Lage
     /// Millimeter je Welteinheit.
@@ -120,7 +126,7 @@ struct StageMap: Equatable, Sendable {
 
     // MARK: Zeichnen
     /// `c` rechnet in Millimetern mit Ursprung oben links.
-    func draw(_ c: CGContext, _ data: MapData) { drawMap(c, data); drawInfo(c, at: infoFrame.origin) }
+    func draw(_ c: CGContext, _ data: MapData) { drawMap(c, data); if !bare { drawInfo(c, at: infoFrame.origin) } }
 
     func drawInfo(_ c: CGContext, at origin: CGPoint) {
         let box = CGRect(origin: origin, size: infoSize)
@@ -239,7 +245,7 @@ struct StageMap: Equatable, Sendable {
             var around = [CGPoint.zero]
             for r in [3.4, 5.0, 7.0] { for i in 0..<8 { let turn = Double(i)*Double.pi/4; around.append(CGPoint(x: cos(turn)*r, y: sin(turn)*r)) } }
             let frames = around.map { box(CGPoint(x: at.x + $0.x, y: at.y + $0.y)) }
-            let full: [CGRect] = boxes + marks + [infoFrame]
+            let full: [CGRect] = boxes + marks + covered
             func free(_ b: CGRect) -> Bool { let wide = b.insetBy(dx: -0.4, dy: -0.4); return area.contains(b) && !full.contains { $0.intersects(wide) } }
             let b: CGRect = frames.first(where: free) ?? frames[0]
             c.setFillColor(CGColor(gray: 1, alpha: 1)); c.addPath(CGPath(roundedRect: b.insetBy(dx: -0.4, dy: -0.4), cornerWidth: 2.6, cornerHeight: 2.6, transform: nil)); c.fillPath()
@@ -421,7 +427,7 @@ struct StageMap: Equatable, Sendable {
             }
         }
         all.sort { ($0.order, $0.text, $0.at.x) < ($1.order, $1.text, $1.at.x) }
-        var taken = marks + [infoFrame.insetBy(dx: -1.5, dy: -1.5)] + feet, ends = [CGRect](), seen = [String: [CGPoint]](), quiet = 0, waters = 0, set = [CGPoint]()
+        var taken = marks + covered.map { $0.insetBy(dx: -1.5, dy: -1.5) } + feet, ends = [CGRect](), seen = [String: [CGPoint]](), quiet = 0, waters = 0, set = [CGPoint]()
         let few = thinning
         func place(_ l: Label) {
             // Dieselbe Stelle steckt oft in zwei benachbarten Kacheln.

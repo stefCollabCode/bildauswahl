@@ -51,8 +51,7 @@ struct StageTable: Equatable, Sendable {
         let all = StageFacts(meters: stages.map(\.facts.meters).reduce(0, +), up: sum(\.up), down: sum(\.down), seconds: sum(\.seconds))
         var result = [Column]()
         if list.shows(.date), stages.contains(where: { $0.date != nil }) {
-            let days = stages.compactMap(\.date)
-            result.append(Column(title: "Datum", cells: stages.map { StageMap.span($0.date, nil) ?? "–" }, total: StageMap.span(days.min(), days.max()) ?? "", right: false, wide: false))
+            result.append(Column(title: "Datum", cells: stages.map { StageMap.span($0.date, nil) ?? "–" }, total: "", right: false, wide: false))
         }
         result.append(Column(title: "Strecke", cells: stages.map(\.title), total: "", right: false, wide: true))
         if list.shows(.km) { result.append(Column(title: "km", cells: stages.map { Self.km($0.facts.meters) }, total: Self.km(all.meters), right: true, wide: false)) }
@@ -146,8 +145,8 @@ struct StageTable: Equatable, Sendable {
             y += p.row; if n < stages.count - 1 { rule(y, 0.12, 0.8) }
         }
         rule(y, 0.35, 0.3)
-        // Die Summe. Steht vorn ein Zeitraum, rückt „Gesamt“ in die Spalte der Strecke.
-        for (i, column) in p.columns.enumerated() { cell(i, column.wide ? "Gesamt" : column.total, bold, Self.ink, base(y, p.row, bold)) }
+        // Die Summe, nur unter den Zahlen.
+        for (i, column) in p.columns.enumerated() { cell(i, column.total, bold, Self.ink, base(y, p.row, bold)) }
     }
 }
 

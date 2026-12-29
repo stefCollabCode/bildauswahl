@@ -520,6 +520,7 @@ import SwiftUI
     }
     /// Verschiebt das Infofeld; nil sucht den Platz wieder selbst.
     func moveInfo(_ page: UUID, _ spot: CGPoint?) { edit(page) { $0.map?.spot = spot } }
+    func showInfo(_ page: UUID, _ on: Bool) { edit(page) { $0.map?.bare = on ? nil : true } }
     func deletePage() {
         guard let i = book.pages.firstIndex(where: { $0.id == page }) else { return }
         change { $0.pages.remove(at: i) }
