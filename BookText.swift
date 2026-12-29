@@ -231,6 +231,7 @@ struct TextPanel: View {
     var body: some View {
         HStack {
             Text("Text").font(.headline); Spacer()
+            Button { design.addText() } label: { Image(systemName: "plus") }.help("Weiterer Text auf dieser Seite").accessibilityLabel("Weiterer Text auf dieser Seite")
             Button { design.copyText(page, text.id) } label: { Image(systemName: "plus.square.on.square") }.help("Text duplizieren").accessibilityLabel("Text duplizieren")
             Button { design.deleteText(page, text.id) } label: { Image(systemName: "trash") }.help("Text löschen").accessibilityLabel("Text löschen")
         }

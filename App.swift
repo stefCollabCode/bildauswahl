@@ -643,8 +643,6 @@ struct Workspace: View {
             Button { design.undo() } label:{ Label("Rückgängig",systemImage:"arrow.uturn.backward") }.disabled(design.past.isEmpty).help("Letzte Änderung am Buch zurücknehmen")
             Button { if design.book.pages.isEmpty { design.propose() } else { asksPropose=true } } label:{ Label("Neuer Vorschlag",systemImage:"wand.and.stars") }.disabled(design.loading || design.picks.isEmpty).help("Alle Fotos dieses Buchs neu verteilen. Mit Rückgängig kommst du zurück.")
             mapMenu
-            Button { design.addText() } label:{ Label("Text",systemImage:"textformat").labelStyle(.titleAndIcon) }
-                .disabled(!design.canAddText).help(design.page == BookCover.id ? "Titel und Untertitel des Covers schreibst du rechts unter „Layout“." : "Einen Text auf die gewählte Seite schreiben")
             Toggle(isOn:Binding(get:{ design.book.captions },set:{ design.setCaptions($0) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
                 .disabled(design.loading).help("Ortsnamen zu den Fotos schreiben. Dafür gehen die Koordinaten der Fotos an Apple.")
         }
