@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Benennt einen Fotoordner auf der Festplatte um und zieht alles mit, was sich die App zu seinem Pfad gemerkt hat:
+/// Benennt einen Fotoordner auf der Festplatte um oder verschiebt ihn und zieht alles mit, was sich die App zu seinem Pfad gemerkt hat:
 /// Auswahl, Bearbeitungen, Bewertungen und die Fotos in den Fotobüchern.
 @MainActor enum FolderRename {
     /// Neuer Pfad, falls `path` der umbenannte Ordner ist oder darin liegt.
@@ -14,17 +14,31 @@ import SwiftUI
         guard fm.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue else { return "Der Ordner ist gerade nicht erreichbar." }
         let fixed = ["", "Pictures", "Downloads", "Documents", "Desktop", "Movies", "Music", "Public", "Library", "Applications"].map { $0.isEmpty ? home.path : home.appendingPathComponent($0).path }
         let parent = folder.standardizedFileURL.deletingLastPathComponent().path
-        if fixed.contains(path) || ["/", "/Volumes", "/Users"].contains(parent) { return "Diesen Ordner braucht macOS unter seinem jetzigen Namen." }
+        if fixed.contains(path) || ["/", "/Volumes", "/Users"].contains(parent) { return "Diesen Ordner braucht macOS unter seinem jetzigen Namen und an seinem Platz." }
         return nil
     }
-    static func run(_ folder: URL, to name: String, sources: Sources, shelf: BookShelf, edits: EditStore, notes: PhotoNotes = .shared, defaults: UserDefaults = .standard) throws -> URL {
-        let fm = FileManager.default, source = folder.standardizedFileURL, old = source.path, parent = source.deletingLastPathComponent()
-        if name == source.lastPathComponent { return source }
+    /// Legt den Ordner mit gleichem Namen an eine andere Stelle.
+    static func move(_ folder: URL, into place: URL, sources: Sources, shelf: BookShelf, edits: EditStore, notes: PhotoNotes = .shared, defaults: UserDefaults = .standard) throws -> URL {
+        let source = folder.standardizedFileURL, parent = place.standardizedFileURL, shown = sources.name(source.path)
+        if let reason = obstacle(source) { throw ReviewError(reason) }
+        guard parent.path != source.deletingLastPathComponent().path else { throw ReviewError("Der Ordner liegt schon dort.") }
+        guard moved(parent.path, source.path, source.path) == nil else { throw ReviewError("Ein Ordner kann nicht in sich selbst liegen. Wähle eine andere Stelle.") }
+        // Auf einen anderen Datenträger müsste macOS kopieren und danach löschen. Bricht das ab, wären die Fotos verteilt.
+        func volume(_ url: URL) -> NSObject? { (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject }
+        guard let a = volume(source), let b = volume(parent), a.isEqual(b) else { throw ReviewError("Verschieben geht nur innerhalb desselben Datenträgers, nicht auf eine andere Festplatte.") }
+        let target = try run(source, to: source.lastPathComponent, into: parent, sources: sources, shelf: shelf, edits: edits, notes: notes, defaults: defaults)
+        // Ein eigener Name in der App gilt weiter.
+        sources.rename(target.path, shown)
+        return target
+    }
+    static func run(_ folder: URL, to name: String, into place: URL? = nil, sources: Sources, shelf: BookShelf, edits: EditStore, notes: PhotoNotes = .shared, defaults: UserDefaults = .standard) throws -> URL {
+        let fm = FileManager.default, source = folder.standardizedFileURL, old = source.path, home = source.deletingLastPathComponent(), parent = place?.standardizedFileURL ?? home, stays = parent.path == home.path
+        if stays, name == source.lastPathComponent { return source }
         if let reason = obstacle(source) { throw ReviewError(reason) }
         guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains(":") else { throw ReviewError("Der Name darf nicht leer sein, nicht mit einem Punkt beginnen und weder / noch : enthalten.") }
         let wanted = parent.appendingPathComponent(name, isDirectory: true)
         // Nur die Groß- und Kleinschreibung zu ändern ist erlaubt, obwohl der Name dann schon „vorhanden“ ist.
-        if fm.fileExists(atPath: wanted.path), name.lowercased() != source.lastPathComponent.lowercased() { throw ReviewError("Daneben gibt es schon etwas mit dem Namen „\(name)“.") }
+        if fm.fileExists(atPath: wanted.path), !stays || name.lowercased() != source.lastPathComponent.lowercased() { throw ReviewError(stays ? "Daneben gibt es schon etwas mit dem Namen „\(name)“." : "Dort gibt es schon etwas mit dem Namen „\(name)“.") }
         let books = try shelf.contents()
         let known = Set([old] + sources.paths + books.flatMap { $0.1.album.map { BookPhoto.url($0).deletingLastPathComponent().standardizedFileURL.path } }).filter { moved($0, old, old) != nil }
 
@@ -44,7 +58,7 @@ import SwiftUI
         } catch {
             try? fm.moveItem(at: target, to: source)
             for (id, book) in books { try? shelf.write(id, book) }
-            throw ReviewError("Der Ordner heißt weiter wie bisher, weil sich nicht alle Angaben übernehmen ließen.\n\n" + error.localizedDescription)
+            throw ReviewError((stays ? "Der Ordner heißt weiter wie bisher" : "Der Ordner liegt weiter an seinem alten Platz") + ", weil sich nicht alle Angaben übernehmen ließen.\n\n" + error.localizedDescription)
         }
         let stored = defaults.dictionaryRepresentation()
         for path in known {

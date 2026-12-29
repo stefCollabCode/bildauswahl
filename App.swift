@@ -563,13 +563,27 @@ struct Workspace: View {
     /// Liefert eine Fehlermeldung oder nil.
     func renameFolder(_ path:String,_ name:String,inFinder:Bool) -> String? {
         guard inFinder else { sources.rename(path,name); return nil }
+        return relocateFolder(path) { let target=try FolderRename.run($0,to:name,sources:sources,shelf:shelf,edits:edits); sources.rename(target.path,""); return target }
+    }
+    /// Fragt nach dem neuen Platz und verschiebt den Fotoordner samt allem, was die App dazu weiß.
+    func moveFolder(_ path:String) {
+        let folder=URL(fileURLWithPath:path,isDirectory:true), name=folder.lastPathComponent, panel=NSOpenPanel()
+        panel.canChooseFiles=false; panel.canChooseDirectories=true; panel.canCreateDirectories=true
+        panel.title="Ordner verschieben"; panel.prompt="Hierher verschieben"
+        panel.message="Wohin soll der Ordner „\(name)“? Auswahl, Bearbeitungen und Fotobücher bleiben verbunden."
+        panel.directoryURL=FileManager.default.urls(for:.picturesDirectory,in:.userDomainMask).first
+        guard panel.runModal() == .OK, let place=panel.url else { refocus(); return }
+        if let problem=relocateFolder(path,{ try FolderRename.move($0,into:place,sources:sources,shelf:shelf,edits:edits) }) { library.error=problem }
+        else { notice="„\(name)“ liegt jetzt in „\(FileManager.default.displayName(atPath:place.path))“" }
+        refocus()
+    }
+    private func relocateFolder(_ path:String,_ work:(URL) throws -> URL) -> String? {
         guard !exporter.running, !reviews.running else { return "Warte bitte, bis Export oder Bewertung fertig ist." }
         let current=library.folder?.standardizedFileURL.path
         // Vorher sichern, damit das offene Buch mit umzieht.
         design.close()
         do {
-            let target=try FolderRename.run(URL(fileURLWithPath:path,isDirectory:true),to:name,sources:sources,shelf:shelf,edits:edits)
-            sources.rename(target.path,"")
+            let target=try work(URL(fileURLWithPath:path,isDirectory:true))
             if let current, let next=FolderRename.moved(current,path,target.path) { openFolder(URL(fileURLWithPath:next,isDirectory:true)) }
             return nil
         } catch { return error.localizedDescription }
@@ -767,6 +781,7 @@ struct Workspace: View {
                         .help(path)
                         .contextMenu {
                             Button("Umbenennen …") { renaming = .folder(path) }
+                            Button("Ordner verschieben …") { RunLoop.main.perform { MainActor.assumeIsolated { moveFolder(path) } } }.disabled(FolderRename.obstacle(url) != nil)
                             Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                             Divider()
                             Button("Aus der Liste entfernen") { sources.remove(path) }
