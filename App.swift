@@ -116,7 +116,7 @@ struct Workspace: View {
     @State private var pending: Provider?
     @State private var scope="Auswahl"
     @State private var requested = [URL]()
-    private var confirming: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || deleting != nil || variantPanel || photosPanel || datePanel || editor.active || design.active || tour != nil || newTour || komoot != nil }
+    private var confirming: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || cleanup != nil || deleting != nil || variantPanel || photosPanel || datePanel || editor.active || design.active || tour != nil || newTour || komoot != nil }
     @State private var variants=[URL]()
     @State private var variantPanel=false
     @State private var photosPanel=false
@@ -128,6 +128,7 @@ struct Workspace: View {
         var id: String { switch self { case .folder(let path): return path; case .book(let id), .tour(let id): return id.uuidString } }
     }
     @State private var renaming: Renaming?
+    @State private var cleanup: FolderCleanup?
     @State private var newBook: NewBook?
     @State private var deleting: BookShelf.Info?
     // MARK: Karten
@@ -577,6 +578,24 @@ struct Workspace: View {
         else { notice="„\(name)“ liegt jetzt in „\(FileManager.default.displayName(atPath:place.path))“" }
         refocus()
     }
+    /// Zeigt die Fotos des Ordners, die in keinem Fotobuch stehen.
+    func askCleanup(_ path:String) {
+        guard !exporter.running, !reviews.running else { library.error="Warte bitte, bis Export oder Bewertung fertig ist."; return }
+        // Der letzte Stand des offenen Buchs muss gespeichert sein, bevor gezählt wird.
+        let open=design.id.map { ($0,design.book) }
+        design.close()
+        if let (id,book)=open, (try? shelf.read(id)) != book { library.error="Das offene Fotobuch ließ sich nicht speichern. Deshalb wird nichts gelöscht."; return }
+        do { cleanup=try FolderCleanup.find(URL(fileURLWithPath:path,isDirectory:true),shelf:shelf,edits:edits) } catch { library.error=error.localizedDescription }
+    }
+    func runCleanup(_ plan:FolderCleanup,_ chosen:Set<URL>) {
+        cleanup=nil
+        do {
+            let result=try FolderCleanup.run(chosen,in:plan.folder,shelf:shelf,edits:edits)
+            if result.gone>0 { notice=result.gone == 1 ? "1 Foto liegt jetzt im Papierkorb" : "\(result.gone) Fotos liegen jetzt im Papierkorb" }
+            if let reason=result.failed { library.error="Nicht alle Fotos konnten in den Papierkorb gelegt werden.\n\n"+reason }
+        } catch { library.error=error.localizedDescription }
+        if library.folder?.standardizedFileURL.path == plan.folder.standardizedFileURL.path { openFolder(plan.folder) }
+    }
     private func relocateFolder(_ path:String,_ work:(URL) throws -> URL) -> String? {
         guard !exporter.running, !reviews.running else { return "Warte bitte, bis Export oder Bewertung fertig ist." }
         let current=library.folder?.standardizedFileURL.path
@@ -784,6 +803,7 @@ struct Workspace: View {
                             Button("Ordner verschieben …") { RunLoop.main.perform { MainActor.assumeIsolated { moveFolder(path) } } }.disabled(FolderRename.obstacle(url) != nil)
                             Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                             Divider()
+                            Button("Nicht verwendete Fotos löschen …") { askCleanup(path) }
                             Button("Aus der Liste entfernen") { sources.remove(path) }
                         }
                 }
@@ -1311,6 +1331,9 @@ struct Workspace: View {
             if let next { DispatchQueue.main.async { if next == .folder { choose() } else { photosPanel=true } } }
         }) {
             NewPhotosPanel(choose:{ source,name in photoSource=source; photoName=name; sourcePanel=false },close:{ photoName=""; sourcePanel=false })
+        }
+        .sheet(item:$cleanup,onDismiss:{focused=true}) { plan in
+            FolderCleanupPanel(plan:plan,delete:{ runCleanup(plan,$0) },close:{ cleanup=nil })
         }
         .sheet(item:$renaming,onDismiss:{focused=true}) { target in
             switch target {

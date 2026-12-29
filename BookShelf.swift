@@ -63,6 +63,13 @@ import SwiftUI
         attempt { try trash(file(id)); books.removeAll { $0.id == id } }
     }
 
+    /// Buchdateien, die sich nicht lesen lassen.
+    func unreadable() throws -> [String] {
+        guard FileManager.default.fileExists(atPath: root.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: root.path).filter { name in
+            name.hasSuffix(".json") && UUID(uuidString: String(name.dropLast(5))).map { (try? read($0)) == nil } ?? false
+        }
+    }
     /// Alle Bücher im Ganzen. Wirft, wenn eines nicht lesbar ist.
     func contents() throws -> [(UUID, BookLayout)] { try books.map { ($0.id, try read($0.id)) } }
     /// Passt die Pfade der Fotos an, nachdem ihr Ordner umbenannt wurde.
