@@ -18,6 +18,8 @@ import SwiftUI
     @Published var typing = false
     /// Zählt Klicks auf Texte, damit auch ein schon markierter Text wieder seine Einstellungen zeigt.
     @Published var asks = 0
+    /// Zoomt die Seiten beim Bearbeiten um einen Faktor, nil zeigt eine Doppelseite ganz. Gesetzt, solange Seiten zu sehen sind.
+    var magnify: ((Double?) -> Void)?
     /// Gibt die Tasten nach dem Schreiben an das Buch zurück.
     var leaveField: () -> Void = {}
     /// Der nächste Klick auf ein Bild tauscht es mit diesem.
@@ -496,12 +498,11 @@ struct CroppedPhoto: View {
     @ObservedObject private var edits = EditStore.shared
     @State private var bitmap: CGImage?
     @State private var failed = false
-    @Environment(\.bookPlain) private var plain
     @Environment(\.bookCoarse) private var coarse
     var body: some View {
         let full = CGSize(width: size.width/crop.width, height: size.height/crop.height), long = max(full.width, full.height)/coarse
-        // Vergrößert in der Vorschau braucht es mehr Bildpunkte, sonst wird das Foto unscharf.
-        let pixels = plain && long > 1300 ? 3600 : long > 420 ? 1600 : 800
+        // Vergrößert braucht es mehr Bildpunkte, sonst wird das Foto unscharf.
+        let pixels = long > 1300 ? 3600 : long > 420 ? 1600 : 800
         ZStack(alignment: .topLeading) {
             Color.gray.opacity(0.25)
             if let bitmap {
@@ -614,7 +615,10 @@ final class SlotFrames {
 struct BookDesignView: View {
     @ObservedObject var design: BookDesign
     let width: Double
+    /// Ändert die Seitenbreite beim Zoomen.
+    var resize: (Double) -> Void = { _ in }
     @State private var slots = SlotFrames()
+    @State private var zoom = BookZoom()
     @State private var dragged: String?
     @State private var point = CGPoint.zero
     @State private var target: BookDesign.Spot?
@@ -658,23 +662,62 @@ struct BookDesignView: View {
         } actions: { if !design.picks.isEmpty { Button("Vorschlag erstellen") { design.propose() } } }
     }
     private var pages: some View {
-        ScrollViewReader { reader in
-            ScrollView {
+        GeometryReader { room in ScrollViewReader { reader in
+            let need = width*2 + 2 + 2*BookZoom.edge, wide = need > room.size.width
+            ScrollView(wide ? [.vertical, .horizontal] : .vertical) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: width*2 + 2), spacing: 28)], spacing: 26) {
-                    if let shape = design.shape { cover(shape).id(-1) }
+                    if let shape = design.shape { cover(shape).background { place(BookCover.id) }.id(-1) }
                     ForEach(Array(design.spreads.enumerated()), id: \.offset) { n, pair in
                         HStack(alignment: .top, spacing: 1) {
                             ForEach(0..<2, id: \.self) { side in sheet(pair[side], number: n*2 + side) }
                         }.id(n)
                     }
-                }.padding(24)
+                }.padding(BookZoom.edge).frame(width: max(need, room.size.width)).background { BookZoomPad(zoom: zoom) }
             }.background(Color(nsColor: .underPageBackgroundColor))
             .background { GeometryReader { geo in
                 let area = geo.frame(in: .named("book"))
-                Color.clear.onAppear { slots.visible = area }.onChange(of: area) { _, now in slots.visible = now }
+                Color.clear.onAppear { slots.visible = area; zoom.visible = area }.onChange(of: area) { _, now in slots.visible = now; zoom.visible = now }
             } }
-            .onAppear { if let i = design.book.pages.firstIndex(where: { $0.id == design.page }), i > 0 { DispatchQueue.main.async { reader.scrollTo((i + 1)/2) } } }
-            .onChange(of: design.page) { _, id in if id == BookCover.id { reader.scrollTo(-1) } else if let i = design.book.pages.firstIndex(where: { $0.id == id }) { reader.scrollTo((i + 1)/2) } }
+            .onAppear {
+                zoom.width = width; zoom.resize = resize; design.magnify = magnify
+                if design.page != nil, design.page != design.book.pages.first?.id, let id = design.page { DispatchQueue.main.async { show(id, reader) } }
+            }
+            .onDisappear { design.magnify = nil }
+            .onChange(of: width) { _, now in zoom.width = now }
+            .onChange(of: design.page) { _, id in
+                guard let id else { return }
+                // Vergrößert soll ein Klick auf eine sichtbare Seite nichts verrutschen lassen.
+                if let r = zoom.pages[id], r.intersects(zoom.visible), r.height > zoom.visible.height*0.8 || wide { return }
+                show(id, reader)
+            }
+        } }
+    }
+    private func show(_ id: UUID, _ reader: ScrollViewProxy) {
+        zoom.release()
+        if id == BookCover.id { reader.scrollTo(-1); return }
+        guard let i = design.book.pages.firstIndex(where: { $0.id == id }) else { return }
+        reader.scrollTo((i + 1)/2)
+        // Passt die Doppelseite nicht ins Fenster, kommt noch die richtige Hälfte ins Bild.
+        DispatchQueue.main.async { if width*2 + 2 + 2*BookZoom.edge > zoom.visible.width { reader.scrollTo(id) } }
+    }
+    /// Zoom über Tasten und Schieber. Die gewählte Seite bleibt an ihrem Platz, ohne Auswahl die Mitte. nil zeigt eine Doppelseite ganz.
+    private func magnify(_ factor: Double?) {
+        let area = zoom.visible, middle = CGPoint(x: area.midX, y: area.midY), chosen = design.page.flatMap { zoom.pages[$0] }.map { $0.intersection(area) }.flatMap { $0.isEmpty ? nil : $0 }
+        if let factor {
+            let text = design.text.flatMap { slots.texts[$0] }.map { $0.intersection(area) }.flatMap { $0.isEmpty ? nil : $0 }
+            zoom.scale(factor, at: (text ?? chosen).map { CGPoint(x: $0.midX, y: $0.midY) } ?? middle); return
+        }
+        let trim = design.format.trim, near = zoom.pages.filter { $0.value.intersects(area) }.min { hypot($0.value.midX - middle.x, $0.value.midY - middle.y) < hypot($1.value.midX - middle.x, $1.value.midY - middle.y) }?.key
+        guard let page = (chosen == nil ? nil : design.page) ?? near ?? design.page ?? design.book.pages.first?.id else { return }
+        // Gerade Seiten liegen links, die Mitte der Doppelseite ist also ihr rechter Rand.
+        let left = design.book.pages.firstIndex { $0.id == page }.map { $0 % 2 == 1 } ?? false
+        zoom.center(page, u: page == BookCover.id ? 0.5 : left ? 1 : 0, v: 0.5, width: BookZoom.fit(area.size, ratio: trim.width/trim.height))
+    }
+    /// Meldet, wo eine Seite gerade liegt.
+    private func place(_ id: UUID) -> some View {
+        GeometryReader { geo in
+            let frame = geo.frame(in: .named("book"))
+            Color.clear.onAppear { zoom.moved(id, frame) }.onDisappear { zoom.pages[id] = nil }.onChange(of: frame) { _, now in zoom.moved(id, now) }
         }
     }
     /// Dieselbe Bewegung auf Seiten und Cover: ein Foto auf ein anderes Feld ziehen.
@@ -715,9 +758,10 @@ struct BookDesignView: View {
                 BookPageView(design: design, sheet: page, width: width, frames: slots)
                     .overlay { if design.page == page.id { Rectangle().strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5).allowsHitTesting(false) } }
                     .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                    .background { place(page.id) }
                     .simultaneousGesture(move(page.id))
                 Text("\(number)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
-            }
+            }.id(page.id)
         } else { Color.clear.frame(width: width, height: 1) }
     }
     private func spot(_ p: CGPoint, _ page: UUID) -> BookDesign.Spot? {

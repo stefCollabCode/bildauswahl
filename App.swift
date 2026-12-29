@@ -570,6 +570,16 @@ struct Workspace: View {
         } catch { return error.localizedDescription }
     }
     func designKey(_ key:KeyPress)->KeyPress.Result {
+        // Zoom beim Bearbeiten, mit und ohne ⌘. Beim Schreiben gelten nur die Tasten mit ⌘.
+        let command=key.modifiers.intersection([.command,.control,.option]) == .command
+        if design.leaf == nil, let zoom=design.magnify, command || (key.modifiers.intersection([.command,.control,.option]).isEmpty && !(NSApp.keyWindow?.firstResponder is NSText)) {
+            switch key.characters {
+            case "+": later { zoom(1.25) };return .handled
+            case "-": later { zoom(0.8) };return .handled
+            case "0": later { zoom(nil) };return .handled
+            default: break
+            }
+        }
         guard key.modifiers.intersection([.command,.control,.option]).isEmpty else { return .ignored }
         if design.leaf != nil {
             switch key.key {
@@ -636,7 +646,8 @@ struct Workspace: View {
             Button { show(.picks) } label:{ Label("Fotobuch schließen",systemImage:"chevron.left") }.help("Zurück zu den Fotos. Das Buch ist gespeichert.")
         }
         ToolbarItemGroup(placement:.primaryAction) {
-            Slider(value:$bookPageWidth,in:110...620) { Text("Seitengröße") }.labelsHidden().frame(width:110).help("Seiten größer oder kleiner anzeigen")
+            Slider(value:Binding(get:{ log(BookZoom.keep(bookPageWidth)) },set:{ v in if let zoom=design.magnify { zoom(exp(v)/bookPageWidth) } else { bookPageWidth=exp(v) } }),in:log(BookZoom.least)...log(BookZoom.most)) { Text("Seitengröße") }
+                .labelsHidden().frame(width:110).help("Seiten vergrößern oder verkleinern (+ und −, 0 zeigt eine Doppelseite ganz)")
             Button { asksPages=true } label:{ Label(design.book.pages.isEmpty ? "Seitenzahl" : design.book.pages.count == 1 ? "1 Seite" : "\(design.book.pages.count) Seiten",systemImage:"book.pages").labelStyle(.titleAndIcon) }
                 .disabled(design.loading).help("Anzahl der Seiten festlegen")
                 .popover(isPresented:$asksPages,arrowEdge:.bottom) { PageCountPanel(design:design,close:{ asksPages=false; refocus() }) }
@@ -1203,7 +1214,7 @@ struct Workspace: View {
                 grid.opacity(detail==nil ? 1 : 0).allowsHitTesting(detail==nil).accessibilityHidden(detail != nil)
                 if let u=detail { viewer(u).background(Color(nsColor:.windowBackgroundColor)) }
                 if editor.active { EditorView(session:editor).background(Color(nsColor:.windowBackgroundColor)) }
-                if design.active, design.leaf == nil { BookDesignView(design:design,width:bookPageWidth).background(Color(nsColor:.windowBackgroundColor)) }
+                if design.active, design.leaf == nil { BookDesignView(design:design,width:bookPageWidth,resize:{ bookPageWidth=$0 }).background(Color(nsColor:.windowBackgroundColor)) }
                 if design.leaf != nil { BookPreview(design:design).background(Color(nsColor:.windowBackgroundColor)) }
                 if let tour {
                     TourView(shelf:tours,id:tour,books:shelf.books,insert:addMaps,komoot:{ komoot=KomootRun(into:tour) }).id(tour).background(Color(nsColor:.windowBackgroundColor))

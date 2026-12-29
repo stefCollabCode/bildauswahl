@@ -59,6 +59,8 @@ Jedes Foto steht nur einmal im Buch. Ziehst du eins an eine andere Stelle, tausc
 
 Ganz oben gestaltest du das Cover: ein Foto vorne, ein Foto über das ganze Cover, ein Foto mit Rand oder nur einen Titel, dazu Untertitel, Schriftart, Schriftgröße, Rückseite, Farbe und Buchrücken. Die Breite des Buchrückens richtet sich nach der Seitenzahl (Maße von myposter für das Hardcover mit Standardpapier).
 
+Zum Vergrößern beim Bearbeiten spreizt du zwei Finger auf dem Trackpad, hältst ⌘ beim Scrollen oder nimmst + und − auf der Tastatur oder den Schieber oben. Die Stelle unter dem Mauszeiger bleibt dabei stehen. Mit 0 passt eine Doppelseite genau ins Fenster. Ist sie größer als das Fenster, verschiebst du sie mit zwei Fingern in alle Richtungen.
+
 Klickst du auf eine Seite, wählst du rechts ihr Layout. Die Bildchen zeigen genau, wie die Fotos dieser Seite liegen werden. Bei den hellgrauen bleiben die Fotos ganz, bei den dunkelgrauen füllen sie ihr Feld und werden dafür angeschnitten.
 
 Mit „Orte“ steht der Aufnahmeort in Schriftgröße 10 unter jedem Foto, bei randlosen Fotos unten rechts darin. Schriftart und Schriftgröße (7 bis 14 Punkt) wählst du für das ganze Buch im Reiter „Text“, wenn dort kein Text markiert ist. Sind alle Fotos einer Seite am selben Ort, steht er nur einmal unten rechts auf der Seite. Das Land lässt die App im Buch weg. Brauchst du es bei einem Foto, klicke es an und setze rechts das Häkchen „Land zum Ort schreiben“. Ein gelbes Dreieck warnt vor Fotos, die für ihre Größe zu wenig Bildpunkte haben.
