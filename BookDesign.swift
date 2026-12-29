@@ -316,6 +316,10 @@ import SwiftUI
     /// Seitenzahl für später vormerken, solange noch keine Fotos im Buch sind.
     func want(_ count: Int?) { change { $0.wanted = count } }
     func setCaptions(_ on: Bool) { change { $0.captions = on } }
+    /// Schrift aller Ortsnamen im Buch.
+    func setLettering(_ body: (inout BookLettering) -> Void) {
+        change { b in var next = b.lettering ?? BookLettering(); body(&next); b.lettering = next == BookLettering() ? nil : next }
+    }
     /// Schreibt bei einem Foto zum Ort auch das Land dazu.
     func setCountry(_ file: String, _ on: Bool) { change { $0.countries = ($0.countries ?? []).filter { $0 != file } + (on ? [file] : []) } }
     func showsCountry(_ file: String) -> Bool { book.countries?.contains(file) ?? false }
@@ -514,19 +518,20 @@ struct CroppedPhoto: View {
     }
 }
 
-/// Ortsname in der Größe, in der er gedruckt wird.
+/// Ortsname, gezeichnet wie im Druck.
 private struct BookCaption: View {
-    let url: URL, slot: CGRect, inside: Bool, format: BookFormat, scale: Double
+    let url: URL, slot: CGRect, inside: Bool, format: BookFormat, scale: Double, lettering: BookLettering
     /// Auch ohne sichtbaren Text fragt die Ansicht nach dem Ort, sonst ließe sich nicht erkennen, ob alle gleich sind.
     let text: String?
     @ObservedObject private var places = PlaceNames.shared
     var body: some View {
-        let size = BookPrint.points*25.4/72*scale, corner = BookPrint.corner(slot, format)
-        let right = inside ? corner.x : slot.maxX, bottom = inside ? corner.y + 1 : slot.maxY + BookTemplate.caption - 0.8, wide = max(1, slot.width - (inside ? 10 : 0))
-        Text(text ?? "").font(.system(size: size, weight: inside ? .medium : .regular)).lineLimit(1)
-            .foregroundStyle(inside ? .white : Color(white: 0.25)).shadow(color: .black.opacity(inside ? 0.85 : 0), radius: size*0.18)
-            .frame(width: wide*scale, height: 6*scale, alignment: .bottomTrailing)
-            .offset(x: (right - wide)*scale, y: (bottom - 6)*scale).allowsHitTesting(false)
+        Canvas { context, size in
+            guard let text else { return }
+            context.withCGContext { c in
+                c.translateBy(x: 0, y: size.height); c.scaleBy(x: scale, y: -scale)
+                lettering.draw(c, text, slot, inside: inside, format, height: format.height)
+            }
+        }.frame(width: format.width*scale, height: format.height*scale).allowsHitTesting(false).accessibilityLabel(text ?? "").accessibilityHidden(text == nil)
             .task(id: "\(places.round)|\(url.path)") { places.want(url) }.onDisappear { places.drop(url) }
     }
 }
@@ -552,7 +557,7 @@ struct BookPageView: View {
                     } } }
                     .offset(x: slot.minX*scale, y: slot.minY*scale)
                 if design.book.captions, i < sheet.photos.count, let photo = sheet.photos[i] {
-                    BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.layout.style == .bleed, format: format, scale: scale, text: named[i])
+                    BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.layout.style == .bleed, format: format, scale: scale, lettering: design.book.lettering ?? BookLettering(), text: named[i])
                 }
             }
             ForEach(sheet.words) { BookTextView(design: design, page: sheet.id, text: $0, scale: scale, frames: frames) }

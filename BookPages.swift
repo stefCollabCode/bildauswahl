@@ -219,6 +219,8 @@ struct BookLayout: Codable, Equatable, Sendable {
     var cover: BookCover?
     /// Fotos, bei denen zum Ort auch das Land steht.
     var countries: [String]?
+    /// Schrift der Ortsnamen; nil heißt Grundschrift in 10 Punkt.
+    var lettering: BookLettering?
     /// Gewünschte Seitenzahl für den Vorschlag; nil richtet sich nach der Anzahl der Fotos.
     var wanted: Int?
     /// Hängt Bilder an, die noch fehlen, und liefert deren Anzahl.
@@ -311,6 +313,7 @@ extension BookLayout {
         cover = try c.decodeIfPresent(BookCover.self, forKey: .cover)
         wanted = try c.decodeIfPresent(Int.self, forKey: .wanted)
         countries = try c.decodeIfPresent([String].self, forKey: .countries)
+        lettering = try c.decodeIfPresent(BookLettering.self, forKey: .lettering)
     }
 }
 
@@ -327,7 +330,7 @@ func photoSize(_ url: URL, _ edit: PhotoEdit) -> CGSize? {
 
 /// Zeichnet und sichert die Seiten in Druckauflösung.
 enum BookPrint {
-    static let dpi = 300.0, points = 10.0
+    static let dpi = 300.0
     /// Darunter sieht man im Druck einzelne Bildpunkte.
     static let least = 150.0
     static func resolution(_ size: CGSize, _ photo: BookPhoto, _ slot: CGRect) -> Double {
@@ -385,7 +388,7 @@ enum BookPrint {
         guard CGImageDestinationFinalize(output) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden. Ist genug Speicherplatz frei?") }
     }
 
-    static func render(_ page: BookSheet, format: BookFormat, captions: Bool, countries: [String]? = nil, edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil) throws -> CGImage {
+    static func render(_ page: BookSheet, format: BookFormat, captions: Bool, countries: [String]? = nil, lettering: BookLettering = BookLettering(), edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil) throws -> CGImage {
         if page.map != nil {
             guard let image = map?.map.image(map!.data, width: Int((format.width*dpi/25.4).rounded())) else { throw ReviewError("Eine Karte konnte nicht gezeichnet werden.") }
             guard page.hasText else { return image }
@@ -406,24 +409,11 @@ enum BookPrint {
             guard let (photo, url) = entry, let size else { continue }
             try autoreleasepool {
                 try Task.checkCancellation()
-                let box = try draw(photo, url, size, in: slot, on: c, height: h, edit: edits[url] ?? PhotoEdit())
+                _ = try draw(photo, url, size, in: slot, on: c, height: h, edit: edits[url] ?? PhotoEdit())
                 guard let text = named[i] else { return }
-                let size = points/72*dpi, inside = page.layout.style == .bleed
-                let style: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: inside ? .medium : .regular), .foregroundColor: inside ? NSColor.white : NSColor(white: 0.25, alpha: 1)]
-                var line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: style))
-                let room = box.width - (inside ? 10*k : 0)
-                // Die Schrift bleibt immer gleich groß, ein zu langer Name wird gekürzt.
-                if CTLineGetTypographicBounds(line, nil, nil, nil) > room {
-                    line = CTLineCreateTruncatedLine(line, room, .end, CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: style))) ?? line
-                }
-                let wide = CTLineGetTypographicBounds(line, nil, nil, nil)
-                c.saveGState()
-                if inside {
-                    let p = corner(slot, format)
-                    c.setShadow(offset: CGSize(width: 0, height: -size*0.05), blur: size*0.35, color: CGColor(gray: 0, alpha: 0.85))
-                    c.textPosition = CGPoint(x: p.x*k - wide, y: Double(h) - p.y*k)
-                } else { c.textPosition = CGPoint(x: box.maxX - wide, y: box.minY - 1.5*k - size*0.75) }
-                CTLineDraw(line, c); c.restoreGState()
+                c.saveGState(); c.scaleBy(x: k, y: k)
+                lettering.draw(c, text, slot, inside: page.layout.style == .bleed, format, height: Double(h)/k)
+                c.restoreGState()
             }
         }
         page.drawTexts(c, format)
@@ -442,7 +432,7 @@ enum BookPrint {
         for (i, page) in book.pages.enumerated() {
             try Task.checkCancellation()
             try autoreleasepool {
-                let image = try render(page, format: format, captions: book.captions, countries: book.countries, edits: edits, labels: labels, map: maps[page.id])
+                let image = try render(page, format: format, captions: book.captions, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id])
                 let file = stage.appendingPathComponent(String(format: "Seite %03d.jpg", i + 1))
                 try save(image, file, dates.string(from: start.addingTimeInterval(Double(i)*60)))
             }

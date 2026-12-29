@@ -104,6 +104,39 @@ struct BookText: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Schrift der Bildunterschriften, für das ganze Buch gleich.
+struct BookLettering: Codable, Equatable, Sendable {
+    /// Bis zu dieser Größe reicht der Platz, der unter den Fotos frei bleibt.
+    static let sizes: [Double] = [7, 8, 9, 10, 11, 12, 13, 14]
+    var face = BookCover.Face.modern
+    /// Eine Schriftfamilie dieses Macs. Fehlt sie, gilt `face`.
+    var family: String?
+    var points = 10.0
+    /// Zeichnet einen Ortsnamen unter sein Foto oder, bei `inside`, unten rechts hinein. Bearbeiten, Vorschau und Druck benutzen dieselbe Funktion.
+    /// `c` rechnet in Millimetern mit Ursprung unten links, `height` ist die Höhe der Seite.
+    func draw(_ c: CGContext, _ text: String, _ slot: CGRect, inside: Bool, _ format: BookFormat, height: Double) {
+        // Gerechnet wird in Bildpunkten des Drucks, damit die Buchstabenabstände überall dieselben sind.
+        let k = BookPrint.dpi/25.4, size = points/72*BookPrint.dpi
+        let style: [NSAttributedString.Key: Any] = [.font: BookCover.font(family, face, size, inside ? .medium : .regular), .foregroundColor: inside ? NSColor.white : NSColor(white: 0.25, alpha: 1)]
+        var line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: style))
+        let room = (slot.width - (inside ? 10 : 0))*k
+        // Die Schrift bleibt immer gleich groß, ein zu langer Name wird gekürzt.
+        if CTLineGetTypographicBounds(line, nil, nil, nil) > room {
+            line = CTLineCreateTruncatedLine(line, room, .end, CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: style))) ?? line
+        }
+        let wide = CTLineGetTypographicBounds(line, nil, nil, nil)
+        c.saveGState(); c.scaleBy(x: 1/k, y: 1/k); c.textMatrix = .identity
+        if inside {
+            let p = BookPrint.corner(slot, format)
+            // Schatten rechnet in Bildpunkten, deshalb mit dem Maßstab der Zeichenfläche.
+            let zoom = abs(c.ctm.a) + abs(c.ctm.b)
+            c.setShadow(offset: CGSize(width: 0, height: -size*0.05*zoom), blur: size*0.35*zoom, color: CGColor(gray: 0, alpha: 0.85))
+            c.textPosition = CGPoint(x: p.x*k - wide, y: (height - p.y)*k)
+        } else { c.textPosition = CGPoint(x: slot.maxX*k - wide, y: (height - slot.maxY - 1.5)*k - size*0.75) }
+        CTLineDraw(line, c); c.restoreGState()
+    }
+}
+
 extension BookSheet {
     var words: [BookText] { texts ?? [] }
     var hasText: Bool { words.contains { !$0.isEmpty } }
@@ -212,8 +245,24 @@ struct BookTexts: View {
                     Button { design.addText() } label: { Label("Neuer Text", systemImage: "plus") }.disabled(!design.canAddText)
                     Text(design.page == BookCover.id ? "Titel und Untertitel des Covers schreibst du unter „Layout“. Für einen freien Text klicke erst auf eine Seite." : "Der neue Text kommt auf die gewählte Seite. Um einen vorhandenen zu ändern, klicke ihn auf der Seite an.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Divider()
+                    captions
                 }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+    @ViewBuilder private var captions: some View {
+        let now = design.book.lettering ?? BookLettering()
+        Text("Bildunterschriften").font(.headline)
+        if design.book.captions {
+            FontChooser(family: now.family, face: now.face) { family, face in design.setLettering { $0.family = family; if let face { $0.face = face } } }
+            Picker("Schriftgröße", selection: Binding(get: { now.points }, set: { v in design.setLettering { $0.points = v } })) {
+                ForEach(Set(BookLettering.sizes + [now.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) }
+            }.pickerStyle(.menu)
+            if design.book.lettering != nil { Button("Zurücksetzen") { design.setLettering { $0 = BookLettering() } }.controlSize(.small).help("Wieder „Modern“ in 10 pt") }
+            Text("Gilt für alle Ortsnamen in diesem Buch.").font(.caption).foregroundStyle(.secondary)
+        } else {
+            Text("Ortsnamen zu den Fotos schaltest du oben mit „Orte“ ein. Danach wählst du hier ihre Schrift.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
