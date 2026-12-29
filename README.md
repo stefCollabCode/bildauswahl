@@ -63,6 +63,8 @@ Ganz oben gestaltest du das Cover: ein Foto vorne, ein Foto über das ganze Cove
 
 Ein Fotobuch öffnet sich so, dass die Doppelseite ganz zu sehen ist. Zum Vergrößern beim Bearbeiten spreizt du zwei Finger auf dem Trackpad, hältst ⌘ beim Scrollen oder nimmst + und − auf der Tastatur oder den Schieber oben. Die Stelle unter dem Mauszeiger bleibt dabei stehen. Mit 0 passt eine Doppelseite genau ins Fenster. Ist sie größer als das Fenster, verschiebst du sie mit zwei Fingern in alle Richtungen.
 
+Mit **Textstilen** sehen Titel und Überschriften in allen Fotobüchern gleich aus. „Titel“, „Überschrift“ und „Fließtext“ sind schon da. Eigene legst du an, indem du einen Text gestaltest und rechts unter „Textstil“ die Option „Als Stil sichern …“ wählst. Dort weist du einem Text auch einen Stil zu; über den Pfeil neben „Neuer Text“ beginnst du gleich mit einem. „Stile verwalten …“ benennt um und löscht. Änderst du einen Stil, bleiben schon gestaltete Texte, wie sie sind. Die Stile liegen auf diesem Mac und gelten für freie Texte, nicht für Cover und Bildunterschriften.
+
 Einen Text überträgst du mit ⌘C und ⌘V auf andere Seiten oder in ein anderes Fotobuch: Text anklicken, kopieren, Zielseite anklicken, einfügen. Schrift, Farbe und Lage bleiben erhalten. Mit der rechten Maustaste geht es auch.
 
 Solange der Reiter „Text“ offen ist, lassen sich nur Texte verschieben. Fotos bleiben an ihrem Platz.

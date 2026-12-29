@@ -55,6 +55,7 @@ import SwiftUI
         for name in asked where BookPhoto.url(name).standardizedFileURL.path == url.standardizedFileURL.path { asked.remove(name); taken[name] = nil }
     }
     var tours = TourShelf.shared
+    var styles = TextStyles.shared
     /// Karten werden gerade eingeordnet.
     @Published private(set) var sorting = false
     private var sorter: Task<Void, Never>?
@@ -220,17 +221,19 @@ import SwiftUI
     var words: BookText? { current?.words.first { $0.id == text } }
     /// Schreibt auf die gewählte Seite, ohne Auswahl auf die erste. Das Cover hat seine eigenen Titelfelder.
     var canAddText: Bool { !loading && !book.pages.isEmpty && page != BookCover.id }
-    func addText() {
+    /// Mit `style` sieht der Text genau so aus wie der Stil.
+    func addText(_ style: TextStyle? = nil) {
         guard canAddText, let home = current?.id ?? book.pages.first?.id, let sheet = book.pages.first(where: { $0.id == home }) else { return }
         // Neue Texte sehen aus wie der letzte im Buch, damit alles zusammenpasst.
         var new = book.pages.flatMap(\.words).last ?? BookText()
+        style?.apply(to: &new)
         new.id = UUID(); new.text = ""; new.width = min(new.width, 110)
         let area = format.trim, tall = new.frame(format).height
         new.x = area.midX - new.width/2; new.y = sheet.map == nil && sheet.photos.allSatisfy { $0 == nil } ? area.midY - tall/2 : area.maxY - 30 - tall
         while sheet.words.contains(where: { abs($0.x - new.x) < 4 && abs($0.y - new.y) < 4 }) { new.x += 6; new.y -= 10 }
-        // Über einem Foto oder einer Karte braucht die Schrift einen ruhigen Grund.
+        // Über einem Foto oder einer Karte braucht die Schrift einen ruhigen Grund. Ein gewählter Stil bestimmt das selbst.
         let box = new.frame(format), covered = sheet.map != nil || sheet.list != nil || zip(sheet.photos, frames(sheet)).contains { $0 != nil && $1.intersects(box) }
-        if covered, new.back == .none { new.back = .field } else if !covered { new.back = .none; if new.ink == 0xFFFFFF { new.ink = 0x262626 } }
+        if style != nil {} else if covered, new.back == .none { new.back = .field } else if !covered { new.back = .none; if new.ink == 0xFFFFFF { new.ink = 0x262626 } }
         edit(home) { $0.texts = $0.words + [new] }
         page = home; slot = nil; swapping = nil; text = new.id; typing = true
     }

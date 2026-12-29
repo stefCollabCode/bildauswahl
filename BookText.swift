@@ -34,7 +34,7 @@ struct BookText: Codable, Equatable, Identifiable, Sendable {
 
     var isEmpty: Bool { text.allSatisfy(\.isWhitespace) }
     private var pad: Double { back == .field ? 3 : 0 }
-    private var light: Bool { Double(ink >> 16 & 255)*0.299 + Double(ink >> 8 & 255)*0.587 + Double(ink & 255)*0.114 > 160 }
+    var light: Bool { Double(ink >> 16 & 255)*0.299 + Double(ink >> 8 & 255)*0.587 + Double(ink & 255)*0.114 > 160 }
     static func color(_ value: Int) -> CGColor { CGColor(srgbRed: Double(value >> 16 & 255)/255, green: Double(value >> 8 & 255)/255, blue: Double(value & 255)/255, alpha: 1) }
     static func safe(_ format: BookFormat) -> CGRect { format.trim.insetBy(dx: margin, dy: margin) }
 
@@ -243,23 +243,24 @@ struct BookTextView: View {
 /// Der Reiter „Text“: Einstellungen des markierten Textes oder ein Weg zum ersten.
 struct BookTexts: View {
     @ObservedObject var design: BookDesign
+    @State private var task: TextStyleTask?
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if let page = design.page, let text = design.words { TextPanel(design: design, page: page, text: text).id(text.id) }
+                if let page = design.page, let text = design.words { TextPanel(design: design, page: page, text: text, ask: { task = $0 }).id(text.id) }
                 else {
                     captions
                     Divider()
                     Text("Freie Texte").font(.headline)
                     HStack {
-                        Button { design.addText() } label: { Label("Neuer Text", systemImage: "plus") }.disabled(!design.canAddText)
+                        NewTextButton(styles: design.styles, add: { design.addText($0) }, ask: { task = $0 }).disabled(!design.canAddText)
                         if design.copied { Button("Einfügen") { design.pasteText() }.disabled(!design.canAddText || design.page == nil).help("Kopierten Text auf der gewählten Seite einfügen (⌘V)") }
                     }
                     Text(design.page == BookCover.id ? "Titel und Untertitel des Covers schreibst du unter „Layout“. Für einen freien Text klicke erst auf eine Seite." : "Der neue Text kommt auf die gewählte Seite. Um einen vorhandenen zu ändern, klicke ihn auf der Seite an. Fotos bleiben hier fest an ihrem Platz.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        }
+        }.sheet(item: $task, onDismiss: { design.leaveField() }) { t in TextStylePanel(styles: design.styles, task: t) { task = nil } }
     }
     @ViewBuilder private var captions: some View {
         let now = design.book.lettering ?? BookLettering()
@@ -301,6 +302,7 @@ struct InkRow: View {
 struct TextPanel: View {
     @ObservedObject var design: BookDesign
     let page: UUID, text: BookText
+    var ask: (TextStyleTask) -> Void = { _ in }
     @FocusState private var typing: Bool
     private func set(_ name: String? = nil, _ body: @escaping (inout BookText) -> Void) { design.setText(page, text.id, name, body) }
     private func bind<T>(_ key: WritableKeyPath<BookText, T>, _ name: String? = nil) -> Binding<T> {
@@ -320,6 +322,7 @@ struct TextPanel: View {
             .accessibilityLabel("Text schreiben")
             .onExitCommand { design.text = nil; design.leaveField() }
             .onAppear(perform: start).onChange(of: design.typing) { _, _ in start() }
+        TextStyleRow(styles: design.styles, text: text, choose: { style in set { style.apply(to: &$0) } }, ask: ask)
         FontChooser(family: text.family, face: text.face) { family, face in set { $0.family = family; if let face { $0.face = face } } }
         HStack {
             Picker("Schriftgröße", selection: bind(\.points)) { ForEach(Set(BookText.sizes + [text.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) } }.pickerStyle(.menu)
