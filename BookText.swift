@@ -316,10 +316,15 @@ struct BookTexts: View {
 
 /// Farben zum Anklicken, bei Bildunterschriften und freien Texten gleich.
 struct InkRow: View {
-    let inks: [(Int, String)], chosen: Int, choose: (Int) -> Void
+    let inks: [(Int, String)], chosen: Int?
+    /// Zurück zur automatischen Farbe, wo es eine gibt.
+    var reset: (() -> Void)?
+    let choose: (Int) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack { Text("Textfarbe"); Spacer(); Text(inks.first { $0.0 == chosen }?.1 ?? "").foregroundStyle(.secondary) }
+            HStack { Text("Textfarbe"); Spacer(); Text(inks.first { $0.0 == chosen }?.1 ?? (chosen == nil ? "Automatisch" : "")).foregroundStyle(.secondary)
+                if let reset, chosen != nil { Button("Automatisch", action: reset).controlSize(.small).help("Die App wählt eine gut lesbare Farbe") }
+            }
             HStack(spacing: 6) {
                 ForEach(inks, id: \.0) { value, name in
                     Button { choose(value) } label: {

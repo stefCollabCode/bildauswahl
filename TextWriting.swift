@@ -39,6 +39,14 @@ final class WritingCoordinator: NSObject, NSTextViewDelegate {
     var change: (String) -> Void = { _ in }
     /// Das zuletzt gesetzte Aussehen.
     var look: BookText?
+    /// Tab springt ins nächste Feld, statt einen Abstand zu schreiben.
+    var tabs = false
+    func textView(_ view: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard tabs else { return false }
+        if command == #selector(NSResponder.insertTab(_:)) { view.window?.selectNextKeyView(view); return true }
+        if command == #selector(NSResponder.insertBacktab(_:)) { view.window?.selectPreviousKeyView(view); return true }
+        return false
+    }
     func textDidChange(_ note: Notification) { if let view = note.object as? NSTextView { change(view.string) } }
 }
 
@@ -46,12 +54,13 @@ final class WritingCoordinator: NSObject, NSTextViewDelegate {
 struct WritingField: NSViewRepresentable {
     @Binding var text: String
     var focused: (Bool) -> Void = { _ in }, escape: () -> Void = {}
+    var name = "Text schreiben", tabs = false
     func makeCoordinator() -> WritingCoordinator { WritingCoordinator() }
     func makeNSView(context: Context) -> NSScrollView {
         let area = NSScrollView(), view = WritingView.make()
         view.font = .preferredFont(forTextStyle: .body); view.textColor = .labelColor; view.textContainerInset = NSSize(width: 4, height: 4)
         view.autoresizingMask = [.width]; view.delegate = context.coordinator; view.string = text
-        view.setAccessibilityLabel("Text schreiben")
+        view.setAccessibilityLabel(name); context.coordinator.tabs = tabs
         area.documentView = view; area.hasVerticalScroller = true; area.autohidesScrollers = true; area.drawsBackground = false; area.borderType = .noBorder
         return area
     }

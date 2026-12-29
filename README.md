@@ -59,7 +59,7 @@ Links stehen erst deine Fotos, dann die Auswahl, darunter die Karten und die Fot
 
 Jedes Foto steht nur einmal im Buch. Ziehst du eins an eine andere Stelle, tauschen die beiden Fotos den Platz. Das gilt auch zwischen Cover und Seiten. Nimmst du ein Foto heraus, findest du es rechts unter „Nicht platziert“.
 
-Ganz oben gestaltest du das Cover: ein Foto vorne, ein Foto über das ganze Cover, ein Foto mit Rand oder nur einen Titel, dazu Untertitel, Schriftart, Schriftgröße, Rückseite, Farbe und Buchrücken. Die Breite des Buchrückens richtet sich nach der Seitenzahl (Maße von myposter für das Hardcover mit Standardpapier).
+Ganz oben gestaltest du das Cover: ein Foto vorne, ein Foto über das ganze Cover, ein Foto mit Rand oder nur einen Titel, dazu Untertitel, Schriftart, Schriftgröße, Rückseite, Hintergrundfarbe und Buchrücken. Titel und Untertitel haben je eine eigene Größe und lassen sich fett oder kursiv setzen; Ausrichtung und Textfarbe gelten für beide. Ohne eigene Wahl nimmt die App eine gut lesbare Farbe. Wäre die gewählte Farbe auf dem Buchrücken kaum zu sehen, bleibt es dort bei der automatischen. Unbekannte Wörter werden beim Schreiben rot unterstrichen. Die Breite des Buchrückens richtet sich nach der Seitenzahl (Maße von myposter für das Hardcover mit Standardpapier).
 
 Ein Fotobuch öffnet sich so, dass die Doppelseite ganz zu sehen ist. Zum Vergrößern beim Bearbeiten spreizt du zwei Finger auf dem Trackpad, hältst ⌘ beim Scrollen oder nimmst + und − auf der Tastatur oder den Schieber oben. Die Stelle unter dem Mauszeiger bleibt dabei stehen. Mit 0 passt eine Doppelseite genau ins Fenster. Ist sie größer als das Fenster, verschiebst du sie mit zwei Fingern in alle Richtungen.
 

@@ -84,6 +84,14 @@ struct BookCover: Codable, Equatable, Sendable {
     var points = 44.0
     var place = Place.bottom
     var color = 0xFFFFFF
+    // Ohne eigene Angabe sieht die Schrift aus wie in älteren Büchern, in denen diese Werte fehlen.
+    /// Schriftfarbe; nil heißt weiß auf Fotos, sonst passend zum Hintergrund.
+    var ink: Int?
+    var align: BookText.Align?
+    var bold: Bool?, italic: Bool?
+    /// Größe des Untertitels in Punkt; nil heißt passend zum Titel.
+    var subPoints: Double?
+    var subBold: Bool?, subItalic: Bool?
 
     var hasBack: Bool { style != .wrap }
     var hasFront: Bool { style != .text }
@@ -91,8 +99,16 @@ struct BookCover: Codable, Equatable, Sendable {
     /// Fotos, die beim gewählten Aufbau wirklich gedruckt werden.
     func shown(_ slot: Int) -> BookPhoto? { (slot == 0 ? hasFront : hasBack) && slot < photos.count ? photos[slot] : nil }
     var cgColor: CGColor { CGColor(srgbRed: Double(color >> 16 & 255)/255, green: Double(color >> 8 & 255)/255, blue: Double(color & 255)/255, alpha: 1) }
-    private var dark: Bool { Double(color >> 16 & 255)*0.299 + Double(color >> 8 & 255)*0.587 + Double(color & 255)*0.114 < 140 }
-    private var ink: NSColor { dark ? .white : NSColor(white: 0.15, alpha: 1) }
+    private static func luma(_ value: Int) -> Double { Double(value >> 16 & 255)*0.299 + Double(value >> 8 & 255)*0.587 + Double(value & 255)*0.114 }
+    private var plain: NSColor { Self.luma(color) < 140 ? .white : NSColor(white: 0.15, alpha: 1) }
+    private var chosen: NSColor? { ink.flatMap { NSColor(cgColor: BookText.color($0)) } }
+    /// Die gewählte Schriftfarbe ist auf der Hintergrundfarbe kaum zu sehen.
+    private var faint: Bool { ink.map { abs(Self.luma($0) - Self.luma(color)) < 60 } ?? false }
+    /// Der Titel steht im Foto.
+    private var onPhoto: Bool { style.over && shown(0) != nil }
+    /// Der Titel selbst ist kaum zu lesen. Im Foto hilft der Schatten.
+    var pale: Bool { faint && !onPhoto }
+    var autoSubPoints: Double { max(14, points*0.42) }
 
     /// Fotofelder in der Reihenfolge 0 = vorne, 1 = hinten.
     func frames(_ shape: CoverShape) -> [Int: CGRect] {
@@ -110,6 +126,7 @@ struct BookCover: Codable, Equatable, Sendable {
     }
 
     // MARK: Schrift
+    static let subSizes: [Double] = [10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72]
     static let sizes: [Double] = [18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 66, 72, 80, 88, 96]
     /// Schriften, die jeder Mac mitbringt und die auf einem Cover gut aussehen.
     static let families = ["Avenir Next", "Helvetica Neue", "Futura", "Gill Sans", "Optima", "Georgia", "Baskerville", "Didot", "Palatino", "Times New Roman", "American Typewriter", "Rockwell", "Copperplate", "Noteworthy", "Bradley Hand", "Snell Roundhand", "Marker Felt"].filter { font($0, 12, .regular) != nil }
@@ -123,7 +140,10 @@ struct BookCover: Codable, Equatable, Sendable {
         return NSFont(descriptor: wish, size: size).flatMap { $0.familyName == family ? $0 : nil }
     }
     static let mm = 25.4/72
-    private func font(_ size: Double, _ weight: NSFont.Weight) -> NSFont { Self.font(family, face, size, weight) }
+    private func font(_ size: Double, _ weight: NSFont.Weight, _ italic: Bool) -> NSFont {
+        let base = Self.font(family, face, size, weight)
+        return italic ? NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask) : base
+    }
     /// Die gewünschte Schriftfamilie oder, wenn sie fehlt, die Grundschrift.
     static func font(_ family: String?, _ face: Face, _ size: Double, _ weight: NSFont.Weight) -> NSFont {
         if let family, let font = font(family, size, weight) { return font }
@@ -134,19 +154,19 @@ struct BookCover: Codable, Equatable, Sendable {
     /// `width` in Millimetern begrenzt die Größe, damit kein Wort zerteilt wird.
     private func text(_ width: Double, _ color: NSColor) -> NSAttributedString {
         let room = width/Self.mm - 2, result = NSMutableAttributedString()
-        for (words, wish, weight, gap) in [(title, points, NSFont.Weight.semibold, 0.0), (subtitle, max(14, points*0.42), .regular, 7)] {
+        for (words, wish, weight, slant, gap) in [(title, points, bold == false ? NSFont.Weight.regular : .semibold, italic == true, 0.0), (subtitle, subPoints ?? autoSubPoints, subBold == true ? .semibold : .regular, subItalic == true, 7)] {
             let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !words.isEmpty else { continue }
             var size = wish
             for _ in 0..<6 {
-                let used = font(size, weight)
+                let used = font(size, weight, slant)
                 let widest = words.split(whereSeparator: \.isWhitespace).map { NSAttributedString(string: String($0), attributes: [.font: used]).size().width }.max() ?? 0
                 if widest <= room { break }
                 size *= room/widest*0.995
             }
-            let style = NSMutableParagraphStyle(); style.alignment = .center; style.lineBreakMode = .byWordWrapping
+            let style = NSMutableParagraphStyle(); style.alignment = align == .left ? .left : align == .right ? .right : .center; style.lineBreakMode = .byWordWrapping
             style.paragraphSpacingBefore = result.length > 0 ? gap : 0
-            result.append(NSAttributedString(string: (result.length > 0 ? "\n" : "") + words, attributes: [.font: font(size, weight), .foregroundColor: color, .paragraphStyle: style]))
+            result.append(NSAttributedString(string: (result.length > 0 ? "\n" : "") + words, attributes: [.font: font(size, weight, slant), .foregroundColor: color, .paragraphStyle: style]))
         }
         return result
     }
@@ -160,12 +180,14 @@ struct BookCover: Codable, Equatable, Sendable {
     /// `c` rechnet in Millimetern mit Ursprung unten links, so hoch wie das Cover.
     func drawText(_ c: CGContext, _ shape: CoverShape) {
         let area = shape.panel
-        let onPhoto = style.over && shown(0) != nil, color = onPhoto ? NSColor.white : ink
+        let onPhoto = onPhoto, color = chosen ?? (onPhoto ? .white : plain)
+        // Helle Schrift bekommt einen dunklen Schatten, dunkle einen hellen.
+        let glow = ink.map { Self.luma($0) <= 160 } ?? false
         func shadow(_ size: Double) {
             guard onPhoto else { return }
             // Schatten rechnet in Bildpunkten, deshalb mit dem Maßstab der Zeichenfläche.
             let k = abs(c.ctm.a) + abs(c.ctm.b)
-            c.setShadow(offset: .zero, blur: size*0.3*k, color: CGColor(gray: 0, alpha: 0.7))
+            c.setShadow(offset: .zero, blur: size*0.3*k, color: CGColor(gray: glow ? 1 : 0, alpha: glow ? 0.95 : 0.7))
         }
         let words = text(area.width, color)
         if words.length > 0 {
@@ -181,13 +203,15 @@ struct BookCover: Codable, Equatable, Sendable {
             CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(words), CFRange(), CGPath(rect: box, transform: nil), nil), c)
             c.restoreGState()
         }
-        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Auf dem Rücken steht alles in einer Zeile.
+        let name = title.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
         guard spine, !name.isEmpty else { return }
         // Schmaler als der Rücken, weil sich das Cover beim Binden etwas verschieben kann.
         let size = min(shape.spine*0.5/Self.mm, 16), room = (shape.trim.height - 24)/Self.mm
         // Auf dem Rücken liegt nur beim durchgehenden Foto ein Bild.
-        let tint = style == .wrap && onPhoto ? NSColor.white : ink
-        let style: [NSAttributedString.Key: Any] = [.font: font(size, .medium), .foregroundColor: tint]
+        // Steht er auf der Hintergrundfarbe und wäre dort kaum zu sehen, gilt die passende Farbe.
+        let tint = style == .wrap && onPhoto ? color : faint ? plain : chosen ?? plain
+        let style: [NSAttributedString.Key: Any] = [.font: font(size, .medium, italic == true), .foregroundColor: tint]
         var line = CTLineCreateWithAttributedString(NSAttributedString(string: name, attributes: style))
         if CTLineGetTypographicBounds(line, nil, nil, nil) > room {
             line = CTLineCreateTruncatedLine(line, room, .end, CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: style))) ?? line
@@ -316,6 +340,21 @@ struct FontChooser: View {
 }
 
 /// Alle Einstellungen des Covers.
+/// Titel oder Untertitel, mit Rechtschreibprüfung.
+private struct CoverWords: View {
+    let title: String
+    @Binding var text: String
+    let leave: () -> Void
+    @State private var focused = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+            WritingField(text: $text, focused: { focused = $0 }, escape: leave, name: title, tabs: true).frame(height: 44).padding(2)
+                .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Color.accentColor : .gray.opacity(0.4), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
+        }
+    }
+}
+
 struct CoverPanel: View {
     @ObservedObject var design: BookDesign
     let cover: BookCover, shape: CoverShape
@@ -339,17 +378,33 @@ struct CoverPanel: View {
         if cover.hasFront { chooser(0, cover.style == .wrap ? "Foto" : "Foto vorne") }
         if cover.hasBack { chooser(1, "Foto hinten") }
         Divider()
-        TextField("Titel", text: bind(\.title, "title"), axis: .vertical).lineLimit(1...3)
-        TextField("Untertitel", text: bind(\.subtitle, "subtitle"), axis: .vertical).lineLimit(1...3)
+        CoverWords(title: "Titel", text: bind(\.title, "title"), leave: design.leaveField)
+        // Bücher aus älteren Versionen können krumme Größen haben, die bleiben wählbar.
+        HStack {
+            Picker("Schriftgröße", selection: bind(\.points, "points")) {
+                ForEach(Set(BookCover.sizes + [cover.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) }
+            }.pickerStyle(.menu)
+            traits("Titel", cover.bold ?? true, cover.italic ?? false, { on in design.setCover { $0.bold = on ? nil : false } }, { on in design.setCover { $0.italic = on ? true : nil } })
+        }
+        CoverWords(title: "Untertitel", text: bind(\.subtitle, "subtitle"), leave: design.leaveField)
+        HStack {
+            Picker("Schriftgröße", selection: bind(\.subPoints, "subPoints")) {
+                Text("Auto").tag(Double?.none)
+                ForEach(Set(BookCover.subSizes + (cover.subPoints.map { [$0] } ?? [])).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag(Double?.some($0)) }
+            }.pickerStyle(.menu).help("Auto: passend zur Größe des Titels, jetzt \(Int(cover.autoSubPoints.rounded())) pt")
+            traits("Untertitel", cover.subBold ?? false, cover.subItalic ?? false, { on in design.setCover { $0.subBold = on ? true : nil } }, { on in design.setCover { $0.subItalic = on ? true : nil } })
+        }
+        Divider()
         Toggle("Titel auf den Buchrücken", isOn: bind(\.spine, "spine"))
         FontChooser(family: cover.family, face: cover.face) { family, face in design.setCover { $0.family = family; if let face { $0.face = face } } }
-        // Bücher aus älteren Versionen können krumme Größen haben, die bleiben wählbar.
-        Picker("Schriftgröße", selection: bind(\.points, "points")) {
-            ForEach(Set(BookCover.sizes + [cover.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) }
-        }.pickerStyle(.menu)
+        Picker("Ausrichtung", selection: Binding(get: { cover.align ?? .center }, set: { v in design.setCover { $0.align = v == .center ? nil : v } })) {
+            ForEach(BookText.Align.allCases, id: \.self) { Image(systemName: $0.icon).accessibilityLabel($0.title).tag($0) }
+        }.pickerStyle(.segmented)
+        InkRow(inks: BookText.inks, chosen: cover.ink, reset: { design.setCover { $0.ink = nil } }) { v in design.setCover { $0.ink = v } }
+        if cover.pale { Label("Diese Textfarbe ist auf dem Hintergrund kaum zu sehen.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         if cover.style.over { Picker("Lage", selection: bind(\.place, "place")) { ForEach(BookCover.Place.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.segmented) }
         if cover.style != .wrap {
-            Text("Farbe").font(.callout).foregroundStyle(.secondary)
+            Text("Hintergrundfarbe")
             HStack(spacing: 7) {
                 ForEach(BookCover.colors, id: \.0) { value, name in
                     Button { design.setCover { $0.color = value } } label: {
@@ -359,6 +414,12 @@ struct CoverPanel: View {
             }
         }
         Text("Der Buchrücken ist bei \(design.book.pages.count) Seiten \(Int(shape.spine)) mm breit. Ändert sich die Seitenzahl, passt sich das Cover an.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+    private func traits(_ name: String, _ bold: Bool, _ italic: Bool, _ setBold: @escaping (Bool) -> Void, _ setItalic: @escaping (Bool) -> Void) -> some View {
+        Group {
+            Toggle(isOn: Binding(get: { bold }, set: setBold)) { Image(systemName: "bold") }.help("Fett").accessibilityLabel(name + " fett")
+            Toggle(isOn: Binding(get: { italic }, set: setItalic)) { Image(systemName: "italic") }.help("Kursiv, falls die Schrift das hat").accessibilityLabel(name + " kursiv")
+        }.toggleStyle(.button)
     }
     private func chooser(_ slot: Int, _ title: String) -> some View {
         HStack {
