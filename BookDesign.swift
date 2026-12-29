@@ -595,6 +595,7 @@ struct BookPageView: View {
                     Button("Von der Seite nehmen") { design.clear(spot) }
                     Button("Aus dem Fotobuch entfernen") { design.remove(photo.file) }
                     Divider()
+                    PhotoMapMenu(url: design.url(photo.file))
                     Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([design.url(photo.file)]) }
                 }
             }

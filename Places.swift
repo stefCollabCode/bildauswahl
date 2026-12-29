@@ -38,6 +38,39 @@ func photoCoordinates(_ photos: [URL]) -> [URL: CLLocationCoordinate2D] {
     return result
 }
 
+/// Kartendienste, die den Aufnahmeort eines Fotos zeigen können.
+enum MapService: String, CaseIterable, Sendable {
+    case google = "Google Maps", apple = "Apple Karten"
+    func link(_ c: CLLocationCoordinate2D) -> URL {
+        // Ohne Angabe einer Sprache schreibt format immer einen Punkt, wie ihn beide Dienste erwarten.
+        let spot = String(format: "%.6f,%.6f", c.latitude, c.longitude)
+        return switch self {
+        case .google: URL(string: "https://www.google.com/maps/search/?api=1&query=" + spot)!
+        case .apple: URL(string: "maps://?ll=\(spot)&q=Aufnahmeort")!
+        }
+    }
+}
+
+/// Menüpunkt, der den Aufnahmeort in Google Maps oder Apple Karten öffnet. Erst der Klick liest den Ort und gibt ihn weiter.
+struct PhotoMapMenu: View {
+    let url: URL
+    var body: some View {
+        Menu("Auf der Karte zeigen") {
+            ForEach(MapService.allCases, id: \.self) { service in Button(service.rawValue) { open(service) } }
+        }
+    }
+    private func open(_ service: MapService) {
+        let url = url
+        Task { @MainActor in
+            if let spot = await Task.detached(operation: { photoCoordinates([url])[url] }).value { NSWorkspace.shared.open(service.link(spot)); return }
+            let alert = NSAlert(), there = FileManager.default.fileExists(atPath: url.path)
+            alert.messageText = there ? "Kein Aufnahmeort gespeichert" : "Foto nicht gefunden"
+            alert.informativeText = there ? "In „\(url.lastPathComponent)“ steht nicht, wo das Foto aufgenommen wurde. Oft hilft ein anderes Foto vom selben Tag." : "„\(url.lastPathComponent)“ liegt nicht mehr an seinem Platz."
+            alert.runModal()
+        }
+    }
+}
+
 struct Place: Codable, Hashable, Sendable {
     var name = "", country = "", code = ""
     /// Im eigenen Land nur der Ort, sonst mit Land.
