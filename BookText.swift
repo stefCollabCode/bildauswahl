@@ -1,0 +1,253 @@
+import AppKit
+import CoreText
+import SwiftUI
+
+// Freie Texte auf den Buchseiten. Maße in Millimetern, Ursprung oben links, die Schrift in Punkt.
+
+struct BookText: Codable, Equatable, Identifiable, Sendable {
+    enum Align: String, Codable, CaseIterable, Sendable {
+        case left, center, right
+        var title: String { self == .left ? "Links" : self == .center ? "Zentriert" : "Rechts" }
+        var icon: String { self == .left ? "text.alignleft" : self == .center ? "text.aligncenter" : "text.alignright" }
+    }
+    /// Was hinter der Schrift liegt, damit sie auf Fotos und Karten lesbar bleibt.
+    enum Back: String, Codable, CaseIterable, Sendable {
+        case none, shadow, field
+        var title: String { self == .none ? "Ohne" : self == .shadow ? "Schatten" : "Feld" }
+    }
+    static let sizes: [Double] = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72, 96]
+    static let inks: [(Int, String)] = [(0x262626, "Schwarz"), (0xFFFFFF, "Weiß"), (0x77777C, "Grau"), (0x9C4A33, "Rostrot"), (0x3F5E4B, "Waldgrün"), (0x27435E, "Nachtblau"), (0xB98A2F, "Ocker")]
+    /// So weit bleiben Texte vom geschnittenen Rand weg.
+    static let margin = 4.0, narrow = 15.0
+
+    var id = UUID()
+    var text = ""
+    var x = 0.0, y = 0.0, width = 110.0
+    var points = 14.0
+    var face = BookCover.Face.modern
+    /// Eine Schriftfamilie dieses Macs. Fehlt sie, gilt `face`.
+    var family: String?
+    var bold = false, italic = false
+    var align = Align.left
+    var ink = 0x262626
+    var back = Back.none
+
+    var isEmpty: Bool { text.allSatisfy(\.isWhitespace) }
+    private var pad: Double { back == .field ? 3 : 0 }
+    private var light: Bool { Double(ink >> 16 & 255)*0.299 + Double(ink >> 8 & 255)*0.587 + Double(ink & 255)*0.114 > 160 }
+    static func color(_ value: Int) -> CGColor { CGColor(srgbRed: Double(value >> 16 & 255)/255, green: Double(value >> 8 & 255)/255, blue: Double(value & 255)/255, alpha: 1) }
+    static func safe(_ format: BookFormat) -> CGRect { format.trim.insetBy(dx: margin, dy: margin) }
+
+    var font: NSFont {
+        let base = BookCover.font(family, face, points, bold ? .bold : .regular)
+        return italic ? NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask) : base
+    }
+    private func words(_ hint: String?) -> NSAttributedString {
+        let style = NSMutableParagraphStyle(); style.lineBreakMode = .byWordWrapping; style.lineHeightMultiple = 1.1
+        style.alignment = align == .left ? .left : align == .center ? .center : .right
+        let color = NSColor(cgColor: Self.color(ink)) ?? .black
+        return NSAttributedString(string: isEmpty ? hint ?? "" : text, attributes: [.font: font, .foregroundColor: isEmpty ? color.withAlphaComponent(0.45) : color, .paragraphStyle: style])
+    }
+    /// Lage des ganzen Kastens auf der Seite. Er wächst mit dem Text nach unten und bleibt immer innerhalb der Seite.
+    func frame(_ format: BookFormat) -> CGRect {
+        let safe = Self.safe(format), wide = min(safe.width, max(Self.narrow, width))
+        // Ein leerer Text ist eine Zeile hoch, damit er sich anfassen lässt.
+        let tall = max(4, Self.height(words("Text"), wide - 2*pad)) + 2*pad
+        return CGRect(x: min(safe.maxX - wide, max(safe.minX, x)), y: max(safe.minY, min(safe.maxY - tall, y)), width: wide, height: tall)
+    }
+    /// Ob der ganze Text auf die Seite passt.
+    func fits(_ format: BookFormat) -> Bool { frame(format).height <= Self.safe(format).height + 0.01 }
+    private static func height(_ text: NSAttributedString, _ width: Double) -> Double {
+        let mm = BookCover.mm
+        // Eine Leerzeile am Ende zählt mit, sonst springt der Kasten beim Tippen.
+        let text = text.string.hasSuffix("\n") ? { let t = NSMutableAttributedString(attributedString: text); t.append(NSAttributedString(string: " ", attributes: text.attributes(at: text.length - 1, effectiveRange: nil))); return t }() : text
+        return (CTFramesetterSuggestFrameSizeWithConstraints(CTFramesetterCreateWithAttributedString(text), CFRange(), nil, CGSize(width: width/mm, height: 100_000), nil).height + 1)*mm
+    }
+    /// Zeichnet den Text. Bearbeiten, Vorschau und Druck benutzen dieselbe Funktion.
+    /// `c` rechnet in Millimetern mit Ursprung unten links, so hoch wie die Seite samt Beschnitt. `hint` steht nur auf dem Bildschirm in leeren Texten.
+    func draw(_ c: CGContext, _ format: BookFormat, hint: String? = nil) {
+        guard !isEmpty || hint != nil else { return }
+        let mm = BookCover.mm, box = frame(format), low = CGRect(x: box.minX, y: format.height - box.maxY, width: box.width, height: box.height)
+        c.saveGState(); defer { c.restoreGState() }
+        if back == .field {
+            c.setFillColor(CGColor(gray: light ? 0.13 : 1, alpha: 0.86))
+            c.addPath(CGPath(roundedRect: low, cornerWidth: 1.8, cornerHeight: 1.8, transform: nil)); c.fillPath()
+        } else if back == .shadow {
+            // Schatten rechnet in Bildpunkten, deshalb mit dem Maßstab der Zeichenfläche.
+            let k = abs(c.ctm.a) + abs(c.ctm.b)
+            c.setShadow(offset: .zero, blur: max(1, points*mm*0.35)*k, color: CGColor(gray: light ? 0 : 1, alpha: light ? 0.75 : 0.95))
+        }
+        let inner = low.insetBy(dx: pad, dy: pad)
+        c.scaleBy(x: mm, y: mm); c.textMatrix = .identity
+        // Etwas Luft nach unten, damit durch Runden keine Zeile wegfällt.
+        let area = CGRect(x: inner.minX/mm, y: inner.minY/mm - 2, width: inner.width/mm, height: inner.height/mm + 2)
+        CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(words(hint)), CFRange(), CGPath(rect: area, transform: nil), nil), c)
+    }
+    /// Lage nach dem Ziehen. Nahe der Seitenmitte rastet der Kasten ein.
+    func moved(_ dx: Double, _ dy: Double, _ format: BookFormat) -> (text: BookText, middle: (x: Bool, y: Bool)) {
+        var next = self; let box = frame(format), page = format.trim
+        var x = box.minX + dx, y = box.minY + dy, middle = (x: false, y: false)
+        if abs(x + box.width/2 - page.midX) < 1.5 { x = page.midX - box.width/2; middle.x = true }
+        if abs(y + box.height/2 - page.midY) < 1.5 { y = page.midY - box.height/2; middle.y = true }
+        next.x = x; next.y = y
+        let fixed = next.frame(format); next.x = fixed.minX; next.y = fixed.minY
+        return (next, middle)
+    }
+    /// Breite nach dem Ziehen am linken oder rechten Rand. Die andere Seite bleibt stehen.
+    func widened(_ dx: Double, left: Bool, _ format: BookFormat) -> BookText {
+        var next = self; let box = frame(format), safe = Self.safe(format)
+        if left {
+            let edge = min(box.maxX - Self.narrow, max(safe.minX, box.minX + dx)); next.x = edge; next.width = box.maxX - edge
+        } else { next.x = box.minX; next.width = min(safe.maxX, max(box.minX + Self.narrow, box.maxX + dx)) - box.minX }
+        next.y = box.minY
+        return next
+    }
+}
+
+extension BookSheet {
+    var words: [BookText] { texts ?? [] }
+    var hasText: Bool { words.contains { !$0.isEmpty } }
+    /// Eine Seite nur mit Text, zum Beispiel ein Kapitelanfang.
+    var solo: Bool { map == nil && hasText && photos.allSatisfy { $0 == nil } }
+    /// Seiten, die beim neuen Verteilen der Fotos bleiben, wie sie sind.
+    var fixed: Bool { map != nil || solo }
+    /// Zeichnet alle Texte der Seite. `c` rechnet in Bildpunkten mit Ursprung unten links.
+    func drawTexts(_ c: CGContext, _ format: BookFormat) {
+        c.saveGState(); c.scaleBy(x: Double(c.width)/format.width, y: Double(c.height)/format.height)
+        for t in words { t.draw(c, format) }
+        c.restoreGState()
+    }
+}
+
+extension BookLayout {
+    /// Nimmt die Texte beim neuen Verteilen mit: Jeder bleibt bei dem Foto, mit dem er auf einer Seite stand.
+    static func keepTexts(_ old: [BookSheet], in fresh: [BookSheet]) -> [BookSheet] {
+        var result = fresh, home = [String: Int]()
+        for (i, page) in fresh.enumerated() { for photo in page.photos { if let photo, home[photo.file] == nil { home[photo.file] = i } } }
+        let known = Set(fresh.flatMap(\.words).map(\.id))
+        for (i, page) in old.enumerated() {
+            let open = page.words.filter { !known.contains($0.id) }
+            guard !open.isEmpty, page.map == nil else { continue }
+            // Ist keines der Fotos mehr da, kommt der Text auf die Fotoseite, die der alten Stelle am nächsten ist.
+            let near = result.indices.filter { result[$0].map == nil }.min { abs($0 - i) < abs($1 - i) }
+            if let at = page.photos.lazy.compactMap({ $0.flatMap { home[$0.file] } }).first ?? near { result[at].texts = result[at].words + open }
+            else if page.hasText { var extra = BookSheet.blank(); extra.texts = open; result.append(extra) }
+        }
+        return result
+    }
+}
+
+// MARK: Ansicht
+
+/// Ein Text auf der Seite, zum Anklicken, Verschieben und Verbreitern.
+struct BookTextView: View {
+    @ObservedObject var design: BookDesign
+    let page: UUID, text: BookText, scale: Double
+    var frames: SlotFrames?
+    @State private var draft: BookText?
+    @State private var middle = (x: false, y: false)
+    @Environment(\.bookPlain) private var plain
+    var body: some View {
+        let format = design.format, now = draft ?? text, box = now.frame(format), chosen = !plain && design.page == page && design.text == text.id
+        let size = CGSize(width: box.width*scale, height: box.height*scale), trim = format.trim
+        ZStack(alignment: .topLeading) {
+            Canvas { context, size in
+                context.withCGContext { c in
+                    c.translateBy(x: 0, y: size.height); c.scaleBy(x: scale, y: -scale)
+                    now.draw(c, format, hint: plain ? nil : "Text")
+                }
+            }.allowsHitTesting(false).accessibilityHidden(true)
+            if chosen, middle.x { Rectangle().fill(Color.accentColor).frame(width: 1, height: trim.height*scale).offset(x: trim.midX*scale, y: trim.minY*scale).allowsHitTesting(false) }
+            if chosen, middle.y { Rectangle().fill(Color.accentColor).frame(width: trim.width*scale, height: 1).offset(x: trim.minX*scale, y: trim.midY*scale).allowsHitTesting(false) }
+            if !plain {
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .overlay {
+                        if chosen { Rectangle().strokeBorder(Color.accentColor, lineWidth: 1.5) }
+                        else if text.isEmpty { Rectangle().strokeBorder(.gray.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4])) }
+                    }
+                    .onHover { ($0 ? NSCursor.openHand : NSCursor.arrow).set() }
+                    .onTapGesture(count: 2) { design.pickText(page, text.id, typing: true) }
+                    .simultaneousGesture(TapGesture().onEnded { design.pickText(page, text.id) })
+                    .highPriorityGesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("book")).onChanged { v in
+                        design.pickText(page, text.id)
+                        let next = text.moved(v.translation.width/scale, v.translation.height/scale, format); draft = next.text; middle = next.middle
+                    }.onEnded { _ in finish() })
+                    .contextMenu {
+                        Button("Bearbeiten") { design.pickText(page, text.id, typing: true) }
+                        Button("Duplizieren") { design.copyText(page, text.id) }
+                        Button("Text löschen") { design.deleteText(page, text.id) }
+                    }
+                    .help("Ziehen zum Verschieben, Doppelklick zum Schreiben")
+                    .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(text.isEmpty ? "Leerer Text" : "Text: " + text.text)
+                    .background { if let frames { GeometryReader { geo in
+                        let area = geo.frame(in: .named("book"))
+                        Color.clear.onAppear { frames.texts[text.id] = area }.onDisappear { frames.texts[text.id] = nil }.onChange(of: area) { _, now in frames.texts[text.id] = now }
+                    } } }
+                    .frame(width: size.width, height: size.height).offset(x: box.minX*scale, y: box.minY*scale)
+                if chosen { grip(true, box, format); grip(false, box, format) }
+            }
+        }.frame(width: format.width*scale, height: format.height*scale, alignment: .topLeading)
+    }
+    private func finish() {
+        if let draft { design.setText(page, text.id) { $0 = draft } }
+        draft = nil; middle = (false, false)
+    }
+    private func grip(_ left: Bool, _ box: CGRect, _ format: BookFormat) -> some View {
+        Circle().fill(.white).overlay { Circle().strokeBorder(Color.accentColor, lineWidth: 1.5) }.frame(width: 9, height: 9)
+            .frame(width: 18, height: 18).contentShape(Rectangle()).onHover { ($0 ? NSCursor.resizeLeftRight : NSCursor.arrow).set() }
+            .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("book")).onChanged { draft = text.widened($0.translation.width/scale, left: left, format) }.onEnded { _ in finish() })
+            .offset(x: (left ? box.minX : box.maxX)*scale - 9, y: box.midY*scale - 9)
+            .help("Breite ändern").accessibilityHidden(true)
+    }
+}
+
+/// Einstellungen des markierten Textes rechts neben dem Buch.
+struct TextPanel: View {
+    @ObservedObject var design: BookDesign
+    let page: UUID, text: BookText
+    @FocusState private var typing: Bool
+    private func set(_ name: String? = nil, _ body: @escaping (inout BookText) -> Void) { design.setText(page, text.id, name, body) }
+    private func bind<T>(_ key: WritableKeyPath<BookText, T>, _ name: String? = nil) -> Binding<T> {
+        Binding(get: { text[keyPath: key] }, set: { value in set(name) { $0[keyPath: key] = value } })
+    }
+    private func start() { if design.typing { design.typing = false; DispatchQueue.main.async { typing = true } } }
+    var body: some View {
+        HStack {
+            Text("Text").font(.headline); Spacer()
+            Button { design.copyText(page, text.id) } label: { Image(systemName: "plus.square.on.square") }.help("Text duplizieren").accessibilityLabel("Text duplizieren")
+            Button { design.deleteText(page, text.id) } label: { Image(systemName: "trash") }.help("Text löschen").accessibilityLabel("Text löschen")
+        }
+        TextEditor(text: bind(\.text, "words")).font(.body).focused($typing).frame(height: 96).padding(4)
+            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(typing ? Color.accentColor : .gray.opacity(0.4), lineWidth: typing ? 2 : 1).allowsHitTesting(false) }
+            .overlay(alignment: .topLeading) { if text.text.isEmpty { Text("Hier schreiben").foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 4).allowsHitTesting(false) } }
+            .accessibilityLabel("Text schreiben")
+            .onExitCommand { design.text = nil; design.leaveField() }
+            .onAppear(perform: start).onChange(of: design.typing) { _, _ in start() }
+        FontChooser(family: text.family, face: text.face) { family, face in set { $0.family = family; if let face { $0.face = face } } }
+        HStack {
+            Picker("Schriftgröße", selection: bind(\.points)) { ForEach(Set(BookText.sizes + [text.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) } }.pickerStyle(.menu)
+            Toggle(isOn: bind(\.bold)) { Image(systemName: "bold") }.help("Fett").accessibilityLabel("Fett")
+            Toggle(isOn: bind(\.italic)) { Image(systemName: "italic") }.help("Kursiv, falls die Schrift das hat").accessibilityLabel("Kursiv")
+        }.toggleStyle(.button)
+        Picker("Ausrichtung", selection: bind(\.align)) { ForEach(BookText.Align.allCases, id: \.self) { Image(systemName: $0.icon).accessibilityLabel($0.title).tag($0) } }.pickerStyle(.segmented)
+        HStack(spacing: 7) {
+            Text("Farbe"); Spacer()
+            ForEach(BookText.inks, id: \.0) { value, name in
+                Button { set { $0.ink = value } } label: {
+                    Circle().fill(Color(cgColor: BookText.color(value))).frame(width: 20, height: 20).overlay { Circle().strokeBorder(text.ink == value ? Color.accentColor : .gray.opacity(0.5), lineWidth: text.ink == value ? 3 : 1) }
+                }.buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(text.ink == value ? .isSelected : [])
+            }
+        }
+        Picker("Hintergrund", selection: bind(\.back)) { ForEach(BookText.Back.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.menu)
+        HStack {
+            Text("Mittig"); Spacer()
+            Button("Waagerecht") { center(true) }; Button("Senkrecht") { center(false) }
+        }.controlSize(.small)
+        if !text.fits(design.format) { Label("Der Text ist zu lang für die Seite, das Ende fehlt. Kürze ihn, nimm eine kleinere Schrift oder mach das Feld breiter.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+        Text("Ziehe den Text auf der Seite an seinen Platz. Mit den Punkten links und rechts änderst du die Breite.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+    private func center(_ across: Bool) {
+        let box = text.frame(design.format), trim = design.format.trim
+        set { if across { $0.x = trim.midX - box.width/2 } else { $0.y = trim.midY - box.height/2 } }
+    }
+}

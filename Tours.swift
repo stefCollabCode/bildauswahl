@@ -106,7 +106,7 @@ struct BookMapView: View {
             }
         }.frame(width: wide, height: format.height*scale, alignment: .topLeading)
     }
-    private func pick() { if design.page != sheet.id || design.slot != nil || design.swapping != nil { design.page = sheet.id; design.slot = nil; design.swapping = nil } }
+    private func pick() { if design.page != sheet.id || design.slot != nil || design.text != nil || design.swapping != nil { design.page = sheet.id; design.slot = nil; design.text = nil; design.swapping = nil } }
 }
 
 /// Einstellungen einer Kartenseite rechts neben dem Buch.

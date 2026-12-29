@@ -10,8 +10,14 @@ import SwiftUI
     @Published private(set) var sizes = [String: CGSize]()
     @Published private(set) var id: UUID?
     var picks: [String] { book.album }
-    @Published var page: UUID?
-    @Published var slot: Int?
+    @Published var page: UUID? { didSet { if page != oldValue, text != nil { text = nil } } }
+    @Published var slot: Int? { didSet { if slot != nil, text != nil { text = nil } } }
+    /// Der markierte Text auf der Seite.
+    @Published var text: UUID?
+    /// Das Schreibfeld rechts soll gleich bereit sein.
+    @Published var typing = false
+    /// Gibt die Tasten nach dem Schreiben an das Buch zurück.
+    var leaveField: () -> Void = {}
     /// Der nächste Klick auf ein Bild tauscht es mit diesem.
     @Published var swapping: Spot?
     @Published var error: String?
@@ -97,7 +103,7 @@ import SwiftUI
             defer { if self.id == id { loading = false } }
             // Nur ein Buch ohne Seiten bekommt einen Vorschlag. Alles andere bleibt, wie es gespeichert wurde.
             if book.bare, !book.album.isEmpty {
-                if book.cards > 0 { await learnDates(book.album); guard !Task.isCancelled else { return } }
+                if book.kept > 0 { await learnDates(book.album); guard !Task.isCancelled else { return } }
                 propose(); past = []
             }
             start()
@@ -149,7 +155,7 @@ import SwiftUI
         opening?.cancel(); sorter?.cancel(); sorting = false; endPreview()
         if let id, let page { lastPages[id] = page }
         if keep { flush() } else { saving?.cancel(); saving = nil }
-        active = false; loading = false; book = BookLayout(); sizes = [:]; page = nil; slot = nil; swapping = nil; past = []; lastChange = nil; id = nil
+        active = false; loading = false; book = BookLayout(); sizes = [:]; page = nil; slot = nil; text = nil; typing = false; swapping = nil; past = []; lastChange = nil; id = nil
     }
     /// Sofort sichern, etwa beim Schließen.
     func flush() {
@@ -186,6 +192,50 @@ import SwiftUI
     private func checkSelection() {
         if let page, !book.has(page) { self.page = nil; slot = nil }
         if let page, let slot, slot >= book.slots(page) { self.slot = nil }
+        if let text, current?.words.contains(where: { $0.id == text }) != true { self.text = nil }
+    }
+
+    // MARK: Freie Texte
+    var words: BookText? { current?.words.first { $0.id == text } }
+    /// Schreibt auf die gewählte Seite, ohne Auswahl auf die erste. Das Cover hat seine eigenen Titelfelder.
+    var canAddText: Bool { !loading && !book.pages.isEmpty && page != BookCover.id }
+    func addText() {
+        guard canAddText, let home = current?.id ?? book.pages.first?.id, let sheet = book.pages.first(where: { $0.id == home }) else { return }
+        // Neue Texte sehen aus wie der letzte im Buch, damit alles zusammenpasst.
+        var new = book.pages.flatMap(\.words).last ?? BookText()
+        new.id = UUID(); new.text = ""; new.width = min(new.width, 110)
+        let area = format.trim, tall = new.frame(format).height
+        new.x = area.midX - new.width/2; new.y = sheet.map == nil && sheet.photos.allSatisfy { $0 == nil } ? area.midY - tall/2 : area.maxY - 30 - tall
+        while sheet.words.contains(where: { abs($0.x - new.x) < 4 && abs($0.y - new.y) < 4 }) { new.x += 6; new.y -= 10 }
+        // Über einem Foto oder einer Karte braucht die Schrift einen ruhigen Grund.
+        let box = new.frame(format), covered = sheet.map != nil || zip(sheet.photos, frames(sheet)).contains { $0 != nil && $1.intersects(box) }
+        if covered, new.back == .none { new.back = .field } else if !covered { new.back = .none; if new.ink == 0xFFFFFF { new.ink = 0x262626 } }
+        edit(home) { $0.texts = $0.words + [new] }
+        page = home; slot = nil; swapping = nil; text = new.id; typing = true
+    }
+    func pickText(_ page: UUID, _ id: UUID, typing: Bool = false) {
+        if self.page != page || text != id || slot != nil || swapping != nil { self.page = page; slot = nil; swapping = nil; text = id; lastChange = nil; if !typing { leaveField() } }
+        if typing { self.typing = true }
+    }
+    /// `same` fasst Tippen zu einem Schritt für „Rückgängig“ zusammen.
+    func setText(_ page: UUID, _ id: UUID, _ same: String? = nil, _ body: (inout BookText) -> Void) {
+        edit(page, same.map { "text-\(id)-" + $0 }) { sheet in if let i = sheet.texts?.firstIndex(where: { $0.id == id }) { body(&sheet.texts![i]) } }
+    }
+    func copyText(_ page: UUID, _ id: UUID) {
+        guard var new = book.pages.first(where: { $0.id == page })?.words.first(where: { $0.id == id }) else { return }
+        new.id = UUID(); new.x += 6; new.y += 8
+        edit(page) { $0.texts = $0.words + [new] }
+        self.page = page; slot = nil; text = new.id
+    }
+    func deleteText(_ page: UUID, _ id: UUID) {
+        edit(page) { sheet in sheet.texts = sheet.words.filter { $0.id != id }; if sheet.words.isEmpty { sheet.texts = nil } }
+        leaveField()
+    }
+    /// Pfeiltasten schieben den markierten Text um einen Millimeter.
+    func nudge(_ dx: Double, _ dy: Double) {
+        guard let page, let old = words else { return }
+        let box = old.frame(format)
+        setText(page, old.id, "nudge") { t in t.x = box.minX + dx; t.y = box.minY + dy; let fixed = t.frame(format); t.x = fixed.minX; t.y = fixed.minY }
     }
 
     // MARK: Cover
@@ -228,8 +278,8 @@ import SwiftUI
         // Was auf dem Cover steht, kommt innen nicht noch einmal vor.
         let front = book.front, files = readable(picks.filter { !front.contains($0) })
         let pages = BookLayout.chapters(files, old: book.pages, legs, dates: taken, format: format, captions: book.captions, count: count)
-            ?? BookLayout.keepMaps(book.pages, in: BookLayout.suggest(files, format: format, captions: book.captions, count: count.map { max(1, $0 - book.cards) }))
-        change(step) { $0.pages = pages; $0.wanted = count }
+            ?? BookLayout.keepMaps(book.pages, in: BookLayout.suggest(files, format: format, captions: book.captions, count: count.map { max(1, $0 - book.kept) }))
+        change(step) { $0.pages = BookLayout.keepTexts($0.pages, in: pages); $0.wanted = count }
         page = book.pages.first?.id; slot = nil
     }
     /// Übernimmt eine Reihenfolge und verteilt die Fotos danach neu, alles in einem Schritt für „Rückgängig“.
@@ -341,7 +391,7 @@ import SwiftUI
     func placeAll() {
         var rest = readable(unplaced)
         change { b in
-            for i in b.pages.indices { for s in b.pages[i].photos.indices where b.pages[i].photos[s] == nil && !rest.isEmpty { b.pages[i].photos[s] = BookPhoto(file: rest.removeFirst().0) } }
+            for i in b.pages.indices where !b.pages[i].solo { for s in b.pages[i].photos.indices where b.pages[i].photos[s] == nil && !rest.isEmpty { b.pages[i].photos[s] = BookPhoto(file: rest.removeFirst().0) } }
             b.pages += BookLayout.suggest(rest, format: format, captions: b.captions)
         }
     }
@@ -489,7 +539,7 @@ struct BookPageView: View {
     var body: some View {
         let format = design.format, scale = width/format.trim.width, (slots, named) = design.placed(sheet)
         ZStack(alignment: .topLeading) {
-            Color.white.contentShape(Rectangle()).onTapGesture { design.page = sheet.id; design.slot = nil; design.swapping = nil }
+            Color.white.contentShape(Rectangle()).onTapGesture { design.page = sheet.id; design.slot = nil; design.text = nil; design.swapping = nil }
             if sheet.map != nil { BookMapView(design: design, sheet: sheet, scale: scale) }
             ForEach(Array(slots.enumerated()), id: \.offset) { i, slot in
                 let spot = BookDesign.Spot(page: sheet.id, slot: i)
@@ -503,6 +553,7 @@ struct BookPageView: View {
                     BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.layout.style == .bleed, format: format, scale: scale, text: named[i])
                 }
             }
+            ForEach(sheet.words) { BookTextView(design: design, page: sheet.id, text: $0, scale: scale, frames: frames) }
         }
         .frame(width: format.width*scale, height: format.height*scale, alignment: .topLeading)
         .offset(x: -format.bleed*scale, y: -format.bleed*scale)
@@ -521,8 +572,9 @@ struct BookPageView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).help("Zu wenig Bildpunkte für diese Größe. Das Foto kann im Druck unscharf wirken.")
                 }
             } else if !plain {
-                Rectangle().fill(Color.gray.opacity(0.12)).overlay { Rectangle().strokeBorder(.gray.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5])) }
-                Image(systemName: "plus").foregroundStyle(.gray)
+                // Auf einer reinen Textseite tritt das leere Feld zurück, nimmt aber weiter ein Foto auf.
+                Rectangle().fill(Color.gray.opacity(sheet.solo ? 0 : 0.12)).overlay { Rectangle().strokeBorder(.gray.opacity(sheet.solo ? 0.25 : 0.6), style: StrokeStyle(lineWidth: 1, dash: [5])) }
+                if !sheet.solo { Image(systemName: "plus").foregroundStyle(.gray) }
             }
             if chosen || design.swapping == spot { Rectangle().inset(by: format.bleed*scale*(sheet.layout.style == .bleed ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3) }
         }.contentShape(Rectangle()).onTapGesture { design.select(spot) }
@@ -544,6 +596,9 @@ struct BookPageView: View {
 /// Wo die Bildfelder gerade liegen. Bewusst nicht beobachtet, damit das Merken nichts neu zeichnet.
 final class SlotFrames {
     var rects = [BookDesign.Spot: CGRect]()
+    /// Texte liegen über den Fotos. Wer dort zu ziehen beginnt, meint den Text.
+    var texts = [UUID: CGRect]()
+    func onText(_ p: CGPoint) -> Bool { texts.values.contains { $0.insetBy(dx: -9, dy: 0).contains(p) } }
     /// Sichtbarer Bereich der Seiten. Felder, die unter der Leiste liegen, zählen nicht als Ziel.
     var visible = CGRect.infinite
     func spot(at p: CGPoint) -> BookDesign.Spot? { visible.contains(p) ? rects.first { $0.value.contains(p) }?.key : nil }
@@ -578,6 +633,7 @@ struct BookDesignView: View {
         }
         .overlay { if let dragged { CroppedPhoto(url: design.url(dragged), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: thumb(dragged, 100)).shadow(radius: 6).position(point).allowsHitTesting(false) } }
         .frame(maxWidth: .infinity, maxHeight: .infinity).onChange(of: dragging) { _, on in if !on { dragged = nil; target = nil } }
+        .onChange(of: design.text) { _, now in if now != nil, tab != .layout { tab = .layout } }
     }
     private func thumb(_ name: String, _ height: Double) -> CGSize { CGSize(width: height*min(2.5, max(0.4, design.aspect(name) ?? 1.5)), height: height) }
     private func drag(_ name: String, _ drop: @escaping (BookDesign.Spot) -> Void) -> some Gesture<DragGesture.Value> {
@@ -616,6 +672,7 @@ struct BookDesignView: View {
     private func move(_ page: UUID) -> some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .named("book")).updating($dragging) { _, state, _ in state = true }
             .onChanged { value in
+                if slots.onText(value.startLocation) { return }
                 if dragged == nil, let spot = spot(value.startLocation, page), let photo = design.book[page, spot.slot] { dragged = photo.file }
                 point = value.location
                 target = dragged == nil ? nil : slots.spot(at: point)
@@ -697,6 +754,7 @@ struct BookPanel: View {
                     if let slot = design.slot, let photo = cover.shown(slot) { crop(photo, slot); Divider() }
                     CoverPanel(design: design, cover: cover, shape: shape)
                 } else if let sheet = design.current, let i = design.book.pages.firstIndex(where: { $0.id == sheet.id }) {
+                    if let text = design.words { TextPanel(design: design, page: sheet.id, text: text).id(text.id); Divider() }
                     if let photo = design.photo, let slot = design.slot { crop(photo, slot); Divider() }
                     if design.cuts(sheet) { whole(sheet); Divider() }
                     HStack {
@@ -798,10 +856,10 @@ struct PageCountPanel: View {
     }
     private func run(_ action: (Int) -> Void) { action(design.format.allowed(count)); close() }
     var body: some View {
-        let now = design.book.pages.count, next = design.format.allowed(count), cards = design.book.cards
+        let now = design.book.pages.count, next = design.format.allowed(count), cards = design.book.kept
         VStack(alignment: .leading, spacing: 12) {
             HStack { Text("Anzahl der Seiten").font(.headline); Spacer(); PageCountField(count: $count, format: design.format) }
-            Text("Möglich sind \(design.format.pages.lowerBound) bis \(design.format.pages.upperBound) Seiten. " + (cards == 0 ? "" : "Davon \(cards == 1 ? "ist 1 eine Karte" : "sind \(cards) Karten"). ") + (next > cards ? PageCountField.hint(design.picks.count, next - cards) : "Für Fotos bleibt so keine Seite.")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Möglich sind \(design.format.pages.lowerBound) bis \(design.format.pages.upperBound) Seiten. " + (cards == 0 ? "" : "Davon \(cards == 1 ? "ist 1 eine Karte oder Textseite" : "sind \(cards) Karten oder Textseiten"). ") + (next > cards ? PageCountField.hint(design.picks.count, next - cards) : "Für Fotos bleibt so keine Seite.")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             if design.picks.isEmpty && design.book.bare {
                 Button("Übernehmen") { run { design.want($0) } }.keyboardShortcut(.defaultAction)

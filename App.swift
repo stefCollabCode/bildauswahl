@@ -492,6 +492,7 @@ struct Workspace: View {
             for folder in Set(((try? shelf.read(id))?.album ?? []).map { BookPhoto.url($0).deletingLastPathComponent() }) { try edits.prepare(folder) }
         } catch { library.error="Die Bearbeitungen einiger Fotos sind nicht lesbar. Im Fotobuch erscheinen diese Fotos unbearbeitet.\n\n"+error.localizedDescription }
         design.openTour=openTour
+        design.leaveField={ refocus() }
         design.open(id) { edits[$0] }
         refocus()
     }
@@ -584,6 +585,21 @@ struct Workspace: View {
             }
             return .handled
         }
+        // Beim Schreiben gehören alle Tasten dem Textfeld.
+        if NSApp.keyWindow?.firstResponder is NSText { return .ignored }
+        if design.words != nil {
+            let step=key.modifiers.contains(.shift) ? 5.0 : 1.0
+            switch key.key {
+            case .leftArrow: later { design.nudge(-step,0) };return .handled
+            case .rightArrow: later { design.nudge(step,0) };return .handled
+            case .upArrow: later { design.nudge(0,-step) };return .handled
+            case .downArrow: later { design.nudge(0,step) };return .handled
+            case .return: later { design.typing=true };return .handled
+            case .escape: later { design.text=nil };return .handled
+            case .delete, .deleteForward: later { if let page=design.page, let text=design.text { design.deleteText(page,text) } };return .handled
+            default: break
+            }
+        }
         switch key.key {
         case .space: later { design.startPreview() }
         case .leftArrow: later { design.step(-1) }
@@ -600,6 +616,8 @@ struct Workspace: View {
         var notes=["\(book.pages.count == 1 ? "Eine Seite wird" : "\(book.pages.count) Seiten werden") als JPG-Datei in einen neuen Ordner gespeichert." + (book.cover == nil ? "" : " Das Cover kommt als eigene Datei dazu.")]
         if let hint=design.pageHint { notes.append(hint) }
         if book.empty>0 { notes.append(book.empty==1 ? "Ein Feld ist leer und bleibt weiß." : "\(book.empty) Felder sind leer und bleiben weiß.") }
+        let long=book.pages.enumerated().filter { $0.element.words.contains { !$0.fits(design.format) } }.map { "\($0.offset+1)" }
+        if !long.isEmpty { notes.append("Ein Text ist zu lang für seine Seite, das Ende fehlt (Seite \(long.joined(separator:", ")))." ) }
         if design.coarseCount>0 { notes.append(design.coarseCount==1 ? "Ein Foto hat zu wenig Bildpunkte für seine Größe." : "\(design.coarseCount) Fotos haben zu wenig Bildpunkte für ihre Größe.") }
         guard let chosen=chooseTarget(title:"Fotobuch exportieren",message:notes.joined(separator:"\n"),name:book.name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")+" – Seiten",source:library.folder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")) else { return }
         let maps=tours.maps(book)
@@ -625,6 +643,8 @@ struct Workspace: View {
             Button { design.undo() } label:{ Label("Rückgängig",systemImage:"arrow.uturn.backward") }.disabled(design.past.isEmpty).help("Letzte Änderung am Buch zurücknehmen")
             Button { if design.book.pages.isEmpty { design.propose() } else { asksPropose=true } } label:{ Label("Neuer Vorschlag",systemImage:"wand.and.stars") }.disabled(design.loading || design.picks.isEmpty).help("Alle Fotos dieses Buchs neu verteilen. Mit Rückgängig kommst du zurück.")
             mapMenu
+            Button { design.addText() } label:{ Label("Text",systemImage:"textformat").labelStyle(.titleAndIcon) }
+                .disabled(!design.canAddText).help(design.page == BookCover.id ? "Titel und Untertitel des Covers schreibst du rechts." : "Einen Text auf die gewählte Seite schreiben")
             Toggle(isOn:Binding(get:{ design.book.captions },set:{ design.setCaptions($0) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
                 .disabled(design.loading).help("Ortsnamen zu den Fotos schreiben. Dafür gehen die Koordinaten der Fotos an Apple.")
         }

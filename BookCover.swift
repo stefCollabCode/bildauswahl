@@ -122,11 +122,11 @@ struct BookCover: Codable, Equatable, Sendable {
         let wish = NSFontDescriptor(fontAttributes: [.family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue]])
         return NSFont(descriptor: wish, size: size).flatMap { $0.familyName == family ? $0 : nil }
     }
-    var fontTitle: String { family ?? face.title }
-    var fontMissing: Bool { family.map { Self.font($0, 12, .regular) == nil } ?? false }
     static let mm = 25.4/72
-    private func font(_ size: Double, _ weight: NSFont.Weight) -> NSFont {
-        if let family, let font = Self.font(family, size, weight) { return font }
+    private func font(_ size: Double, _ weight: NSFont.Weight) -> NSFont { Self.font(family, face, size, weight) }
+    /// Die gewünschte Schriftfamilie oder, wenn sie fehlt, die Grundschrift.
+    static func font(_ family: String?, _ face: Face, _ size: Double, _ weight: NSFont.Weight) -> NSFont {
+        if let family, let font = font(family, size, weight) { return font }
         let base = NSFont.systemFont(ofSize: size, weight: weight)
         return face == .classic ? base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base : base
     }
@@ -213,7 +213,7 @@ struct CoverView: View {
     var body: some View {
         let scale = width/shape.trim.width, slots = cover.frames(shape), bleed = shape.size.bleed
         ZStack(alignment: .topLeading) {
-            Color(cgColor: cover.cgColor).contentShape(Rectangle()).onTapGesture { design.page = BookCover.id; design.slot = nil; design.swapping = nil }
+            Color(cgColor: cover.cgColor).contentShape(Rectangle()).onTapGesture { design.page = BookCover.id; design.slot = nil; design.text = nil; design.swapping = nil }
             ForEach(slots.keys.sorted(), id: \.self) { i in
                 let slot = slots[i]!, spot = BookDesign.Spot(page: BookCover.id, slot: i)
                 field(spot, slot, scale).frame(width: slot.width*scale, height: slot.height*scale)
@@ -279,33 +279,36 @@ private struct CoverIcon: View {
 
 /// Liste der Schriften, jede in ihrem eigenen Aussehen.
 struct FontChooser: View {
-    @ObservedObject var design: BookDesign
-    let cover: BookCover
+    let family: String?, face: BookCover.Face
+    /// Familie und Grundschrift; nil bei der Grundschrift lässt sie, wie sie ist.
+    let choose: (String?, BookCover.Face?) -> Void
     @State private var open = false
+    private var title: String { family ?? face.title }
+    private var missing: Bool { family.map { BookCover.font($0, 12, .regular) == nil } ?? false }
     var body: some View {
         HStack {
             Text("Schriftart"); Spacer()
-            Button { open = true } label: { HStack(spacing: 5) { Text(cover.fontTitle).lineLimit(1); Image(systemName: "chevron.up.chevron.down").font(.caption2) } }
-                .accessibilityLabel("Schriftart: " + cover.fontTitle)
+            Button { open = true } label: { HStack(spacing: 5) { Text(title).lineLimit(1); Image(systemName: "chevron.up.chevron.down").font(.caption2) } }
+                .accessibilityLabel("Schriftart: " + title)
                 .popover(isPresented: $open, arrowEdge: .leading) {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(BookCover.Face.allCases, id: \.self) { face in
-                                row(face.title, .system(size: 16, design: face == .classic ? .serif : .default), cover.family == nil && cover.face == face) { $0.family = nil; $0.face = face }
+                                row(face.title, .system(size: 16, design: face == .classic ? .serif : .default), family == nil && self.face == face, nil, face)
                             }
-                            ForEach(BookCover.families, id: \.self) { family($0) }
+                            ForEach(BookCover.families, id: \.self) { named($0) }
                             Divider().padding(.vertical, 6)
                             Text("Weitere Schriften auf diesem Mac").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.bottom, 4)
-                            ForEach(BookCover.others, id: \.self) { family($0) }
+                            ForEach(BookCover.others, id: \.self) { named($0) }
                         }.padding(.vertical, 8)
                     }.frame(width: 270, height: 420)
                 }
         }
-        if cover.fontMissing { Text("Diese Schrift gibt es auf diesem Mac nicht. Gezeigt und gedruckt wird „\(cover.face.title)“.").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+        if missing { Text("Diese Schrift gibt es auf diesem Mac nicht. Gezeigt und gedruckt wird „\(face.title)“.").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
     }
-    private func family(_ name: String) -> some View { row(name, .custom(BookCover.font(name, 16, .regular)?.fontName ?? name, fixedSize: 16), cover.family == name) { $0.family = name } }
-    private func row(_ name: String, _ font: Font, _ on: Bool, _ body: @escaping (inout BookCover) -> Void) -> some View {
-        Button { design.setCover(nil, body); open = false } label: {
+    private func named(_ name: String) -> some View { row(name, .custom(BookCover.font(name, 16, .regular)?.fontName ?? name, fixedSize: 16), family == name, name, nil) }
+    private func row(_ name: String, _ font: Font, _ on: Bool, _ family: String?, _ face: BookCover.Face?) -> some View {
+        Button { choose(family, face); open = false } label: {
             HStack { Text(name).font(font).lineLimit(1); Spacer(); if on { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) } }
                 .padding(.horizontal, 12).frame(height: 28).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
@@ -339,7 +342,7 @@ struct CoverPanel: View {
         TextField("Titel", text: bind(\.title, "title"), axis: .vertical).lineLimit(1...3)
         TextField("Untertitel", text: bind(\.subtitle, "subtitle"), axis: .vertical).lineLimit(1...3)
         Toggle("Titel auf den Buchrücken", isOn: bind(\.spine, "spine"))
-        FontChooser(design: design, cover: cover)
+        FontChooser(family: cover.family, face: cover.face) { family, face in design.setCover { $0.family = family; if let face { $0.face = face } } }
         // Bücher aus älteren Versionen können krumme Größen haben, die bleiben wählbar.
         Picker("Schriftgröße", selection: bind(\.points, "points")) {
             ForEach(Set(BookCover.sizes + [cover.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) }

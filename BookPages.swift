@@ -182,8 +182,10 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     var photos: [BookPhoto?]
     /// Gesetzt, wenn die Seite eine Etappenkarte zeigt. Dann gibt es keine Fotofelder.
     var map: BookMap?
+    /// Frei platzierte Texte; nil, wenn die Seite nie welche hatte.
+    var texts: [BookText]?
     static func blank() -> BookSheet { BookSheet(template: BookTemplate.whole(1).id, photos: [nil]) }
-    var isBlank: Bool { map == nil && photos.allSatisfy { $0 == nil } }
+    var isBlank: Bool { map == nil && !hasText && photos.allSatisfy { $0 == nil } }
     var layout: BookTemplate { BookTemplate.find(template) ?? BookTemplate.all[0] }
     /// Die Fotofelder und die Ortsnamen, die dabei stehen. `place` liefert den Ort eines Fotos.
     /// Das Land steht nur bei Fotos aus `countries`, denn in einem Reisebuch ist es fast immer dasselbe.
@@ -250,17 +252,19 @@ struct BookLayout: Codable, Equatable, Sendable {
     }
     func slots(_ page: UUID) -> Int { page == BookCover.id ? cover?.photos.count ?? 0 : pages.first { $0.id == page }?.photos.count ?? 0 }
     func has(_ page: UUID) -> Bool { page == BookCover.id ? cover != nil : pages.contains { $0.id == page } }
-    /// Setzt neue Fotoseiten ein und lässt vorhandene Kartenseiten an ihrem Platz.
+    /// Setzt neue Fotoseiten ein und lässt vorhandene Karten- und Textseiten an ihrem Platz.
     static func keepMaps(_ old: [BookSheet], in fresh: [BookSheet]) -> [BookSheet] {
         var result = fresh
-        for (i, page) in old.enumerated() where page.map != nil { result.insert(page, at: min(i, result.count)) }
+        for (i, page) in old.enumerated() where page.fixed { result.insert(page, at: min(i, result.count)) }
         return result
     }
-    /// Noch keine Seite mit Fotofeldern, höchstens Karten.
-    var bare: Bool { pages.allSatisfy { $0.map != nil } }
+    /// Noch keine Fotoseite, höchstens Karten und reine Textseiten.
+    var bare: Bool { pages.allSatisfy(\.fixed) }
     /// Anzahl der Kartenseiten. Sie zählen zur Seitenzahl, nehmen aber keine Fotos auf.
     var cards: Int { pages.filter { $0.map != nil }.count }
-    var empty: Int { pages.reduce(0) { $0 + $1.photos.filter { $0 == nil }.count } }
+    /// Karten und reine Textseiten zusammen.
+    var kept: Int { pages.filter(\.fixed).count }
+    var empty: Int { pages.filter { !$0.solo }.reduce(0) { $0 + $1.photos.filter { $0 == nil }.count } }
 
     /// Verteilt Bilder der Reihe nach auf Seiten. Die Felder richten sich nach den Fotos, damit nichts abgeschnitten wird.
     /// `count` legt die Seitenzahl fest. Dann bleiben bei zu vielen Fotos welche übrig, bei zu wenigen sind die letzten Seiten leer.
@@ -384,7 +388,11 @@ enum BookPrint {
     static func render(_ page: BookSheet, format: BookFormat, captions: Bool, countries: [String]? = nil, edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil) throws -> CGImage {
         if page.map != nil {
             guard let image = map?.map.image(map!.data, width: Int((format.width*dpi/25.4).rounded())) else { throw ReviewError("Eine Karte konnte nicht gezeichnet werden.") }
-            return image
+            guard page.hasText else { return image }
+            let c = try canvas(format.width, format.height, CGColor(gray: 1, alpha: 1))
+            c.draw(image, in: CGRect(x: 0, y: 0, width: c.width, height: c.height)); page.drawTexts(c, format)
+            guard let result = c.makeImage() else { throw ReviewError("Eine Buchseite konnte nicht erstellt werden.") }
+            return result
         }
         let photos = page.photos.map { p in p.map { ($0, BookPhoto.url($0.file)) } }
         let sizes = try photos.map { p -> CGSize? in
@@ -418,6 +426,7 @@ enum BookPrint {
                 CTLineDraw(line, c); c.restoreGState()
             }
         }
+        page.drawTexts(c, format)
         guard let result = c.makeImage() else { throw ReviewError("Eine Buchseite konnte nicht erstellt werden.") }
         return result
     }
