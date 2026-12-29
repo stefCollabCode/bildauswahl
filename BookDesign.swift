@@ -664,16 +664,17 @@ struct BookDesignView: View {
     private var pages: some View {
         GeometryReader { room in ScrollViewReader { reader in
             let need = width*2 + 2 + 2*BookZoom.edge, wide = need > room.size.width
-            ScrollView(wide ? [.vertical, .horizontal] : .vertical) {
+            // Immer beide Richtungen: Ein Wechsel mitten im Zoomen lässt das Buch springen.
+            ScrollView([.vertical, .horizontal]) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: width*2 + 2), spacing: 28)], spacing: 26) {
-                    if let shape = design.shape { cover(shape).background { place(BookCover.id) }.id(-1) }
+                    if let shape = design.shape { cover(shape).background { BookPlace(zoom: zoom, page: BookCover.id) }.id(-1) }
                     ForEach(Array(design.spreads.enumerated()), id: \.offset) { n, pair in
                         HStack(alignment: .top, spacing: 1) {
                             ForEach(0..<2, id: \.self) { side in sheet(pair[side], number: n*2 + side) }
                         }.id(n)
                     }
                 }.padding(BookZoom.edge).frame(width: max(need, room.size.width)).background { BookZoomPad(zoom: zoom) }
-            }.background(Color(nsColor: .underPageBackgroundColor))
+            }.scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .background { GeometryReader { geo in
                 let area = geo.frame(in: .named("book"))
                 Color.clear.onAppear { slots.visible = area; zoom.visible = area }.onChange(of: area) { _, now in slots.visible = now; zoom.visible = now }
@@ -681,6 +682,7 @@ struct BookDesignView: View {
             .onAppear {
                 zoom.width = width; zoom.resize = resize; design.magnify = magnify
                 if design.page != nil, design.page != design.book.pages.first?.id, let id = design.page { DispatchQueue.main.async { show(id, reader) } }
+                else { zoom.middle() }
             }
             .onDisappear { design.magnify = nil }
             .onChange(of: width) { _, now in zoom.width = now }
@@ -691,6 +693,8 @@ struct BookDesignView: View {
                 show(id, reader)
             }
         } }
+        // Der schmale Rand hält die Seiten neben der Seitenleiste. Sonst reichen sie unter sie, und die Mitte stimmt nicht.
+        .padding(.leading, 1).background(Color(nsColor: .underPageBackgroundColor))
     }
     private func show(_ id: UUID, _ reader: ScrollViewProxy) {
         zoom.release()
@@ -712,13 +716,6 @@ struct BookDesignView: View {
         // Gerade Seiten liegen links, die Mitte der Doppelseite ist also ihr rechter Rand.
         let left = design.book.pages.firstIndex { $0.id == page }.map { $0 % 2 == 1 } ?? false
         zoom.center(page, u: page == BookCover.id ? 0.5 : left ? 1 : 0, v: 0.5, width: BookZoom.fit(area.size, ratio: trim.width/trim.height))
-    }
-    /// Meldet, wo eine Seite gerade liegt.
-    private func place(_ id: UUID) -> some View {
-        GeometryReader { geo in
-            let frame = geo.frame(in: .named("book"))
-            Color.clear.onAppear { zoom.moved(id, frame) }.onDisappear { zoom.pages[id] = nil }.onChange(of: frame) { _, now in zoom.moved(id, now) }
-        }
     }
     /// Dieselbe Bewegung auf Seiten und Cover: ein Foto auf ein anderes Feld ziehen.
     private func move(_ page: UUID) -> some Gesture {
@@ -758,7 +755,7 @@ struct BookDesignView: View {
                 BookPageView(design: design, sheet: page, width: width, frames: slots)
                     .overlay { if design.page == page.id { Rectangle().strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5).allowsHitTesting(false) } }
                     .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
-                    .background { place(page.id) }
+                    .background { BookPlace(zoom: zoom, page: page.id).id(page.id) }
                     .simultaneousGesture(move(page.id))
                 Text("\(number)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }.id(page.id)

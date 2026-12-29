@@ -14,7 +14,10 @@ import SwiftUI
     weak var pad: Pad?
     var width = 300.0, resize: (Double) -> Void = { _ in }
     /// Lage der Seiten und des sichtbaren Bereichs, beides im Koordinatensystem „book“.
-    var pages = [UUID: CGRect](), visible = CGRect.zero
+    private(set) var pages = [UUID: CGRect]()
+    var visible = CGRect.zero
+    /// Welche Ansicht eine Seite gerade zeigt. Verschwundene Ansichten melden sonst noch ihre alte Lage.
+    private var shown = [UUID: UUID]()
 
     static func keep(_ width: Double) -> Double { min(most, max(least, width)) }
     /// Eine Doppelseite, so groß wie sie ganz ins Fenster passt. `ratio` ist Breite durch Höhe einer Seite.
@@ -41,11 +44,23 @@ import SwiftUI
         // Die neue Größe steht oft erst nach dem nächsten Zeichnen fest, deshalb wird danach noch einmal nachgerückt.
         for wait in [0.0, 0.05, 0.15] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.settle() } }
     }
-    func moved(_ page: UUID, _ frame: CGRect) { pages[page] = frame; if hold?.page == page { settle() } }
+    func appeared(_ page: UUID, by view: UUID, _ frame: CGRect) { shown[page] = view; moved(page, by: view, frame) }
+    func moved(_ page: UUID, by view: UUID, _ frame: CGRect) {
+        guard shown[page] == view else { return }
+        pages[page] = frame; if hold?.page == page { settle() }
+    }
+    func gone(_ page: UUID, by view: UUID) { if shown[page] == view { shown[page] = nil; pages[page] = nil } }
     private func settle() {
         guard let h = hold, h.until > Date(), let r = pages[h.page] else { return }
         let dx = r.minX + h.u*r.width - h.at.x, dy = r.minY + h.v*r.height - h.at.y
         if abs(dx) > 0.5 || abs(dy) > 0.5 { pad?.scroll(dx, dy) }
+    }
+    /// Rückt das Buch waagerecht in die Mitte, falls es breiter ist als das Fenster.
+    func middle() {
+        for wait in [0.0, 0.05, 0.15] { DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, self.hold == nil, let pad = self.pad, let area = pad.enclosingScrollView else { return }
+            pad.scroll(pad.convert(CGPoint(x: pad.bounds.midX, y: 0), to: area).x - area.bounds.midX, 0)
+        } }
     }
     /// Sobald man selbst scrollt, gilt die gemerkte Stelle nicht mehr.
     func release() { hold = nil }
@@ -84,4 +99,16 @@ struct BookZoomPad: NSViewRepresentable {
     func makeNSView(context: Context) -> BookZoom.Pad { let pad = BookZoom.Pad(); pad.zoom = zoom; zoom.pad = pad; return pad }
     func updateNSView(_ pad: BookZoom.Pad, context: Context) { pad.zoom = zoom; zoom.pad = pad }
     static func dismantleNSView(_ pad: BookZoom.Pad, coordinator: ()) { pad.stop() }
+}
+
+/// Meldet, wo eine Seite gerade liegt.
+struct BookPlace: View {
+    let zoom: BookZoom, page: UUID
+    @State private var me = UUID()
+    var body: some View {
+        GeometryReader { geo in
+            let frame = geo.frame(in: .named("book"))
+            Color.clear.onAppear { zoom.appeared(page, by: me, frame) }.onDisappear { zoom.gone(page, by: me) }.onChange(of: frame) { _, now in zoom.moved(page, by: me, now) }
+        }
+    }
 }
