@@ -16,7 +16,7 @@ struct BookText: Codable, Equatable, Identifiable, Sendable {
         var title: String { self == .none ? "Ohne" : self == .shadow ? "Schatten" : "Feld" }
     }
     static let sizes: [Double] = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72, 96]
-    static let inks: [(Int, String)] = [(0x262626, "Schwarz"), (0xFFFFFF, "Weiß"), (0x77777C, "Grau"), (0x9C4A33, "Rostrot"), (0x3F5E4B, "Waldgrün"), (0x27435E, "Nachtblau"), (0xB98A2F, "Ocker")]
+    static let inks: [(Int, String)] = [(0x262626, "Schwarz"), (0x404040, "Anthrazit"), (0x77777C, "Grau"), (0xFFFFFF, "Weiß"), (0x9C4A33, "Rostrot"), (0x3F5E4B, "Waldgrün"), (0x27435E, "Nachtblau"), (0xB98A2F, "Ocker")]
     /// So weit bleiben Texte vom geschnittenen Rand weg.
     static let margin = 4.0, narrow = 15.0
 
@@ -112,12 +112,17 @@ struct BookLettering: Codable, Equatable, Sendable {
     /// Eine Schriftfamilie dieses Macs. Fehlt sie, gilt `face`.
     var family: String?
     var points = 10.0
+    /// Farbe unter den Fotos, nil ist Anthrazit. Im Foto bleibt die Schrift weiß mit Schatten, sonst wäre sie oft nicht zu lesen.
+    var ink: Int?
+    static let plain = 0x404040
+    /// Dieselben Farben wie bei den freien Texten. Weiß fehlt, weil es auf der weißen Seite nicht zu sehen wäre.
+    static let inks = BookText.inks.filter { $0.0 != 0xFFFFFF }
     /// Zeichnet einen Ortsnamen unter sein Foto oder, bei `inside`, unten rechts hinein. Bearbeiten, Vorschau und Druck benutzen dieselbe Funktion.
     /// `c` rechnet in Millimetern mit Ursprung unten links, `height` ist die Höhe der Seite.
     func draw(_ c: CGContext, _ text: String, _ slot: CGRect, inside: Bool, _ format: BookFormat, height: Double) {
         // Gerechnet wird in Bildpunkten des Drucks, damit die Buchstabenabstände überall dieselben sind.
         let k = BookPrint.dpi/25.4, size = points/72*BookPrint.dpi
-        let style: [NSAttributedString.Key: Any] = [.font: BookCover.font(family, face, size, inside ? .medium : .regular), .foregroundColor: inside ? NSColor.white : NSColor(white: 0.25, alpha: 1)]
+        let style: [NSAttributedString.Key: Any] = [.font: BookCover.font(family, face, size, inside ? .medium : .regular), .foregroundColor: inside ? NSColor.white : ink.flatMap { NSColor(cgColor: BookText.color($0)) } ?? NSColor(white: 0.25, alpha: 1)]
         var line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: style))
         let room = (slot.width - (inside ? 10 : 0))*k
         // Die Schrift bleibt immer gleich groß, ein zu langer Name wird gekürzt.
@@ -260,10 +265,30 @@ struct BookTexts: View {
             Picker("Schriftgröße", selection: Binding(get: { now.points }, set: { v in design.setLettering { $0.points = v } })) {
                 ForEach(Set(BookLettering.sizes + [now.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) }
             }.pickerStyle(.menu)
-            if design.book.lettering != nil { Button("Zurücksetzen") { design.setLettering { $0 = BookLettering() } }.controlSize(.small).help("Wieder „Modern“ in 10 pt") }
-            Text("Gilt für alle Ortsnamen in diesem Buch.").font(.caption).foregroundStyle(.secondary)
+            InkRow(inks: BookLettering.inks, chosen: now.ink ?? BookLettering.plain) { v in design.setLettering { $0.ink = v == BookLettering.plain ? nil : v } }
+            if design.book.lettering != nil { Button("Zurücksetzen") { design.setLettering { $0 = BookLettering() } }.controlSize(.small).help("Wieder „Modern“ in 10 pt und Anthrazit") }
+            Text("Gilt für alle Ortsnamen in diesem Buch. Bei randlosen Fotos steht der Name im Foto und bleibt weiß, damit er lesbar ist.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
             Text("Ortsnamen zu den Fotos schaltest du oben mit „Orte“ ein. Danach wählst du hier ihre Schrift.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Farben zum Anklicken, bei Bildunterschriften und freien Texten gleich.
+struct InkRow: View {
+    let inks: [(Int, String)], chosen: Int, choose: (Int) -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack { Text("Textfarbe"); Spacer(); Text(inks.first { $0.0 == chosen }?.1 ?? "").foregroundStyle(.secondary) }
+            HStack(spacing: 6) {
+                ForEach(inks, id: \.0) { value, name in
+                    Button { choose(value) } label: {
+                        Circle().fill(Color(cgColor: BookText.color(value))).frame(width: 20, height: 20)
+                            .overlay { Circle().strokeBorder(.gray.opacity(0.5), lineWidth: 1) }
+                            .padding(2).overlay { if chosen == value { Circle().strokeBorder(Color.accentColor, lineWidth: 2) } }
+                    }.buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(chosen == value ? .isSelected : [])
+                }
+            }.padding(.leading, -2)
         }
     }
 }
@@ -298,14 +323,7 @@ struct TextPanel: View {
             Toggle(isOn: bind(\.italic)) { Image(systemName: "italic") }.help("Kursiv, falls die Schrift das hat").accessibilityLabel("Kursiv")
         }.toggleStyle(.button)
         Picker("Ausrichtung", selection: bind(\.align)) { ForEach(BookText.Align.allCases, id: \.self) { Image(systemName: $0.icon).accessibilityLabel($0.title).tag($0) } }.pickerStyle(.segmented)
-        HStack(spacing: 7) {
-            Text("Farbe"); Spacer()
-            ForEach(BookText.inks, id: \.0) { value, name in
-                Button { set { $0.ink = value } } label: {
-                    Circle().fill(Color(cgColor: BookText.color(value))).frame(width: 20, height: 20).overlay { Circle().strokeBorder(text.ink == value ? Color.accentColor : .gray.opacity(0.5), lineWidth: text.ink == value ? 3 : 1) }
-                }.buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(text.ink == value ? .isSelected : [])
-            }
-        }
+        InkRow(inks: BookText.inks, chosen: text.ink) { v in set { $0.ink = v } }
         Picker("Hintergrund", selection: bind(\.back)) { ForEach(BookText.Back.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.menu)
         HStack {
             Text("Mittig"); Spacer()
