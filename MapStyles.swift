@@ -16,7 +16,7 @@ struct MapLook: Sendable {
     var cover = ["wood": 0xC5D9AE, "grass": 0xDDE6C2, "wetland": 0xD3E1D2, "ice": 0xF4FAFD, "rock": 0xE2DDD2, "sand": 0xF2E6C0, "farmland": 0xEFEACF]
     var built = 0xE8E0D6, aero: Int? = 0xDEDBE0
     var path = 0xCFC4AE, minor = (0xFFFFFF, 0xCBC3B5), tertiary = (0xFFFFFF, 0xBDB5A8), secondary = (0xFFFFFF, 0xB3ACA0), primary = (0xFFFFFF, 0xA69F94), trunk = (0xFFFFFF, 0x958E84)
-    var rail = 0x8F8A88, border = 0x9A7FA0, ink = 0x212930, water = 0x296B8F, halo = 0xFFFFFF
+    var rail = 0x8F8A88, border = 0x9A7FA0, ink = 0x212930, water = 0x296B8F, halo = 0xFFFFFF, region = 0x5C6B4A
     /// Saum am Ufer und Höhenlinien; nil lässt sie weg.
     var shore: Int? = 0x5E9DBE, contours: Int? = 0xA9835A
     /// Ohne kleine Wege, Berge und kleine Orte, mit dünnen Straßen.
@@ -27,7 +27,7 @@ struct MapLook: Sendable {
         if style == .simple {
             l.land = 0xF6F6F4; l.sea = 0xDCE5EA; l.river = 0xD3DEE4; l.cover = ["wood": 0xEEF0EB, "ice": 0xFFFFFF]; l.built = 0xEAE8E4; l.aero = nil
             l.tertiary = (0xD9D7D2, 0xD9D7D2); l.secondary = (0xD0CDC7, 0xD0CDC7); l.primary = (0xC4C0B9, 0xC4C0B9); l.trunk = (0xB8B3AB, 0xB8B3AB); l.rail = 0xD5D2CD; l.border = 0xB9B4BC
-            l.ink = 0x33383D; l.water = 0x8FA5B1; l.halo = 0xF6F6F4; l.shore = nil; l.contours = nil; l.calm = true
+            l.ink = 0x33383D; l.water = 0x8FA5B1; l.halo = 0xF6F6F4; l.region = 0x9A9C96; l.shore = nil; l.contours = nil; l.calm = true
         }
         return l
     }

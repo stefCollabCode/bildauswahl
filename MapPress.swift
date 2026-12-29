@@ -53,7 +53,7 @@ struct StageMap: Equatable, Sendable {
         let base = NSFont.systemFont(ofSize: size, weight: weight)
         return italic ? NSFont(descriptor: base.fontDescriptor.withSymbolicTraits(.italic), size: size) ?? base : base
     }
-    private static func string(_ s: String, _ font: NSFont, _ color: NSColor) -> NSAttributedString { NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color]) }
+    private static func string(_ s: String, _ font: NSFont, _ color: NSColor, _ kern: Double = 0) -> NSAttributedString { NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color, .kern: kern]) }
     /// Die Pfeile sind gezeichnete Schriftzeichen; der Zusatz verhindert, dass bunte Emojis daraus werden.
     static func values(_ f: StageFacts) -> [String] {
         [f.km, f.up.map { "↗\u{FE0E} " + StageFacts.whole($0) + " m" }, f.down.map { "↘\u{FE0E} " + StageFacts.whole($0) + " m" }, f.time].compactMap { $0 }
@@ -311,10 +311,13 @@ struct StageMap: Equatable, Sendable {
     }
 
     // MARK: Namen
-    private struct Label { let text: String, size: Double, weight: NSFont.Weight, italic: Bool, color: NSColor, at: CGPoint, order: Double, dot: Bool; var end = false, water = false, small = false }
+    private struct Label { let text: String, size: Double, weight: NSFont.Weight, italic: Bool, color: NSColor, at: CGPoint, order: Double, dot: Bool; var end = false, water = false, small = false
+        /// Abstand zwischen den Buchstaben in Punkt und mögliche Plätze, nur bei Landschaften.
+        var kern = 0.0, spots = [CGPoint]()
+    }
     /// Je kleiner der Maßstab, desto weniger Namen: `air` ist der Abstand in Millimetern, `big` lässt Weiler, Ortsteile und Inseln abseits der Strecke weg.
-    private var thinning: (air: Double, peaks: Int, waters: Int, big: Bool) {
-        scale <= 60_000 ? (8, 10, 10, false) : scale <= 125_000 ? (16, 8, 7, true) : scale <= 250_000 ? (22, 6, 5, true) : (28, 5, 4, true)
+    private var thinning: (air: Double, peaks: Int, waters: Int, rivers: Int, big: Bool) {
+        scale <= 60_000 ? (8, 10, 12, 8, false) : scale <= 125_000 ? (16, 8, 9, 7, true) : scale <= 250_000 ? (22, 6, 8, 6, true) : (28, 5, 7, 6, true)
     }
 
     private static let brown = NSColor(srgbRed: 0.42, green: 0.33, blue: 0.24, alpha: 1)
@@ -323,7 +326,10 @@ struct StageMap: Equatable, Sendable {
         let area = format.trim.insetBy(dx: 3, dy: 3), blue = MapLook.ns(look.water), ink = MapLook.ns(look.ink), halo = MapLook.ns(look.halo)
         // Orte nah an der Strecke sind wichtiger als gleich große weiter weg.
         let near = route.copy(strokingWithWidth: 12, lineCap: .round, lineJoin: .round, miterLimit: 1)
-        var all = [Label]()
+        var all = regions(placed, look)
+        // Große Seen zuerst: Ausdehnung der Wasserfläche an dieser Stelle in Millimetern.
+        let lakes = placed.flatMap { t, tile in (tile.layers["water"] ?? []).compactMap { f -> CGPath? in var t = t; return f.kind == .area ? f.path.copy(using: &t) : nil } }
+        func reach(_ p: CGPoint) -> Double { lakes.filter { $0.boundingBox.contains(p) && $0.contains(p) }.map { max($0.boundingBox.width, $0.boundingBox.height) }.max() ?? 0 }
         // Start und Ziel heißen auf der Karte immer so wie im Infofeld und kommen zuerst dran.
         for (spot, name) in [(stage.first, stage.start), (stage.last, stage.goal)] {
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -343,7 +349,7 @@ struct StageMap: Equatable, Sendable {
                 let small = f["class"] == "hamlet" || f["class"] == "suburb" || f["class"] == "island"
                 return Label(text: name, size: size, weight: weight, italic: f["class"] == "island", color: ink, at: p, order: order + Double(min(f.rank, 30))/10 - (near.contains(p) ? 15 : 0), dot: !small || f["class"] == "hamlet", small: small)
             }
-            add("water_name") { f, name, p in look.calm && f["class"] == "lake" && !near.contains(p) ? nil : Label(text: name, size: f["class"] == "ocean" || f["class"] == "sea" ? 11 : 7.5, weight: .regular, italic: true, color: blue, at: p, order: 30, dot: false, water: true) }
+            add("water_name") { f, name, p in (look.calm && f["class"] == "lake" && !near.contains(p)) || (scale > 60_000 && ["strait", "bay"].contains(f["class"]) && reach(p) < 25) ? nil : Label(text: name, size: f["class"] == "ocean" || f["class"] == "sea" ? 11 : 7.5, weight: .regular, italic: true, color: blue, at: p, order: 30 + (f["class"] == "lake" ? 4 - min(4, reach(p)/10) : 4.5) - (near.contains(p) ? 2 : 0), dot: false, water: true) }
             add("mountain_peak") { f, name, p in
                 guard !look.calm, f["class"] == "peak" || f["class"] == "volcano" else { return nil }
                 return Label(text: "▲ " + name + summit(f["ele"], p, heights), size: 6.5, weight: .regular, italic: false, color: Self.brown, at: p, order: 50 + Double(min(f.rank, 30))/10, dot: false)
@@ -352,22 +358,24 @@ struct StageMap: Equatable, Sendable {
         all.sort { ($0.order, $0.text, $0.at.x) < ($1.order, $1.text, $1.at.x) }
         var taken = marks + [infoFrame.insetBy(dx: -1.5, dy: -1.5)] + feet, ends = [CGRect](), seen = [String: [CGPoint]](), quiet = 0, waters = 0, set = [CGPoint]()
         let few = thinning
-        for l in all {
+        func place(_ l: Label) {
             // Dieselbe Stelle steckt oft in zwei benachbarten Kacheln.
-            if seen[l.text]?.contains(where: { hypot($0.x - l.at.x, $0.y - l.at.y) < 40 }) == true { continue }
-            if l.order >= 50, quiet >= few.peaks { continue }
-            if l.water, waters >= few.waters { continue }
+            if seen[l.text]?.contains(where: { hypot($0.x - l.at.x, $0.y - l.at.y) < 40 }) == true { return }
+            if l.order >= 50, quiet >= few.peaks { return }
+            if l.water, waters >= few.waters { return }
             // Orte an der Strecke dürfen dichter stehen als die übrigen.
             let close = near.contains(l.at)
-            if !l.end, !close, few.big && l.small { continue }
-            let air = close ? few.air*0.4 : few.air
-            if !l.end, set.contains(where: { hypot($0.x - l.at.x, $0.y - l.at.y) < air }) { continue }
+            if !l.end, !close, few.big && l.small { return }
+            let air = close ? few.air*0.4 : l.water ? few.air*0.5 : few.air
+            if !l.end, l.spots.isEmpty, set.contains(where: { hypot($0.x - l.at.x, $0.y - l.at.y) < air }) { return }
             let font = Self.font(l.size, l.weight, italic: l.italic)
-            let line = CTLineCreateWithAttributedString(Self.string(l.text, font, l.color))
+            let line = CTLineCreateWithAttributedString(Self.string(l.text, font, l.color, l.kern))
             let w = CTLineGetTypographicBounds(line, nil, nil, nil)*Self.mm, up = Double(font.capHeight)*Self.mm, h = l.size*Self.mm*1.05, gap = l.end ? 3.4 : l.dot ? 1.3 : 0
             // Rechts, links, oben, unten: die erste freie Stelle gewinnt.
             var options: [CGPoint] = l.dot ? [CGPoint(x: l.at.x + gap, y: l.at.y + up/2), CGPoint(x: l.at.x - gap - w, y: l.at.y + up/2), CGPoint(x: l.at.x - w/2, y: l.at.y - gap), CGPoint(x: l.at.x - w/2, y: l.at.y + gap + up)]
                 : [CGPoint(x: l.at.x - w/2, y: l.at.y + up/2)]
+            if l.water { for (dx, dy) in [(0.0, -3.0), (0, 3), (-5, 0), (5, 0)] { options.append(CGPoint(x: options[0].x + dx, y: options[0].y + dy)) } }
+            if !l.spots.isEmpty { options = l.spots.map { CGPoint(x: $0.x - w/2, y: $0.y + up/2) } }
             if l.end {
                 // Bei Rundtouren liegen Start und Ziel aufeinander. Dann rückt ein Name am Rand nach innen oder eine Zeile weiter.
                 let x = min(max(l.at.x - w/2, area.minX + 0.6), area.maxX - w - 0.6)
@@ -376,8 +384,8 @@ struct StageMap: Equatable, Sendable {
             func box(_ p: CGPoint) -> CGRect { CGRect(x: p.x - 0.5, y: p.y - up - 0.6, width: w + 1, height: h + 0.8) }
             let free = options.filter { p in let b = box(p); return area.contains(b) && !taken.contains { $0.intersects(b) } }
             // Lieber neben der Strecke als darauf.
-            guard let p = free.first(where: { !route.crosses(box($0)) }) ?? (l.order < 25 ? free.first : nil) ?? (l.end ? options.first { let b = box($0); return area.contains(b) && !ends.contains { $0.intersects(b) } } : nil) else { continue }
-            if l.order >= 50 { quiet += 1 }; if l.water { waters += 1 }; set.append(l.at)
+            guard let p = free.first(where: { !route.crosses(box($0)) }) ?? (l.order < 25 && l.spots.isEmpty ? free.first : nil) ?? (l.end ? options.first { let b = box($0); return area.contains(b) && !ends.contains { $0.intersects(b) } } : nil) else { return }
+            if l.order >= 50 { quiet += 1 }; if l.water { waters += 1 }; if l.spots.isEmpty { set.append(l.at) }
             seen[l.text, default: []].append(l.at); taken.append(box(p)); if l.end { ends.append(box(p)) }
             let covered = marks.contains { $0.contains(l.at) }
             if l.dot, !l.end, !covered {
@@ -385,19 +393,129 @@ struct StageMap: Equatable, Sendable {
                 c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fillEllipse(in: dot.insetBy(dx: -0.25, dy: -0.25)); c.setFillColor(ink.cgColor); c.fillEllipse(in: dot)
                 taken.append(dot.insetBy(dx: -0.4, dy: -0.4))
             }
-            write(c, l.text, font, l.color, p, halo: halo)
+            write(c, l.text, font, l.color, p, halo: halo, kern: l.kern)
         }
+        // Berge sind am unwichtigsten, Flüsse kommen deshalb davor.
+        for l in all where l.order < 50 { place(l) }
+        for river in rivers(placed, taken: taken, route: route, near: look.calm ? near : nil, lakes: lakes, most: few.rivers) {
+            for (letter, p, angle) in river.letters + river.letters.map({ ($0.0, $0.1, $0.2 + 10*Double.pi) }) {
+                // Erst alle hellen Ränder, dann alle Buchstaben, sonst deckt ein Rand den Nachbarn zu.
+                c.saveGState(); c.translateBy(x: p.x, y: p.y); c.rotate(by: angle)
+                write(c, letter, Self.riverFont, blue, .zero, halo: angle < 5*Double.pi ? halo : nil); c.restoreGState()
+            }
+            taken += river.boxes
+        }
+        for l in all where l.order >= 50 { place(l) }
         return taken
     }
-    private func write(_ c: CGContext, _ text: String, _ font: NSFont, _ color: NSColor, _ p: CGPoint, halo: NSColor? = nil) {
+    /// Name einer Landschaft aus dem Namen ihres Schutzgebiets, sonst nil: „Hardangervidda nasjonalpark“ liegt auf der Hochebene Hardangervidda.
+    static func region(_ name: String, _ kind: String) -> String? {
+        for end in [" nasjonalpark", " landskapsvernområde"] where name.hasSuffix(end) {
+            let short = String(name.dropLast(end.count))
+            // Bei kleineren Schutzgebieten nur Hochflächen und Gebirge, keine Täler, Ufer oder Inseln.
+            return kind == "national_park" || short.range(of: "(vidda|vidde|hei|heia|heio|heii|heiane|heiene|fjell|fjellet|fjella)( |$)", options: [.regularExpression, .caseInsensitive]) != nil ? short : nil
+        }
+        return kind == "national_park" ? name : nil
+    }
+    /// Hochebenen und Gebirge: weit gesperrte Großbuchstaben, die im sichtbaren Teil ihres Gebiets liegen.
+    private func regions(_ placed: [(CGAffineTransform, MapTile)], _ look: MapLook) -> [Label] {
+        var found = [String: (paths: [CGPath], park: Bool)]()
+        for (t, tile) in placed { for f in tile.layers["park"] ?? [] where f.kind == .area {
+            var t = t
+            guard let name = Self.region(f["name:latin"].isEmpty ? f["name"] : f["name:latin"], f["class"]), !name.isEmpty, let path = f.path.copy(using: &t) else { continue }
+            found[name, default: ([], false)].paths.append(path); if f["class"] == "national_park" { found[name]!.park = true }
+        } }
+        let area = format.trim.insetBy(dx: 6, dy: 6), step = 5.0
+        var result = [(Label, Int)]()
+        for (name, (paths, park)) in found {
+            func inside(_ p: CGPoint) -> Bool { paths.contains { $0.boundingBox.contains(p) && $0.contains(p) } }
+            let long = name.count > 18, text = name.uppercased(with: Locale(identifier: "nb")), size = long ? 7.5 : park ? 12.0 : 9, kern = long ? 1.5 : park ? 4.0 : 2.5
+            let half = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(Self.string(text, Self.font(size, .medium), .black, kern)), nil, nil, nil)*Self.mm/2
+            var hits = [CGPoint]()
+            for y in stride(from: area.minY, through: area.maxY, by: step) { for x in stride(from: area.minX, through: area.maxX, by: step) where inside(CGPoint(x: x, y: y)) { hits.append(CGPoint(x: x, y: y)) } }
+            guard hits.count >= 10 else { continue }
+            let mid = CGPoint(x: hits.map(\.x).reduce(0, +)/Double(hits.count), y: hits.map(\.y).reduce(0, +)/Double(hits.count))
+            // Der Name darf höchstens an den Enden etwas aus dem Gebiet ragen.
+            let spots = hits.filter { p in [-0.75, 0.75].allSatisfy { inside(CGPoint(x: p.x + half*$0, y: p.y)) } }.sorted { hypot($0.x - mid.x, ($0.y - mid.y)*1.5) < hypot($1.x - mid.x, ($1.y - mid.y)*1.5) }
+            guard let first = spots.first else { continue }
+            result.append((Label(text: text, size: size, weight: .medium, italic: false, color: MapLook.ns(look.region), at: first, order: park ? 22 : 24, dot: false, kern: kern, spots: spots), hits.count + (park ? 100_000 : 0)))
+        }
+        return result.sorted { ($0.1, $0.0.text) > ($1.1, $1.0.text) }.prefix(scale <= 60_000 ? 1 : 3).map(\.0)
+    }
+
+    struct River { let name: String, letters: [(String, CGPoint, Double)], boxes: [CGRect] }
+    private static let riverFont = font(7, .regular, italic: true)
+    /// Flussnamen folgen dem Lauf des Flusses, die längsten zuerst. Mit `near` nur Flüsse an der Strecke.
+    func rivers(_ placed: [(CGAffineTransform, MapTile)], taken: [CGRect], route: CGPath, near: CGPath?, lakes: [CGPath], most: Int) -> [River] {
+        let area = format.trim.insetBy(dx: 4, dy: 4), kinds: Set<String> = scale <= 60_000 ? ["river", "stream", "canal"] : ["river", "canal"]
+        var lines = [String: [[CGPoint]]]()
+        for (t, tile) in placed { for f in tile.layers["waterway"] ?? [] where f.kind == .line && kinds.contains(f["class"]) && f["brunnel"] != "tunnel" {
+            let name = f["name:latin"].isEmpty ? f["name"] : f["name:latin"]; if name.isEmpty { continue }
+            var parts = [[CGPoint]](); f.path.applyWithBlock { e in let p = e.pointee.points[0].applying(t); if e.pointee.type == .moveToPoint { parts.append([p]) } else if e.pointee.type == .addLineToPoint, !parts.isEmpty { parts[parts.count - 1].append(p) } }
+            lines[name, default: []] += parts
+        } }
+        func length(_ l: [CGPoint]) -> Double { zip(l, l.dropFirst()).reduce(0) { $0 + (area.contains($1.0) ? hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) : 0) } }
+        let order = lines.map { ($0.key, $0.value, $0.value.map(length).reduce(0, +)) }.sorted { ($0.2, $1.0) > ($1.2, $0.0) }
+        var used = taken, result = [River]()
+        for (name, parts, _) in order {
+            if result.count >= most { break }
+            if let river = river(name, parts, area, used, route, near, lakes) {
+                result.append(river)
+                // Zwischen zwei Flussnamen bleibt Luft, auf Übersichtskarten mehr.
+                let air = thinning.air*0.6; used += river.boxes.map { $0.insetBy(dx: -air, dy: -air) }
+            }
+        }
+        return result
+    }
+    private func river(_ name: String, _ parts: [[CGPoint]], _ area: CGRect, _ taken: [CGRect], _ route: CGPath, _ near: CGPath?, _ lakes: [CGPath]) -> River? {
+        let step = 0.5, up = Double(Self.riverFont.capHeight)*Self.mm, letters = name.map(String.init), widths = letters.map { Self.wide($0, Self.riverFont) + 0.12 }, wide = widths.reduce(0, +)
+        var options = [(Double, River)]()
+        for part in parts {
+            // Gleichmäßige Punkte, danach geglättet, damit die Schrift nicht jede kleine Schleife mitmacht.
+            var dots = [CGPoint](), rest = 0.0
+            for (a, b) in zip(part, part.dropFirst()) {
+                let d = hypot(b.x - a.x, b.y - a.y); var at = rest
+                while at < d { dots.append(CGPoint(x: a.x + (b.x - a.x)*at/d, y: a.y + (b.y - a.y)*at/d)); at += step }
+                rest = at - d
+            }
+            guard Double(dots.count)*step > wide + 1 else { continue }
+            var soft = dots
+            for _ in 0..<2 { let now = soft; for i in now.indices { let k = min(5, i, now.count - 1 - i), w = now[i - k...i + k]; soft[i] = CGPoint(x: w.map(\.x).reduce(0, +)/Double(w.count), y: w.map(\.y).reduce(0, +)/Double(w.count)) } }
+            for from in stride(from: 0, to: soft.count, by: 3) {
+                guard area.contains(soft[from]) else { continue }
+                // So viele Punkte, wie der Name lang ist.
+                var run = [soft[from]], along = [0.0], i = from + 1, off = 0.0
+                while i < soft.count, along.last! < wide + 0.6 { along.append(along.last! + hypot(soft[i].x - run.last!.x, soft[i].y - run.last!.y)); run.append(soft[i]); off = max(off, hypot(soft[i].x - dots[i].x, soft[i].y - dots[i].y)); i += 1 }
+                guard along.last! >= wide + 0.5, off < 1.3 else { continue }
+                if run.last!.x < run[0].x { let all = along.last!; run.reverse(); along = along.reversed().map { all - $0 } }
+                func at(_ s: Double) -> CGPoint { let k = max(1, along.firstIndex { $0 >= s } ?? along.count - 1), d = max(1e-6, along[k] - along[k - 1]), u = (s - along[k - 1])/d; return CGPoint(x: run[k - 1].x + (run[k].x - run[k - 1].x)*u, y: run[k - 1].y + (run[k].y - run[k - 1].y)*u) }
+                var places = [(CGPoint, Double)](), s = 0.25
+                for w in widths { let a = at(max(0, s + w/2 - 0.8)), b = at(min(along.last!, s + w/2 + 0.8)); places.append((at(s + w/2), atan2(b.y - a.y, b.x - a.x))); s += w }
+                let turns = zip(places, places.dropFirst()).map { abs($1.1 - $0.1) }, low = places.map(\.1).min()!, high = places.map(\.1).max()!
+                guard (turns.max() ?? 0) < 0.3, high - low < 0.9, max(abs(low), abs(high)) < 1.6 else { continue }
+                for (n, shift) in [-0.75, 0.75 + up].enumerated() {
+                    let set = zip(zip(letters, widths), places).map { l, p in (l.0, CGPoint(x: p.0.x - cos(p.1)*l.1/2 - sin(p.1)*shift, y: p.0.y - sin(p.1)*l.1/2 + cos(p.1)*shift), p.1) }
+                    let boxes = zip(set, widths).map { l, w -> CGRect in let m = CGPoint(x: l.1.x + cos(l.2)*w/2 + sin(l.2)*up/2, y: l.1.y + sin(l.2)*w/2 - cos(l.2)*up/2), r = max(w, up)/2 + 0.45; return CGRect(x: m.x - r, y: m.y - r, width: 2*r, height: 2*r) }
+                    options.append((high - low + off*0.4 + Double(n)*0.15 + max(abs(low), abs(high))*0.2, River(name: name, letters: set, boxes: boxes)))
+                }
+            }
+        }
+        return options.sorted { $0.0 < $1.0 }.first { _, r in
+            r.boxes.allSatisfy { b in
+                let m = CGPoint(x: b.midX, y: b.midY)
+                return area.contains(b) && near?.contains(m) != false && !taken.contains { $0.intersects(b) } && !route.crosses(b) && !lakes.contains { $0.boundingBox.contains(m) && $0.contains(m) }
+            }
+        }?.1
+    }
+    private func write(_ c: CGContext, _ text: String, _ font: NSFont, _ color: NSColor, _ p: CGPoint, halo: NSColor? = nil, kern: Double = 0) {
         c.saveGState(); c.translateBy(x: p.x, y: p.y); c.scaleBy(x: Self.mm, y: -Self.mm); c.textMatrix = .identity
         if let halo {
             // Heller Rand, damit der Name auch über Straßen lesbar bleibt.
             c.setLineJoin(.round); c.textPosition = .zero
-            let style: [NSAttributedString.Key: Any] = [.font: font, .strokeWidth: 260/font.pointSize, .strokeColor: halo.withAlphaComponent(0.9)]
+            let style: [NSAttributedString.Key: Any] = [.font: font, .kern: kern, .strokeWidth: 260/font.pointSize, .strokeColor: halo.withAlphaComponent(0.9)]
             CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: style)), c)
         }
-        c.textPosition = .zero; CTLineDraw(CTLineCreateWithAttributedString(Self.string(text, font, color)), c)
+        c.textPosition = .zero; CTLineDraw(CTLineCreateWithAttributedString(Self.string(text, font, color, kern)), c)
         c.restoreGState()
     }
 
