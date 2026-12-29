@@ -21,6 +21,8 @@ import SwiftUI
     /// Zoomt die Seiten beim Bearbeiten um einen Faktor, nil zeigt eine Doppelseite ganz. Gesetzt, solange Seiten zu sehen sind.
     var magnify: ((Double?, _ live: Bool) -> Void)?
     weak var zoom: BookZoom?
+    /// Das Buch wurde gerade geöffnet und noch nicht gezeigt.
+    var opened = false
     /// Gibt die Tasten nach dem Schreiben an das Buch zurück.
     var leaveField: () -> Void = {}
     /// Der nächste Klick auf ein Bild tauscht es mit diesem.
@@ -90,7 +92,7 @@ import SwiftUI
 
     // MARK: Öffnen und Speichern
     func open(_ id: UUID, edits: (URL) -> PhotoEdit) {
-        close()
+        close(); opened = true
         do { book = try shelf.read(id) } catch {
             self.error = "Das Fotobuch ist nicht lesbar. Es wurde nichts verändert.\n\n" + error.localizedDescription
             return
@@ -692,10 +694,11 @@ struct BookDesignView: View {
             .onAppear {
                 zoom.resize = resize; zoom.refresh = { turned += 1 }; zoom.ids = { design.book.pages.map(\.id) }
                 design.magnify = { magnify($0, live: $1) }; design.zoom = zoom
-                if let id = design.page, id != design.book.pages.first?.id { DispatchQueue.main.async { zoom.reveal(id) } } else { zoom.middle() }
+                if design.opened { design.opened = false; zoom.fresh = true; zoom.first = design.page == design.book.pages.first?.id ? nil : design.page; DispatchQueue.main.async { zoom.fill() } }
+                else if let id = design.page, id != design.book.pages.first?.id { DispatchQueue.main.async { zoom.reveal(id) } } else { zoom.middle() }
             }
             .onDisappear { design.magnify = nil }
-            .onChange(of: room.size.width) { old, now in zoom.resized(old, now) }
+            .onChange(of: room.size) { old, now in if zoom.fresh { zoom.fill() } else if old.width != now.width { zoom.resized(old.width, now.width) } }
             .onChange(of: design.page) { _, id in
                 guard let id else { return }
                 // Vergrößert soll ein Klick auf eine sichtbare Seite nichts verrutschen lassen.

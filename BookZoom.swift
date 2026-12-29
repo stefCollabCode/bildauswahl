@@ -91,7 +91,7 @@ struct BookGrid: Equatable {
     func scale(_ factor: Double, at p: CGPoint, live: Bool = true) {
         let next = Self.keep(width*factor)
         guard abs(next - width) > 0.01 else { return }
-        calm = false
+        calm = false; fresh = false
         if let h = hold, h.until > Date(), hypot(h.at.x - p.x, h.at.y - p.y) < 2 { hold?.until = Date().addingTimeInterval(1) }
         else {
             // Während der Bewegung zeigt das Bild eine andere Stelle als die Seiten darunter.
@@ -110,7 +110,7 @@ struct BookGrid: Equatable {
     /// Zoomt und rückt eine Stelle der Seite in die Mitte.
     func center(_ page: UUID, u: Double, v: Double, width next: Double) {
         hold = Hold(page: page, u: u, v: v, at: CGPoint(x: visible.midX, y: visible.midY), until: Date().addingTimeInterval(1))
-        width = next; calm = false; commit()
+        width = next; calm = false; fresh = false; commit()
     }
     /// Vergrößerung des fertigen Bildes: `from` liegt danach bei `to`.
     private(set) var lens: (k: Double, from: CGPoint, to: CGPoint)?
@@ -181,6 +181,17 @@ struct BookGrid: Equatable {
     }
     /// Rückt das Buch waagerecht in die Mitte, falls es breiter ist als das Fenster.
     func middle() { calm = true; jump(to: CGPoint(x: (self.grid.size.width - self.grid.room.width)/2, y: self.offset.y)) }
+    /// Nach dem Öffnen eines Buchs: Solange niemand zoomt oder scrollt, ist die Doppelseite ganz zu sehen, auch wenn das Fenster seine Größe noch ändert.
+    var fresh = false
+    /// Die Seite, auf der man zuletzt war. nil zeigt den Anfang des Buchs.
+    var first: UUID?
+    func fill() {
+        guard fresh, grid.room.width > 100, grid.room.height > 100 else { return }
+        let next = Self.fit(grid.room, ratio: 1/grid.page)
+        if abs(next - grid.width) > 0.5 { width = next; commit() }
+        calm = true
+        jump(to: CGPoint(x: (self.grid.size.width - self.grid.room.width)/2, y: self.first.flatMap { self.frame($0, in: self.grid) }.map { $0.midY + BookGrid.label/2 - self.grid.room.height/2 } ?? 0))
+    }
     /// Schiebt so wenig wie möglich, bis die Seite samt Nachbarseite zu sehen ist. Passen nicht beide hinein, zählt die Seite.
     func reveal(_ page: UUID) {
         release()
@@ -191,7 +202,7 @@ struct BookGrid: Equatable {
         pad?.go(to: grid.keep(next)); jump(to: next)
     }
     /// Sobald man selbst scrollt, gilt die gemerkte Stelle nicht mehr.
-    func release() { commit(); hold = nil; jumps += 1; calm = false }
+    func release() { commit(); hold = nil; jumps += 1; calm = false; fresh = false }
 
     /// Liegt unsichtbar hinter den Seiten und fängt Spreizen und Scrollen mit ⌘ ab, bevor die Seiten sie sehen.
     final class Pad: NSView {
