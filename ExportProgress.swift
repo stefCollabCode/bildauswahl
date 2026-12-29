@@ -111,6 +111,24 @@ struct ExportPages: Equatable, Sendable {
     }
 }
 
+/// Fragt vor dem Speichern-Fenster, welche Seiten exportiert werden. `done` bekommt nil bei „Abbrechen“.
+struct PageExportPanel: View {
+    @StateObject private var choice: PageChoice
+    let done: (ExportPages?) -> Void
+    init(design: BookDesign, done: @escaping (ExportPages?) -> Void) { _choice = StateObject(wrappedValue: PageChoice(design)); self.done = done }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Seiten exportieren").font(.headline)
+            PageChoiceView(choice: choice)
+            HStack {
+                Spacer()
+                Button("Abbrechen") { done(nil) }.keyboardShortcut(.cancelAction)
+                Button("Ordner wählen …") { if let pages = try? choice.wanted() { done(pages) } }.keyboardShortcut(.defaultAction).disabled(choice.problem != nil)
+            }
+        }.padding(16)
+    }
+}
+
 struct PageChoiceView: View {
     @ObservedObject var choice: PageChoice
     var body: some View {
@@ -132,15 +150,8 @@ struct PageChoiceView: View {
                     ForEach(choice.hints, id: \.self) { Text($0).foregroundStyle(.secondary) }
                 }.font(.caption).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             }.frame(height: 78)
-        }.frame(width: 440, alignment: .leading).padding(12)
+        }.frame(width: 400, alignment: .leading)
     }
-}
-
-/// Lässt das Export-Fenster offen, solange die Seitenangabe nicht stimmt.
-final class PageCheck: NSObject, NSOpenSavePanelDelegate {
-    let choice: PageChoice
-    init(_ choice: PageChoice) { self.choice = choice }
-    func panel(_ sender: Any, validate url: URL) throws { try MainActor.assumeIsolated { _ = try choice.wanted() } }
 }
 
 /// Karte über den Bildern, solange exportiert wird.

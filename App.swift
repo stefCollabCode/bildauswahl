@@ -142,6 +142,7 @@ struct Workspace: View {
     @State private var asksPropose = false
     @State private var noting: PhotoNoteRequest?
     @State private var asksPages = false
+    @State private var asksExport = false
     @State private var notice: String?
     @State private var sourcePanel = false
     /// Nächster Schritt nach „Neue Fotos“, sobald das Fenster zu ist.
@@ -238,7 +239,7 @@ struct Workspace: View {
         return url
     }
     /// Fragt nach Ort und Namen des neuen Ordners. Liefert nil, wenn abgebrochen wurde.
-    func chooseTarget(title:String,message:String,name:String,source:URL,options:NSView?=nil,check:NSOpenSavePanelDelegate?=nil) -> URL? {
+    func chooseTarget(title:String,message:String,name:String,source:URL,options:NSView?=nil) -> URL? {
         let remembered=UserDefaults.standard.string(forKey:"exportParent").flatMap { FileManager.default.fileExists(atPath:$0) ? URL(fileURLWithPath:$0,isDirectory:true) : nil }
         let parent=remembered ?? source
         let panel=NSSavePanel()
@@ -249,8 +250,7 @@ struct Workspace: View {
         panel.directoryURL=parent
         panel.nameFieldStringValue=Self.freeURL(parent.appendingPathComponent(name,isDirectory:true)).lastPathComponent
         if let options { options.frame.size=options.fittingSize; panel.accessoryView=options }
-        panel.delegate=check
-        guard withExtendedLifetime(check,{ panel.runModal() }) == .OK, let chosen=panel.url else { refocus(); return nil }
+        guard panel.runModal() == .OK, let chosen=panel.url else { refocus(); return nil }
         UserDefaults.standard.set(chosen.deletingLastPathComponent().path,forKey:"exportParent")
         return chosen
     }
@@ -631,11 +631,11 @@ struct Workspace: View {
         }
         return .handled
     }
-    func exportBook() {
+    func exportBook(_ pages:ExportPages) {
         guard !exporter.running, design.active, !design.book.pages.isEmpty else { return }
         design.flush()
-        let book=design.book, choice=PageChoice(design)
-        guard let chosen=chooseTarget(title:"Fotobuch exportieren",message:"Die Seiten werden als JPG-Dateien in einen neuen Ordner gespeichert.",name:book.name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")+" – Seiten",source:library.folder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures"),options:NSHostingView(rootView:PageChoiceView(choice:choice)),check:PageCheck(choice)), let pages=try? choice.wanted() else { return }
+        let book=design.book
+        guard let chosen=chooseTarget(title:"Fotobuch exportieren",message:pages.count == 1 ? "Eine JPG-Datei wird in einen neuen Ordner gespeichert." : "\(pages.count) JPG-Dateien werden in einen neuen Ordner gespeichert.",name:book.name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")+" – Seiten",source:library.folder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")) else { return }
         let maps=tours.maps(book), tables=tours.tables(book)
         let changes=Dictionary(uniqueKeysWithValues:book.printed.map(BookPhoto.url).filter(edits.isEdited).map { ($0,edits[$0]) })
         Task {
@@ -667,8 +667,15 @@ struct Workspace: View {
                 .disabled(design.loading || design.book.pages.isEmpty).help("Das fertige Buch durchblättern (Leertaste)")
         }
         ToolbarItem(placement:.primaryAction) {
-            Button(action:exportBook) { Label("Seiten exportieren",systemImage:"square.and.arrow.up").labelStyle(.titleAndIcon) }
+            Button { asksExport=true } label: { Label("Seiten exportieren",systemImage:"square.and.arrow.up").labelStyle(.titleAndIcon) }
                 .disabled(design.loading || design.book.pages.isEmpty || exporter.running).help("Alle oder einzelne Seiten als JPG-Dateien in Druckgröße speichern")
+                .popover(isPresented:$asksExport,arrowEdge:.bottom) {
+                    PageExportPanel(design:design) { pages in
+                        asksExport=false
+                        // Erst dieses Fenster schließen, dann das Speichern-Fenster öffnen.
+                        if let pages { RunLoop.main.perform { MainActor.assumeIsolated { exportBook(pages) } } } else { refocus() }
+                    }
+                }
         }
     }
     @ToolbarContentBuilder var previewItems: some ToolbarContent {
