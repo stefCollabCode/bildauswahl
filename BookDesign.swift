@@ -98,7 +98,21 @@ import SwiftUI
         guard let cover = book.cover, let shape else { return 0 }
         return cover.frames(shape).filter { i, frame in cover.shown(i).map { coarse($0, frame) } ?? false }.count
     }
-    var coarseCount: Int { coarseCover + book.pages.reduce(0) { sum, p in sum + zip(p.photos, frames(p)).filter { photo, frame in photo.map { coarse($0, frame) } ?? false }.count } }
+    private func coarse(on page: BookSheet) -> Int { zip(page.photos, frames(page)).filter { photo, frame in photo.map { coarse($0, frame) } ?? false }.count }
+    var coarseCount: Int { coarseCover + book.pages.reduce(0) { $0 + coarse(on: $1) } }
+    /// Was vor dem Export dieser Seiten auffällt.
+    func exportNotes(_ wanted: ExportPages) -> [String] {
+        let pages = book.pages.enumerated().filter { wanted.pages.contains($0.offset) }
+        var notes = [String]()
+        if wanted.pages.count == book.pages.count, let pageHint { notes.append(pageHint) }
+        let empty = pages.filter { !$0.element.solo }.reduce(0) { $0 + $1.element.photos.filter { $0 == nil }.count }
+        if empty > 0 { notes.append(empty == 1 ? "Ein Feld ist leer und bleibt weiß." : "\(empty) Felder sind leer und bleiben weiß.") }
+        let long = pages.filter { $0.element.words.contains { !$0.fits(format) } }.map { "\($0.offset + 1)" }
+        if !long.isEmpty { notes.append("Ein Text ist zu lang für seine Seite, das Ende fehlt (Seite \(long.joined(separator: ", "))).") }
+        let count = (wanted.cover ? coarseCover : 0) + pages.reduce(0) { $0 + coarse(on: $1.element) }
+        if count > 0 { notes.append(count == 1 ? "Ein Foto hat zu wenig Bildpunkte für seine Größe." : "\(count) Fotos haben zu wenig Bildpunkte für ihre Größe.") }
+        return notes
+    }
     /// Hinweis, falls die Seitenzahl nicht zum Format passt.
     var pageHint: String? {
         let n = book.pages.count

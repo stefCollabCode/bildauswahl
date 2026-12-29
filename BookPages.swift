@@ -438,7 +438,7 @@ enum BookPrint {
         return result
     }
 
-    static func write(_ book: BookLayout, to target: URL, edits: [URL: PhotoEdit], labels: [URL: Place], maps: [UUID: PreparedMap] = [:], tables: [UUID: StageTable] = [:], start: Date = Date(), progress: (Int) -> Void = { _ in }) throws {
+    static func write(_ book: BookLayout, to target: URL, edits: [URL: PhotoEdit], labels: [URL: Place], maps: [UUID: PreparedMap] = [:], tables: [UUID: StageTable] = [:], only: ExportPages? = nil, start: Date = Date(), progress: (Int) -> Void = { _ in }) throws {
         guard let format = BookFormat.find(book.format) else { throw ReviewError("Dieses Buchformat kennt die App nicht.") }
         let fm = FileManager.default
         let stage = target.deletingLastPathComponent().appendingPathComponent(".bildauswahl-" + UUID().uuidString)
@@ -446,19 +446,22 @@ enum BookPrint {
         defer { try? fm.removeItem(at: stage) }
         let dates = DateFormatter()
         dates.locale = Locale(identifier: "en_US_POSIX"); dates.dateFormat = "yyyy:MM:dd HH:mm:ss"
-        for (i, page) in book.pages.enumerated() {
+        // Auch einzelne Seiten behalten ihre Nummer im Buch.
+        let wanted = only ?? ExportPages(book)
+        var count = 0
+        for (i, page) in book.pages.enumerated() where wanted.pages.contains(i) {
             try Task.checkCancellation()
             try autoreleasepool {
                 let image = try render(page, format: format, captions: book.captions, own: book.own, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id], table: tables[page.id])
                 let file = stage.appendingPathComponent(String(format: "Seite %03d.jpg", i + 1))
                 try save(image, file, dates.string(from: start.addingTimeInterval(Double(i)*60)))
             }
-            progress(i + 1)
+            count += 1; progress(count)
         }
         try Task.checkCancellation()
-        if let cover = book.cover, let shape = CoverShape(format, pages: book.pages.count) {
+        if wanted.cover, let cover = book.cover, let shape = CoverShape(format, pages: book.pages.count) {
             try autoreleasepool { try save(render(cover, shape, edits: edits), stage.appendingPathComponent("Cover.jpg"), dates.string(from: start.addingTimeInterval(Double(book.pages.count)*60))) }
-            progress(book.pages.count + 1)
+            progress(count + 1)
             try Task.checkCancellation()
         }
         try fm.moveItem(at: stage, to: target)

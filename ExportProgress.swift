@@ -20,12 +20,13 @@ import SwiftUI
             try copySelection(photos, to: target, best: best, edits: edits, labels: labels.mapValues { $0.text(home: Place.home) }.filter { !$0.value.isEmpty }, progress: report)
         }
     }
-    func run(book: BookLayout, to target: URL, edits: [URL: PhotoEdit], places: PlaceBook? = nil, maps: [UUID: StageMap] = [:], tables: [UUID: StageTable] = [:]) async throws -> Bool {
+    func run(book: BookLayout, to target: URL, edits: [URL: PhotoEdit], places: PlaceBook? = nil, maps: [UUID: StageMap] = [:], tables: [UUID: StageTable] = [:], only: ExportPages? = nil) async throws -> Bool {
         paging = true; defer { paging = false }
-        return try await start(book.used.map(BookPhoto.url), steps: book.pages.count + (book.cover == nil ? 0 : 1), places: book.labelled ? places : nil) { labels, report in
+        let wanted = only ?? ExportPages(book), shown = Set(book.pages.enumerated().filter { wanted.pages.contains($0.offset) }.flatMap { $0.element.photos.compactMap { $0?.file } })
+        return try await start(shown.map(BookPhoto.url), steps: wanted.count, places: book.labelled ? places : nil) { labels, report in
             // Kartendaten zuerst holen, damit ohne Internet gar nicht erst halbe Bücher entstehen.
-            let ready = try await PreparedMap.all(book, maps)
-            try BookPrint.write(book, to: target, edits: edits, labels: labels, maps: ready, tables: tables, progress: report)
+            let ready = try await PreparedMap.all(book, maps, only: wanted)
+            try BookPrint.write(book, to: target, edits: edits, labels: labels, maps: ready, tables: tables, only: wanted, progress: report)
         }
     }
     private func start(_ photos: [URL], steps: Int, places: PlaceBook?, _ job: @escaping @Sendable ([URL: Place], (Int) -> Void) async throws -> Void) async throws -> Bool {
@@ -49,13 +50,106 @@ import SwiftUI
     func stop() { stopping = true; work?.cancel() }
 }
 
+// MARK: Welche Buchseiten
+
+/// Seiten eines Fotobuchs für den Export, von 0 an gezählt.
+struct ExportPages: Equatable, Sendable {
+    var pages = Set<Int>(), cover = false
+    var count: Int { pages.count + (cover ? 1 : 0) }
+    init(pages: Set<Int> = [], cover: Bool = false) { self.pages = pages; self.cover = cover }
+    /// Das ganze Buch.
+    init(_ book: BookLayout) { self.init(pages: Set(book.pages.indices), cover: book.cover != nil) }
+    /// Liest Angaben wie „5, 8–12“. `last` ist die letzte Seite des Buchs.
+    static func read(_ text: String, last: Int) throws -> Set<Int> {
+        var plain = text
+        for dash in ["–", "—", "−", "‑"] { plain = plain.replacingOccurrences(of: dash, with: "-") }
+        plain = plain.replacingOccurrences(of: "\\s*-\\s*", with: "-", options: .regularExpression)
+        let parts = plain.split { $0 == "," || $0 == ";" || $0.isWhitespace }
+        guard !parts.isEmpty else { throw ReviewError("Gib die Seiten an, zum Beispiel 5, 8–12.") }
+        var result = Set<Int>()
+        for part in parts {
+            let ends = part.split(separator: "-", omittingEmptySubsequences: false)
+            let numbers = ends.compactMap { $0.allSatisfy { ("0"..."9").contains($0) } ? Int($0) : nil }
+            guard (1...2).contains(ends.count), numbers.count == ends.count else { throw ReviewError("„\(part)“ ist keine Seitenangabe. Schreibe zum Beispiel 5, 8–12.") }
+            let low = numbers.min()!, high = numbers.max()!
+            guard low >= 1 else { throw ReviewError("Die erste Seite ist Seite 1.") }
+            guard high <= last else { throw ReviewError(last == 1 ? "Das Buch hat nur eine Seite." : "Das Buch hat nur \(last) Seiten.") }
+            result.formUnion(low - 1 ... high - 1)
+        }
+        return result
+    }
+}
+
+/// Die Auswahl im Export-Fenster. Beginnt immer mit dem ganzen Buch.
+@MainActor final class PageChoice: ObservableObject {
+    enum Mode { case all, current, some }
+    @Published var mode = Mode.all
+    @Published var text = ""
+    @Published var cover = false
+    let book: BookLayout, current: ExportPages?, currentName: String
+    private let notes: (ExportPages) -> [String]
+    init(_ design: BookDesign) {
+        book = design.book; notes = design.exportNotes
+        if design.page == BookCover.id, design.book.cover != nil { current = ExportPages(cover: true); currentName = "Cover" }
+        else if let i = design.book.pages.firstIndex(where: { $0.id == design.page }) { current = ExportPages(pages: [i]); currentName = "Seite \(i + 1)" }
+        else { current = nil; currentName = "keine markiert" }
+    }
+    func wanted() throws -> ExportPages {
+        switch mode {
+        case .all: return ExportPages(book)
+        case .current: if let current { return current }; throw ReviewError("Es ist keine Seite markiert.")
+        case .some:
+            // Nur das Cover geht auch, dann bleibt das Feld leer.
+            if cover, text.allSatisfy(\.isWhitespace) { return ExportPages(cover: true) }
+            return ExportPages(pages: try ExportPages.read(text, last: book.pages.count), cover: cover && book.cover != nil)
+        }
+    }
+    var problem: String? { do { _ = try wanted(); return nil } catch { return error.localizedDescription } }
+    var hints: [String] {
+        guard let pages = try? wanted() else { return [] }
+        return [pages.count == 1 ? "Es wird eine Datei gespeichert." : "Es werden \(pages.count) Dateien gespeichert."] + notes(pages)
+    }
+}
+
+struct PageChoiceView: View {
+    @ObservedObject var choice: PageChoice
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Exportieren", selection: $choice.mode) {
+                Text(choice.book.cover == nil ? "Alle Seiten" : "Alle Seiten und das Cover").tag(PageChoice.Mode.all)
+                Text("Nur die markierte Seite (\(choice.currentName))").tag(PageChoice.Mode.current).disabled(choice.current == nil)
+                Text("Bestimmte Seiten:").tag(PageChoice.Mode.some)
+            }.pickerStyle(.radioGroup).labelsHidden()
+            HStack(spacing: 14) {
+                // Wer hier tippt, meint diese Auswahl.
+                TextField("z. B. 5, 8–12", text: $choice.text).textFieldStyle(.roundedBorder).frame(width: 190).accessibilityLabel("Seiten")
+                    .onChange(of: choice.text) { choice.mode = .some }
+                if choice.book.cover != nil { Toggle("Cover dazu", isOn: $choice.cover).onChange(of: choice.cover) { choice.mode = .some } }
+            }.padding(.leading, 20)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let problem = choice.problem { Text(problem).foregroundStyle(choice.text.isEmpty ? Color.secondary : .orange) }
+                    ForEach(choice.hints, id: \.self) { Text($0).foregroundStyle(.secondary) }
+                }.font(.caption).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(height: 78)
+        }.frame(width: 440, alignment: .leading).padding(12)
+    }
+}
+
+/// Lässt das Export-Fenster offen, solange die Seitenangabe nicht stimmt.
+final class PageCheck: NSObject, NSOpenSavePanelDelegate {
+    let choice: PageChoice
+    init(_ choice: PageChoice) { self.choice = choice }
+    func panel(_ sender: Any, validate url: URL) throws { try MainActor.assumeIsolated { _ = try choice.wanted() } }
+}
+
 /// Karte über den Bildern, solange exportiert wird.
 struct ExportCard: View {
     @ObservedObject var job: ExportJob
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(job.stopping ? "Export wird abgebrochen …" : job.searching ? "Orte werden gesucht …" : job.paging ? "Buchseiten werden erstellt …" : job.total == 1 ? "Foto wird exportiert …" : "Fotos werden exportiert …").font(.headline)
+                Text(job.stopping ? "Export wird abgebrochen …" : job.searching ? "Orte werden gesucht …" : job.paging ? (job.total == 1 ? "Buchseite wird erstellt …" : "Buchseiten werden erstellt …") : job.total == 1 ? "Foto wird exportiert …" : "Fotos werden exportiert …").font(.headline)
                 Spacer()
                 if job.total > 1 { Text("\(job.done) von \(job.total)").monospacedDigit().foregroundStyle(.secondary) }
             }

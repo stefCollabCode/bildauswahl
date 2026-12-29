@@ -238,7 +238,7 @@ struct Workspace: View {
         return url
     }
     /// Fragt nach Ort und Namen des neuen Ordners. Liefert nil, wenn abgebrochen wurde.
-    func chooseTarget(title:String,message:String,name:String,source:URL,options:NSView?=nil) -> URL? {
+    func chooseTarget(title:String,message:String,name:String,source:URL,options:NSView?=nil,check:NSOpenSavePanelDelegate?=nil) -> URL? {
         let remembered=UserDefaults.standard.string(forKey:"exportParent").flatMap { FileManager.default.fileExists(atPath:$0) ? URL(fileURLWithPath:$0,isDirectory:true) : nil }
         let parent=remembered ?? source
         let panel=NSSavePanel()
@@ -249,7 +249,8 @@ struct Workspace: View {
         panel.directoryURL=parent
         panel.nameFieldStringValue=Self.freeURL(parent.appendingPathComponent(name,isDirectory:true)).lastPathComponent
         if let options { options.frame.size=options.fittingSize; panel.accessoryView=options }
-        guard panel.runModal() == .OK, let chosen=panel.url else { refocus(); return nil }
+        panel.delegate=check
+        guard withExtendedLifetime(check,{ panel.runModal() }) == .OK, let chosen=panel.url else { refocus(); return nil }
         UserDefaults.standard.set(chosen.deletingLastPathComponent().path,forKey:"exportParent")
         return chosen
     }
@@ -633,21 +634,15 @@ struct Workspace: View {
     func exportBook() {
         guard !exporter.running, design.active, !design.book.pages.isEmpty else { return }
         design.flush()
-        let book=design.book
-        var notes=["\(book.pages.count == 1 ? "Eine Seite wird" : "\(book.pages.count) Seiten werden") als JPG-Datei in einen neuen Ordner gespeichert." + (book.cover == nil ? "" : " Das Cover kommt als eigene Datei dazu.")]
-        if let hint=design.pageHint { notes.append(hint) }
-        if book.empty>0 { notes.append(book.empty==1 ? "Ein Feld ist leer und bleibt weiß." : "\(book.empty) Felder sind leer und bleiben weiß.") }
-        let long=book.pages.enumerated().filter { $0.element.words.contains { !$0.fits(design.format) } }.map { "\($0.offset+1)" }
-        if !long.isEmpty { notes.append("Ein Text ist zu lang für seine Seite, das Ende fehlt (Seite \(long.joined(separator:", ")))." ) }
-        if design.coarseCount>0 { notes.append(design.coarseCount==1 ? "Ein Foto hat zu wenig Bildpunkte für seine Größe." : "\(design.coarseCount) Fotos haben zu wenig Bildpunkte für ihre Größe.") }
-        guard let chosen=chooseTarget(title:"Fotobuch exportieren",message:notes.joined(separator:"\n"),name:book.name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")+" – Seiten",source:library.folder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")) else { return }
+        let book=design.book, choice=PageChoice(design)
+        guard let chosen=chooseTarget(title:"Fotobuch exportieren",message:"Die Seiten werden als JPG-Dateien in einen neuen Ordner gespeichert.",name:book.name.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")+" – Seiten",source:library.folder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures"),options:NSHostingView(rootView:PageChoiceView(choice:choice)),check:PageCheck(choice)), let pages=try? choice.wanted() else { return }
         let maps=tours.maps(book), tables=tours.tables(book)
         let changes=Dictionary(uniqueKeysWithValues:book.printed.map(BookPhoto.url).filter(edits.isEdited).map { ($0,edits[$0]) })
         Task {
             defer { refocus() }
             do {
                 let destination=Self.freeURL(chosen)
-                guard try await exporter.run(book:book,to:destination,edits:changes,places:.shared,maps:maps,tables:tables) else { return }
+                guard try await exporter.run(book:book,to:destination,edits:changes,places:.shared,maps:maps,tables:tables,only:pages) else { return }
                 NSWorkspace.shared.open(destination)
             } catch { library.error=error.localizedDescription }
         }
@@ -673,7 +668,7 @@ struct Workspace: View {
         }
         ToolbarItem(placement:.primaryAction) {
             Button(action:exportBook) { Label("Seiten exportieren",systemImage:"square.and.arrow.up").labelStyle(.titleAndIcon) }
-                .disabled(design.loading || design.book.pages.isEmpty || exporter.running).help("Alle Seiten als JPG-Dateien in Druckgröße speichern")
+                .disabled(design.loading || design.book.pages.isEmpty || exporter.running).help("Alle oder einzelne Seiten als JPG-Dateien in Druckgröße speichern")
         }
     }
     @ToolbarContentBuilder var previewItems: some ToolbarContent {

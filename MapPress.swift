@@ -659,9 +659,9 @@ extension BookSheet {
 /// Karte samt geladener Kartendaten, bereit zum Drucken.
 struct PreparedMap: Sendable {
     let map: StageMap, data: MapData
-    static func all(_ book: BookLayout, _ maps: [UUID: StageMap], store: TileStore = .shared) async throws -> [UUID: PreparedMap] {
+    static func all(_ book: BookLayout, _ maps: [UUID: StageMap], only: ExportPages? = nil, store: TileStore = .shared) async throws -> [UUID: PreparedMap] {
         var result = [UUID: PreparedMap]()
-        for (i, page) in book.pages.enumerated() where page.map != nil {
+        for (i, page) in book.pages.enumerated() where page.map != nil && only?.pages.contains(i) != false {
             guard let map = maps[page.id] else { throw ReviewError("Die Etappe zur Karte auf Seite \(i + 1) gibt es nicht mehr, deshalb wurden keine Buchseiten erstellt. Entferne die Seite aus dem Fotobuch.") }
             result[page.id] = PreparedMap(map: map, data: try await store.data(map))
         }
