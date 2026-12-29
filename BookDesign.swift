@@ -856,8 +856,8 @@ struct BookPanel: View {
                         Button { design.addPage() } label: { Image(systemName: "plus") }.help("Neue Seite dahinter").accessibilityLabel("Neue Seite dahinter")
                         Button { design.deletePage() } label: { Image(systemName: "trash") }.help("Seite entfernen. Ihre Fotos bleiben im Fotobuch.").accessibilityLabel("Seite entfernen")
                     }
-                    if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else { ForEach(1...4, id: \.self) { n in
-                        Text(n == 1 ? "1 Foto" : "\(n) Fotos").font(.callout).foregroundStyle(.secondary)
+                    if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else { ForEach(0...4, id: \.self) { n in
+                        Text(n == 0 ? "Ohne Foto" : n == 1 ? "1 Foto" : "\(n) Fotos").font(.callout).foregroundStyle(.secondary)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
                             ForEach(design.options(sheet, n), id: \.template.id) { t, frames, on in
                                 Button { design.apply(t) } label: {

@@ -65,11 +65,15 @@ extension BookLayout {
     /// `fronts` nennt zu einer ersten Etappe die Übersichtskarte ihrer Tour. Sie kommt auf die rechte Seite davor, dann muss keine leer bleiben.
     static func arrange(_ pages: [BookSheet], _ legs: [Leg], dates: [String: Date], fronts: [UUID: UUID] = [:]) -> [BookSheet]? {
         var maps = [UUID: BookSheet](), rest = [BookSheet](), after = false
+        // Leere Seiten und Textseiten gleich hinter einer Karte gehören zu ihr und bleiben dort.
+        var with = [UUID: [BookSheet]](), last: UUID?
         let ids = Set(legs.map(\.id)).union(fronts.values)
         for page in pages {
-            if let stage = page.map?.stage, ids.contains(stage), maps[stage] == nil { maps[stage] = page; after = true; continue }
+            if let stage = page.map?.stage, ids.contains(stage), maps[stage] == nil { maps[stage] = page; after = true; last = stage; continue }
             // Eine leere Seite hinter einer Karte stammt vom letzten Einordnen.
-            if !(after && page.isBlank) { rest.append(page) }
+            if !(after && page.isBlank) {
+                if page.solo, let last { with[last, default: []].append(page) } else { rest.append(page); last = nil }
+            }
             after = false
         }
         let legs = legs.filter { maps[$0.id] != nil }
@@ -88,12 +92,13 @@ extension BookLayout {
         var result = parts[0], start = 0
         for (i, leg) in legs.enumerated() {
             if let front = fronts[leg.id].flatMap({ maps[$0] }) {
-                if result.count % 2 == 1 { if result.count > start, result.last!.isBlank { result.removeLast() } else { shift(&result, from: start) } }
-                result.append(front); start = result.count
+                let own = with[front.map!.stage] ?? []
+                if (result.count + own.count) % 2 == 1 { if result.count > start, result.last!.isBlank { result.removeLast() } else { shift(&result, from: start) } }
+                result.append(front); result += own; start = result.count
             }
             // Seite 1 liegt rechts, links liegen also die geraden Seiten.
             if result.count % 2 == 0 { shift(&result, from: start) }
-            result.append(maps[leg.id]!); start = result.count; result += parts[i + 1]
+            result.append(maps[leg.id]!); result += with[leg.id] ?? []; start = result.count; result += parts[i + 1]
         }
         if result.count % 2 == 1 { shift(&result, from: start) }
         return result

@@ -76,8 +76,11 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
         w("ganz4z", "Vier ganze in zwei Zeilen", .rows([2, 2])), w("ganz4s", "Vier ganze in zwei Spalten", .columns([2, 2])),
         w("ganz4l", "Vier ganze, eins links", .columns([1, 3])), w("ganz4r", "Vier ganze, eins rechts", .columns([3, 1])),
         w("ganz4o", "Vier ganze, eins oben", .rows([1, 3])), w("ganz4p", "Vier ganze, eins unten", .rows([3, 1])),
-        w("ganz4n", "Vier ganze nebeneinander", .rows([4]))
+        w("ganz4n", "Vier ganze nebeneinander", .rows([4])),
+        t(empty, "Leere Seite", .margin, [])
     ]
+    /// Kennung der Vorlage ohne Fotofeld.
+    static let empty = "leer"
     static func find(_ id: String) -> BookTemplate? { all.first { $0.id == id } }
     /// Die Vorlage, die so viele Fotos ganz zeigt.
     static func whole(_ count: Int) -> BookTemplate { all.first { $0.style == .whole && $0.plan == nil && $0.count == count } ?? all[0] }
@@ -185,7 +188,10 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     /// Frei platzierte Texte; nil, wenn die Seite nie welche hatte.
     var texts: [BookText]?
     static func blank() -> BookSheet { BookSheet(template: BookTemplate.whole(1).id, photos: [nil]) }
-    var isBlank: Bool { map == nil && !hasText && photos.allSatisfy { $0 == nil } }
+    /// Mit Absicht leer. Solche Seiten räumt die App nicht weg und füllt sie nicht mit Fotos.
+    var open: Bool { map == nil && template == BookTemplate.empty }
+    /// Eine übrige Seite, die noch Fotos aufnehmen kann.
+    var isBlank: Bool { map == nil && !open && !hasText && photos.allSatisfy { $0 == nil } }
     var layout: BookTemplate { BookTemplate.find(template) ?? BookTemplate.all[0] }
     /// Die Fotofelder und die Ortsnamen, die dabei stehen. `place` liefert den Ort eines Fotos.
     /// Das Land steht nur bei Fotos aus `countries`, denn in einem Reisebuch ist es fast immer dasselbe.

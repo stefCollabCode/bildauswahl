@@ -597,7 +597,10 @@ struct StageMap: Equatable, Sendable {
     }
     private func drawFoot(_ c: CGContext) {
         let (text, _, wide) = footParts, t = format.trim, long = bar*1_000_000/scale, x = t.minX + 6
-        for f in feet { c.setFillColor(CGColor(gray: 1, alpha: 0.75)); c.addPath(CGPath(roundedRect: f, cornerWidth: 0.8, cornerHeight: 0.8, transform: nil)); c.fillPath() }
+        // Kein Kasten dahinter, nur ein weicher heller Schein, damit die Schrift auf jedem Grund lesbar bleibt.
+        let k = abs(c.ctm.a) + abs(c.ctm.b)
+        c.saveGState(); defer { c.restoreGState() }
+        c.setShadow(offset: .zero, blur: 0.9*k, color: CGColor(gray: 1, alpha: 0.9))
         c.setStrokeColor(Self.ink.cgColor); c.setLineWidth(0.35); c.setLineCap(.butt); c.setLineJoin(.miter)
         c.move(to: CGPoint(x: x, y: footY - 1.8)); c.addLine(to: CGPoint(x: x, y: footY)); c.addLine(to: CGPoint(x: x + long, y: footY)); c.addLine(to: CGPoint(x: x + long, y: footY - 1.8)); c.strokePath()
         write(c, text, Self.font(7, .medium), Self.ink, CGPoint(x: x + long + 1.5, y: footY))

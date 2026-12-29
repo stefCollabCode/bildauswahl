@@ -145,8 +145,8 @@ struct BookLettering: Codable, Equatable, Sendable {
 extension BookSheet {
     var words: [BookText] { texts ?? [] }
     var hasText: Bool { words.contains { !$0.isEmpty } }
-    /// Eine Seite nur mit Text, zum Beispiel ein Kapitelanfang.
-    var solo: Bool { map == nil && hasText && photos.allSatisfy { $0 == nil } }
+    /// Eine Seite nur mit Text, zum Beispiel ein Kapitelanfang, oder eine mit Absicht leere.
+    var solo: Bool { map == nil && (hasText || open) && photos.allSatisfy { $0 == nil } }
     /// Seiten, die beim neuen Verteilen der Fotos bleiben, wie sie sind.
     var fixed: Bool { map != nil || solo }
     /// Zeichnet alle Texte der Seite. `c` rechnet in Bildpunkten mit Ursprung unten links.
