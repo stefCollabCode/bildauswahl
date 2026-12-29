@@ -61,6 +61,8 @@ Ganz oben gestaltest du das Cover: ein Foto vorne, ein Foto über das ganze Cove
 
 Zum Vergrößern beim Bearbeiten spreizt du zwei Finger auf dem Trackpad, hältst ⌘ beim Scrollen oder nimmst + und − auf der Tastatur oder den Schieber oben. Die Stelle unter dem Mauszeiger bleibt dabei stehen. Mit 0 passt eine Doppelseite genau ins Fenster. Ist sie größer als das Fenster, verschiebst du sie mit zwei Fingern in alle Richtungen.
 
+Solange der Reiter „Text“ offen ist, lassen sich nur Texte verschieben. Fotos bleiben an ihrem Platz.
+
 Weißt du nicht mehr, wo ein Foto entstanden ist, klicke es im Buch mit der rechten Maustaste an und wähle „Auf der Karte zeigen“. Google Maps oder Apple Karten öffnet sich dann am Aufnahmeort, sofern er im Foto gespeichert ist.
 
 Klickst du auf eine Seite, wählst du rechts ihr Layout. Die Bildchen zeigen genau, wie die Fotos dieser Seite liegen werden. Bei den hellgrauen bleiben die Fotos ganz, bei den dunkelgrauen füllen sie ihr Feld und werden dafür angeschnitten.

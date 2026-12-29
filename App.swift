@@ -574,9 +574,9 @@ struct Workspace: View {
         let command=key.modifiers.intersection([.command,.control,.option]) == .command
         if design.leaf == nil, let zoom=design.magnify, command || (key.modifiers.intersection([.command,.control,.option]).isEmpty && !(NSApp.keyWindow?.firstResponder is NSText)) {
             switch key.characters {
-            case "+": later { zoom(1.25) };return .handled
-            case "-": later { zoom(0.8) };return .handled
-            case "0": later { zoom(nil) };return .handled
+            case "+": later { zoom(1.25,false) };return .handled
+            case "-": later { zoom(0.8,false) };return .handled
+            case "0": later { zoom(nil,false) };return .handled
             default: break
             }
         }
@@ -646,8 +646,7 @@ struct Workspace: View {
             Button { show(.picks) } label:{ Label("Fotobuch schließen",systemImage:"chevron.left") }.help("Zurück zu den Fotos. Das Buch ist gespeichert.")
         }
         ToolbarItemGroup(placement:.primaryAction) {
-            Slider(value:Binding(get:{ log(BookZoom.keep(bookPageWidth)) },set:{ v in if let zoom=design.magnify { zoom(exp(v)/bookPageWidth) } else { bookPageWidth=exp(v) } }),in:log(BookZoom.least)...log(BookZoom.most)) { Text("Seitengröße") }
-                .labelsHidden().frame(width:110).help("Seiten vergrößern oder verkleinern (+ und −, 0 zeigt eine Doppelseite ganz)")
+            BookZoomSlider(design:design,width:$bookPageWidth)
             Button { asksPages=true } label:{ Label(design.book.pages.isEmpty ? "Seitenzahl" : design.book.pages.count == 1 ? "1 Seite" : "\(design.book.pages.count) Seiten",systemImage:"book.pages").labelStyle(.titleAndIcon) }
                 .disabled(design.loading).help("Anzahl der Seiten festlegen")
                 .popover(isPresented:$asksPages,arrowEdge:.bottom) { PageCountPanel(design:design,close:{ asksPages=false; refocus() }) }
