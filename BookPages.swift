@@ -46,7 +46,7 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
     var plan: Plan?
     var count: Int { cells.count }
 
-    static let gap = 6.0, bleedGap = 3.0, caption = 6.5
+    static let gap = 6.0, bleedGap = 3.0
     private static func t(_ id: String, _ name: String, _ style: Style, _ cells: [[Double]]) -> BookTemplate {
         .init(id: id, name: name, style: style, cells: cells.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) })
     }
@@ -86,43 +86,39 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
     static func whole(_ count: Int) -> BookTemplate { all.first { $0.style == .whole && $0.plan == nil && $0.count == count } ?? all[0] }
 
     /// Die Bildfelder auf der Seite. `aspects` ist Breite durch Höhe je Bild, leere Felder zählen als 3:2.
-    /// Mit `captions` bleibt zwischen übereinanderliegenden Fotos Platz für Ortsnamen. Die unterste Zeile steht im
-    /// unteren Seitenrand, damit oben und an den Seiten alles so bleibt wie ohne Orte.
-    func frames(_ format: BookFormat, aspects: [Double?], captions: Bool) -> [CGRect] {
+    /// Ortsnamen ändern daran nichts: Sie stehen im Abstand unter dem Foto, beim untersten im Seitenrand.
+    func frames(_ format: BookFormat, aspects: [Double?]) -> [CGRect] {
         if style == .whole {
-            let foot = captions ? Self.caption : 0
             var room = format.inner
             if count == 1 { room = CGRect(x: room.minX + cells[0].minX*room.width, y: room.minY + cells[0].minY*room.height, width: cells[0].width*room.width, height: cells[0].height*room.height) }
-            room.size.height += foot
             let shapes = (0..<count).map { ($0 < aspects.count ? aspects[$0] : nil) ?? 1.5 }
             func groups(_ parts: [Int]) -> [[Double]] { var rest = shapes[...]; return parts.map { n in defer { rest = rest.dropFirst(n) }; return Array(rest.prefix(n)) } }
             let fixed: [CGRect]?
             switch plan {
-            case .rows(let parts): fixed = Self.rows(groups(parts), room, foot)
-            case .columns(let parts): fixed = Self.columns(groups(parts), room, foot)
+            case .rows(let parts): fixed = Self.rows(groups(parts), room)
+            case .columns(let parts): fixed = Self.columns(groups(parts), room)
             case nil: fixed = nil
             }
-            return fixed ?? Self.whole(shapes, in: room, foot: foot)
+            return fixed ?? Self.whole(shapes, in: room)
         }
-        var area = style == .bleed ? format.page : format.inner
-        let half = (style == .bleed ? Self.bleedGap : Self.gap)/2, foot = style == .margin && captions ? Self.caption : 0
-        area.size.height += foot
+        let area = style == .bleed ? format.page : format.inner
+        let half = (style == .bleed ? Self.bleedGap : Self.gap)/2
         return cells.map { cell in
             let left = area.minX + cell.minX*area.width + (cell.minX > 0.001 ? half : 0), right = area.minX + cell.maxX*area.width - (cell.maxX < 0.999 ? half : 0)
             let top = area.minY + cell.minY*area.height + (cell.minY > 0.001 ? half : 0), bottom = area.minY + cell.maxY*area.height - (cell.maxY < 0.999 ? half : 0)
-            return CGRect(x: left, y: top, width: right - left, height: bottom - top - foot)
+            return CGRect(x: left, y: top, width: right - left, height: bottom - top)
         }
     }
 
     /// Sucht die Aufteilung in Zeilen oder Spalten, in der die unbeschnittenen Bilder am größten werden.
-    private static func whole(_ aspects: [Double], in area: CGRect, foot: Double) -> [CGRect] {
+    private static func whole(_ aspects: [Double], in area: CGRect) -> [CGRect] {
         var best = [CGRect](), top = -1.0
         for cut in 0..<(1 << (aspects.count - 1)) {
             var groups = [[Double]]()
             for (i, a) in aspects.enumerated() {
                 if i == 0 || cut & (1 << (i - 1)) != 0 { groups.append([a]) } else { groups[groups.count - 1].append(a) }
             }
-            for found in [rows(groups, area, foot), columns(groups, area, foot)].compactMap({ $0 }) {
+            for found in [rows(groups, area), columns(groups, area)].compactMap({ $0 }) {
                 // Die Wurzel bevorzugt ausgeglichene Größen vor einem riesigen und lauter winzigen Bildern.
                 let score = found.reduce(0) { $0 + ($1.width*$1.height).squareRoot() }
                 if score > top + 0.001 { top = score; best = found }
@@ -131,9 +127,9 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
         return best
     }
     /// Alle Zeilen gleich breit, so breit wie möglich.
-    private static func rows(_ groups: [[Double]], _ area: CGRect, _ foot: Double) -> [CGRect]? {
+    private static func rows(_ groups: [[Double]], _ area: CGRect) -> [CGRect]? {
         let sums = groups.map { $0.reduce(0, +) }, gaps = groups.map { Double($0.count - 1)*gap }
-        let fixed = Double(groups.count)*foot + Double(groups.count - 1)*gap
+        let fixed = Double(groups.count - 1)*gap
         let width = min(area.width, (area.height - fixed + zip(gaps, sums).reduce(0) { $0 + $1.0/$1.1 }) / sums.reduce(0) { $0 + 1/$1 })
         let heights = zip(gaps, sums).map { (width - $0)/$1 }
         guard heights.allSatisfy({ $0 > 0 }) else { return nil }
@@ -141,13 +137,13 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
         for (group, h) in zip(groups, heights) {
             var x = area.midX - width/2
             for a in group { result.append(CGRect(x: x, y: y, width: h*a, height: h)); x += h*a + gap }
-            y += h + foot + gap
+            y += h + gap
         }
         return result
     }
     /// Alle Spalten gleich hoch, so hoch wie möglich.
-    private static func columns(_ groups: [[Double]], _ area: CGRect, _ foot: Double) -> [CGRect]? {
-        let sums = groups.map { $0.reduce(0) { $0 + 1/$1 } }, fixed = groups.map { Double($0.count)*foot + Double($0.count - 1)*gap }
+    private static func columns(_ groups: [[Double]], _ area: CGRect) -> [CGRect]? {
+        let sums = groups.map { $0.reduce(0) { $0 + 1/$1 } }, fixed = groups.map { Double($0.count - 1)*gap }
         let gaps = Double(groups.count - 1)*gap
         let height = min(area.height, (area.width - gaps + zip(fixed, sums).reduce(0) { $0 + $1.0/$1.1 }) / sums.reduce(0) { $0 + 1/$1 })
         let widths = zip(fixed, sums).map { (height - $0)/$1 }
@@ -155,7 +151,7 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
         var x = area.midX - (widths.reduce(0, +) + gaps)/2, result = [CGRect]()
         for (group, w) in zip(groups, widths) {
             var y = area.midY - height/2
-            for a in group { result.append(CGRect(x: x, y: y, width: w, height: w/a)); y += w/a + foot + gap }
+            for a in group { result.append(CGRect(x: x, y: y, width: w, height: w/a)); y += w/a + gap }
             x += w + gap
         }
         return result
@@ -202,11 +198,11 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
         let used = photos.indices.filter { photos[$0] != nil }
         var texts = [Int: String]()
         if captions || own != nil { for i in used { if let file = photos[i]?.file, own?[file] ?? captions, let text = place(file)?.text(country: countries?.contains(file) ?? false), !text.isEmpty { texts[i] = text } } }
-        guard !texts.isEmpty else { return (layout.frames(format, aspects: aspects, captions: false), [:]) }
+        let frames = layout.frames(format, aspects: aspects)
+        guard !texts.isEmpty else { return (frames, [:]) }
         // Verglichen wird ohne Land. Ist es bei einem der Fotos eingeschaltet, steht es auch beim gemeinsamen Namen.
         let same = Set(used.map { photos[$0].flatMap { place($0.file) } })
-        guard used.count > 1, texts.count == used.count, same.count == 1, let text = texts.values.max(by: { $0.count < $1.count }) else { return (layout.frames(format, aspects: aspects, captions: true), texts) }
-        let frames = layout.frames(format, aspects: aspects, captions: false)
+        guard used.count > 1, texts.count == used.count, same.count == 1, let text = texts.values.max(by: { $0.count < $1.count }) else { return (frames, texts) }
         // Auf halbe Millimeter gerundet, damit Felder auf gleicher Höhe auch als gleich hoch gelten.
         let last = used.filter { $0 < frames.count }.max { a, b in
             let x = (frames[a].maxY*2).rounded(), y = (frames[b].maxY*2).rounded()
@@ -283,14 +279,14 @@ struct BookLayout: Codable, Equatable, Sendable {
 
     /// Verteilt Bilder der Reihe nach auf Seiten. Die Felder richten sich nach den Fotos, damit nichts abgeschnitten wird.
     /// `count` legt die Seitenzahl fest. Dann bleiben bei zu vielen Fotos welche übrig, bei zu wenigen sind die letzten Seiten leer.
-    static func suggest(_ files: [(String, Double)], format: BookFormat, captions: Bool, count: Int? = nil) -> [BookSheet] {
+    static func suggest(_ files: [(String, Double)], format: BookFormat, count: Int? = nil) -> [BookSheet] {
         let rhythm = count.map { amounts(files.count, pages: $0) } ?? rhythm
         let files = count.map { Array(files.prefix($0*most)) } ?? files
         var next = 0, pages = [BookSheet]()
         while next < files.count {
             let group = Array(files[next..<min(files.count, next + rhythm[pages.count % rhythm.count])])
             // Felder nach Maß, damit nichts abgeschnitten wird. Randlos nur, wenn ein einzelnes Foto fast genau auf die Seite passt.
-            let full = BookTemplate.all[0], fits = group.count == 1 && BookPhoto.loss(group[0].1, full.frames(format, aspects: [], captions: captions)[0]) <= BookPhoto.slight
+            let full = BookTemplate.all[0], fits = group.count == 1 && BookPhoto.loss(group[0].1, full.frames(format, aspects: [])[0]) <= BookPhoto.slight
             let best = fits ? full : BookTemplate.whole(group.count)
             pages.append(BookSheet(template: best.id, photos: group.map { BookPhoto(file: $0.0) }))
             next += group.count

@@ -124,7 +124,7 @@ extension BookLayout {
 
     /// Verteilt alle Fotos neu, für jede Etappe getrennt, mit ihrer Karte links davor. `count` ist die gewünschte Seitenzahl.
     /// nil, wenn die Zuordnung fehlt oder die Seiten dafür nicht reichen.
-    static func chapters(_ files: [(String, Double)], old: [BookSheet], _ legs: [Leg], dates: [String: Date], format: BookFormat, captions: Bool, count: Int?, fronts: [UUID: UUID] = [:]) -> [BookSheet]? {
+    static func chapters(_ files: [(String, Double)], old: [BookSheet], _ legs: [Leg], dates: [String: Date], format: BookFormat, count: Int?, fronts: [UUID: UUID] = [:]) -> [BookSheet]? {
         var maps = [UUID: BookSheet](), others = [BookSheet]()
         let ids = Set(legs.map(\.id))
         // Reine Textseiten bleiben bei ihrer Etappe, vor oder hinter deren Fotos.
@@ -142,7 +142,7 @@ extension BookLayout {
         let legs = legs.filter { maps[$0.id] != nil }, front = legs.map { leg in fronts[leg.id].flatMap { id in maps[id].map { [$0] + (beside[id] ?? []) } } ?? [] }, cards = legs.count + others.count + solos.count + front.reduce(0) { $0 + $1.count }
         guard let cuts = cuts(files.map { dates[$0.0] }, legs) else { return nil }
         let edges = [0] + cuts + [files.count], parts = (0...legs.count).map { Array(files[edges[$0]..<edges[$0 + 1]]) }
-        let room = (count ?? format.allowed(suggest(files, format: format, captions: captions).count + cards)) - cards
+        let room = (count ?? format.allowed(suggest(files, format: format).count + cards)) - cards
         // Mit einer ungeraden Zahl von Fotoseiten je Abschnitt liegt die nächste Karte wieder links.
         let own = parts.indices.map { i in solos.filter { s in (s.leg.flatMap { l in legs.firstIndex { $0.id == l } } ?? -1) + 1 == i } }
         var sizes = parts.indices.map { (own[$0].count + ($0 < front.count ? front[$0].count : 0)) % 2 == 0 ? 1 : parts[$0].isEmpty ? 0 : 2 }
@@ -156,7 +156,7 @@ extension BookLayout {
         var result = [BookSheet]()
         for (i, files) in parts.enumerated() {
             if i > 0 { result += front[i - 1]; result.append(maps[legs[i - 1].id]!) }
-            result += own[i].filter(\.first).map(\.page) + suggest(files, format: format, captions: captions, count: sizes[i]) + own[i].filter { !$0.first }.map(\.page)
+            result += own[i].filter(\.first).map(\.page) + suggest(files, format: format, count: sizes[i]) + own[i].filter { !$0.first }.map(\.page)
         }
         return result + others
     }

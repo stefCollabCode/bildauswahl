@@ -119,7 +119,7 @@ struct BookText: Codable, Equatable, Identifiable, Sendable {
 
 /// Schrift der Bildunterschriften, für das ganze Buch gleich.
 struct BookLettering: Codable, Equatable, Sendable {
-    /// Bis zu dieser Größe reicht der Platz, der unter den Fotos frei bleibt.
+    /// Bis zu dieser Größe passt der Name in den Abstand zwischen zwei Fotos.
     static let sizes: [Double] = [7, 8, 9, 10, 11, 12, 13, 14]
     var face = BookCover.Face.modern
     /// Eine Schriftfamilie dieses Macs. Fehlt sie, gilt `face`.
@@ -130,6 +130,11 @@ struct BookLettering: Codable, Equatable, Sendable {
     static let plain = 0x404040
     /// Dieselben Farben wie bei den freien Texten. Weiß fehlt, weil es auf der weißen Seite nicht zu sehen wäre.
     static let inks = BookText.inks.filter { $0.0 != 0xFFFFFF }
+    /// Wie weit hohe und tiefe Buchstaben dieser Schrift über und unter die Zeile reichen, in Punkt.
+    private static func reach(_ font: NSFont) -> (up: Double, down: Double) {
+        let box = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(NSAttributedString(string: "ÅÄgjy", attributes: [.font: font])), .useGlyphPathBounds)
+        return (box.maxY, -box.minY)
+    }
     /// Zeichnet einen Ortsnamen unter sein Foto oder, bei `inside`, unten rechts hinein. Bearbeiten, Vorschau und Druck benutzen dieselbe Funktion.
     /// `c` rechnet in Millimetern mit Ursprung unten links, `height` ist die Höhe der Seite.
     func draw(_ c: CGContext, _ text: String, _ slot: CGRect, inside: Bool, _ format: BookFormat, height: Double) {
@@ -150,7 +155,13 @@ struct BookLettering: Codable, Equatable, Sendable {
             let zoom = abs(c.ctm.a) + abs(c.ctm.b)
             c.setShadow(offset: CGSize(width: 0, height: -size*0.05*zoom), blur: size*0.35*zoom, color: CGColor(gray: 0, alpha: 0.85))
             c.textPosition = CGPoint(x: p.x*k - wide, y: (height - p.y)*k)
-        } else { c.textPosition = CGPoint(x: slot.maxX*k - wide, y: (height - slot.maxY - 1.5)*k - size*0.75) }
+        } else {
+            // Der Name steht mittig im Abstand zum nächsten Foto, der mit und ohne Namen gleich groß ist. Unterlängen zählen mit.
+            // Bei großer Schrift rückt er tiefer, damit auch „Å“ das Foto darüber nicht berührt.
+            let tall = size/k, gap = BookTemplate.gap, reach = Self.reach(BookCover.font(family, face, size, .regular))
+            let base = max(min(1.5, (gap - tall*0.95)/2) + tall*0.75, reach.up/k + min(0.4, (gap - (reach.up + reach.down)/k)/2))
+            c.textPosition = CGPoint(x: slot.maxX*k - wide, y: (height - slot.maxY - base)*k)
+        }
         CTLineDraw(line, c); c.restoreGState()
     }
 }

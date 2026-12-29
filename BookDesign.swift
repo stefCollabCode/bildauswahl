@@ -365,8 +365,8 @@ import SwiftUI
         }
         // Was auf dem Cover steht, kommt innen nicht noch einmal vor.
         let front = book.front, files = readable(picks.filter { !front.contains($0) })
-        let pages = BookLayout.chapters(files, old: book.pages, legs, dates: taken, format: format, captions: book.captions, count: count, fronts: fronts)
-            ?? BookLayout.keepMaps(book.pages, in: BookLayout.suggest(files, format: format, captions: book.captions, count: count.map { max(1, $0 - book.kept) }))
+        let pages = BookLayout.chapters(files, old: book.pages, legs, dates: taken, format: format, count: count, fronts: fronts)
+            ?? BookLayout.keepMaps(book.pages, in: BookLayout.suggest(files, format: format, count: count.map { max(1, $0 - book.kept) }))
         change(step) { $0.pages = BookLayout.keepTexts($0.pages, in: pages); $0.wanted = count }
         page = book.pages.first?.id; slot = nil
     }
@@ -507,7 +507,7 @@ import SwiftUI
         var rest = readable(unplaced)
         change { b in
             for i in b.pages.indices where !b.pages[i].solo { for s in b.pages[i].photos.indices where b.pages[i].photos[s] == nil && !rest.isEmpty { b.pages[i].photos[s] = BookPhoto(file: rest.removeFirst().0) } }
-            b.pages += BookLayout.suggest(rest, format: format, captions: b.captions)
+            b.pages += BookLayout.suggest(rest, format: format)
         }
     }
     func adjust(_ body: (inout BookPhoto) -> Void) {
