@@ -58,6 +58,12 @@ struct Heights: Sendable {
         for y in 0..<256 { for x in 0..<256 { let p = y*row + x*step; m.append(Float(bytes[p])*256 + Float(bytes[p + 1]) + Float(bytes[p + 2])/256 - 32768) } }
         return m
     }
+    /// Höhe zwischen den Messpunkten, nil außerhalb.
+    func at(_ x: Double, _ y: Double) -> Double? {
+        guard x >= 0, y >= 0, x < Double(w - 1), y < Double(h - 1) else { return nil }
+        let i = Int(x), j = Int(y), u = x - Double(i), v = y - Double(j), k = j*w + i
+        return (Double(m[k])*(1 - u) + Double(m[k + 1])*u)*(1 - v) + (Double(m[k + w])*(1 - u) + Double(m[k + w + 1])*u)*v
+    }
     /// Leicht geglättet, damit weder Raster noch Messfehler zu sehen sind.
     func smoothed(_ times: Int) -> Heights {
         var r = self

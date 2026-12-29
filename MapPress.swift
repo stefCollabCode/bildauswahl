@@ -137,7 +137,9 @@ struct StageMap: Equatable, Sendable {
         areas("landcover", seam: 0.12) { look.cover[$0["class"]].map(rgb) }
         areas("landuse", seam: 0.12) { ["residential", "commercial", "industrial", "retail", "suburb", "quarter", "neighbourhood"].contains($0["class"]) ? rgb(look.built) : nil }
         if let aero = look.aero { areas("aeroway") { _ in rgb(aero) } }
-        if let heights = data.heights { relief(c, heights, look.contours) }
+        // Dieselbe geglättete Fläche für Linien und Zahlen, damit die Zahlen genau auf den Linien sitzen.
+        let field = look.contours != nil && contourStep != nil ? data.heights?.smoothed(2) : nil
+        if let heights = data.heights { relief(c, heights, field, look.contours) }
         each("waterway") { f in
             guard f.kind == .line, f["brunnel"] != "tunnel", !look.calm || f["class"] == "river" else { return }
             c.setLineCap(.round); c.setLineJoin(.round); c.setStrokeColor(rgb(look.river))
@@ -186,7 +188,8 @@ struct StageMap: Equatable, Sendable {
                 marks.append(dot.insetBy(dx: -1, dy: -1))
             }
         }
-        labels(c, placed, route, marks, look)
+        let taken = labels(c, placed, route, marks, look, data.heights)
+        if let field { numbers(c, heightMarks(field, taken: taken, route: route, placed), look) }
         drawFoot(c)
         c.restoreGState()
     }
@@ -201,21 +204,95 @@ struct StageMap: Equatable, Sendable {
         let xs = range(p.minX - o.x, p.maxX - o.x), ys = range(p.minY - o.y, p.maxY - o.y)
         return xs.flatMap { x in ys.map { TileKey(z: heightZoom, x: x, y: $0) } }
     }
-    private func relief(_ c: CGContext, _ heights: Heights, _ contours: Int?) {
-        let n = Double(1 << heights.zoom), o = point(Double(heights.x0)/n, Double(heights.y0)/n), dot = unit/n/256, cell = stage.box.meters/n/256
+    /// Abstand der Höhenlinien in Metern; nil, wenn sie bei diesem Maßstab zu dicht lägen.
+    var contourStep: Float? { scale <= 30_000 ? 20 : scale <= 60_000 ? 40 : scale <= 100_000 ? 100 : nil }
+    /// Lage der Höhendaten auf dem Papier: linke obere Ecke und Millimeter je Punkt.
+    private func ground(_ heights: Heights) -> (CGPoint, Double) { let n = Double(1 << heights.zoom); return (point(Double(heights.x0)/n, Double(heights.y0)/n), unit/n/256) }
+    private func relief(_ c: CGContext, _ heights: Heights, _ field: Heights?, _ contours: Int?) {
+        let (o, dot) = ground(heights), cell = dot*scale/1000
         let rect = CGRect(x: o.x, y: o.y, width: Double(heights.w)*dot, height: Double(heights.h)*dot)
         // Flache Maßstäbe überhöhen, sonst sieht man aus großer Entfernung keine Berge.
         let boost = min(3.2, max(1.3, pow(scale/25_000, 0.33)*1.3))
         if let shade = heights.smoothed(1).shade(cell: cell, boost: boost, dark: 0x3E4A5C, light: 0xFFFDF2) {
             c.saveGState(); c.interpolationQuality = .high; c.translateBy(x: rect.minX, y: rect.maxY); c.scaleBy(x: 1, y: -1); c.draw(shade, in: CGRect(origin: .zero, size: rect.size)); c.restoreGState()
         }
-        if let color = contours, scale <= 100_000 {
-            let (thin, bold) = heights.smoothed(2).lines(scale <= 30_000 ? 20 : scale <= 60_000 ? 40 : 100)
+        if let color = contours, let field, let step = contourStep {
+            let (thin, bold) = field.lines(step)
             for (path, width, alpha) in [(thin, 0.09, 0.55), (bold, 0.18, 0.7)] {
                 c.saveGState(); c.translateBy(x: rect.minX, y: rect.minY); c.scaleBy(x: dot, y: dot); c.addPath(path); c.restoreGState()
                 c.setLineWidth(width); c.setLineCap(.round); c.setStrokeColor(MapLook.rgb(color, alpha)); c.strokePath()
             }
         }
+    }
+    /// Höhenangabe an einer Höhenlinie. `angle` dreht sie in die Richtung der Linie, im Uhrzeigersinn.
+    struct HeightMark { let meters: Int, at: CGPoint, angle: Double, box: CGRect }
+    private static let markFont = NSFont.monospacedDigitSystemFont(ofSize: 5.5, weight: .medium)
+    /// Sucht Stellen, an denen eine Linie gerade genug für ihre Zahl ist und nichts anderes steht. Dicke Linien zuerst.
+    func heightMarks(_ field: Heights, taken: [CGRect], route: CGPath, _ placed: [(CGAffineTransform, MapTile)]) -> [HeightMark] {
+        guard let step = contourStep else { return [] }
+        let (o, dot) = ground(field), area = format.trim.insetBy(dx: 4, dy: 4), tall = Double(Self.markFont.capHeight)*Self.mm
+        let (most, air) = scale <= 30_000 ? (14, 30.0) : scale <= 60_000 ? (12, 34.0) : (10, 38.0)
+        func height(_ p: CGPoint) -> Double? { field.at((p.x - o.x)/dot - 0.5, (p.y - o.y)/dot - 0.5) }
+        struct Spot { let level: Int, at: CGPoint, angle: Double, width: Double, bold: Bool, bend: Double }
+        var spots = [Spot]()
+        // Ein Raster von 1 mm reicht, um jede brauchbare Stelle zu finden.
+        let grid = max(1, Int(1/dot))
+        for y in stride(from: max(0, Int((area.minY - o.y)/dot)), to: min(field.h, Int((area.maxY - o.y)/dot)), by: grid) {
+            for x in max(0, Int((area.minX - o.x)/dot))..<max(0, min(field.w - 1, Int((area.maxX - o.x)/dot))) {
+                let a = field.m[y*field.w + x], b = field.m[y*field.w + x + 1], line = (max(a, b)/step).rounded(.down)
+                guard line >= 1, min(a, b) < line*step, a != b else { continue }
+                let level = line*step, at = CGPoint(x: o.x + (Double(x) + 0.5 + Double((level - a)/(b - a)))*dot, y: o.y + (Double(y) + 0.5)*dot)
+                guard let l = height(CGPoint(x: at.x - 0.4, y: at.y)), let r = height(CGPoint(x: at.x + 0.4, y: at.y)), let u = height(CGPoint(x: at.x, y: at.y - 0.4)), let d = height(CGPoint(x: at.x, y: at.y + 0.4)) else { continue }
+                let gx = (r - l)/0.8, gy = (d - u)/0.8, slope = hypot(gx, gy)
+                // Im Steilhang lägen die Nachbarlinien unter der Zahl, im Flachen ist die Linie zu unruhig.
+                guard slope > Double(step)/25, slope < Double(step)/1.1 else { continue }
+                var angle = atan2(gx, -gy); if angle > .pi/2 { angle -= .pi } else if angle <= -.pi/2 { angle += .pi }
+                let digits = StageFacts.whole(Double(level)), width = Self.wide(digits, Self.markFont), half = width/2 + 0.8
+                var bend = 0.0
+                for t in [-1, -0.5, 0.5, 1] {
+                    guard let h = height(CGPoint(x: at.x + cos(angle)*half*t, y: at.y + sin(angle)*half*t)) else { bend = 9; break }
+                    bend = max(bend, abs(h - Double(level))/slope)
+                }
+                if bend < 0.45 { spots.append(Spot(level: Int(level), at: at, angle: angle, width: width, bold: Int(line) % 5 == 0, bend: bend + abs(angle)*0.12)) }
+            }
+        }
+        spots.sort { ($0.bold ? 0 : 1, $0.bend, $0.at.x, $0.at.y) < ($1.bold ? 0 : 1, $1.bend, $1.at.x, $1.at.y) }
+        // Umrisse von Straßen und Gewässern schon in Millimetern, nur einmal umgerechnet.
+        var streets = [CGPath](), lakes = [CGPath]()
+        for (t, tile) in placed {
+            var t = t
+            for f in tile.layers["transportation"] ?? [] where f.kind == .line && !["path", "track", "ferry"].contains(f["class"]) { if let p = f.path.copy(using: &t) { streets.append(p) } }
+            for f in tile.layers["water"] ?? [] where f.kind == .area { if let p = f.path.copy(using: &t) { lakes.append(p) } }
+        }
+        var marks = [HeightMark]()
+        for s in spots {
+            if marks.count >= most { break }
+            if marks.contains(where: { hypot($0.at.x - s.at.x, $0.at.y - s.at.y) < air }) { continue }
+            let w = s.width + 0.8, h = tall + 0.8, bw = abs(cos(s.angle))*w + abs(sin(s.angle))*h, bh = abs(sin(s.angle))*w + abs(cos(s.angle))*h
+            let box = CGRect(x: s.at.x - bw/2, y: s.at.y - bh/2, width: bw, height: bh), wide = box.insetBy(dx: -1, dy: -1)
+            if !area.contains(box) || taken.contains(where: { $0.intersects(wide) }) || route.crosses(wide) || streets.contains(where: { $0.crosses(box) }) { continue }
+            if lakes.contains(where: { $0.crosses(box) || ($0.boundingBox.contains(s.at) && $0.contains(s.at)) }) { continue }
+            marks.append(HeightMark(meters: s.level, at: s.at, angle: s.angle, box: box))
+        }
+        return marks
+    }
+    private func numbers(_ c: CGContext, _ marks: [HeightMark], _ look: MapLook) {
+        for m in marks {
+            let text = StageFacts.whole(Double(m.meters))
+            c.saveGState(); c.translateBy(x: m.at.x, y: m.at.y); c.rotate(by: m.angle)
+            write(c, text, Self.markFont, Self.brown, CGPoint(x: -Self.wide(text, Self.markFont)/2, y: Double(Self.markFont.capHeight)*Self.mm/2), halo: MapLook.ns(look.land))
+            c.restoreGState()
+        }
+    }
+    /// Höhe eines Bergs. Fehlt sie in den Kartendaten oder ist sie dort offensichtlich vertippt, kommt sie gerundet aus den Höhendaten: der höchste Punkt im Umkreis von 150 m.
+    func summit(_ ele: String, _ p: CGPoint, _ heights: Heights?) -> String {
+        let given = Double(ele), told = given.map { " " + StageFacts.whole($0) + "\u{00A0}m" } ?? ""
+        guard let heights else { return told }
+        let (o, dot) = ground(heights), r = max(1, Int((150_000/scale/dot).rounded())), x = Int((p.x - o.x)/dot), y = Int((p.y - o.y)/dot)
+        guard x >= r, y >= r, x + r < heights.w, y + r < heights.h else { return told }
+        let top = Double((y - r...y + r).flatMap { j in (x - r...x + r).map { heights.m[j*heights.w + $0] } }.max()!)
+        if let given, abs(given - top) <= 200 { return told }
+        return top >= 10 ? " ca. " + StageFacts.whole((top/10).rounded()*10) + "\u{00A0}m" : ""
     }
     /// Dunkler Saum innen am Ufer, wie mit dem Pinsel gezogen.
     private func coast(_ c: CGContext, _ placed: [(CGAffineTransform, MapTile)], _ color: CGColor) {
@@ -240,8 +317,10 @@ struct StageMap: Equatable, Sendable {
         scale <= 60_000 ? (8, 10, 10, false) : scale <= 125_000 ? (16, 8, 7, true) : scale <= 250_000 ? (22, 6, 5, true) : (28, 5, 4, true)
     }
 
-    private func labels(_ c: CGContext, _ placed: [(CGAffineTransform, MapTile)], _ route: CGPath, _ marks: [CGRect], _ look: MapLook) {
-        let area = format.trim.insetBy(dx: 3, dy: 3), brown = NSColor(srgbRed: 0.42, green: 0.33, blue: 0.24, alpha: 1), blue = MapLook.ns(look.water), ink = MapLook.ns(look.ink), halo = MapLook.ns(look.halo)
+    private static let brown = NSColor(srgbRed: 0.42, green: 0.33, blue: 0.24, alpha: 1)
+    /// Schreibt alle Namen und gibt zurück, welche Stellen danach belegt sind.
+    private func labels(_ c: CGContext, _ placed: [(CGAffineTransform, MapTile)], _ route: CGPath, _ marks: [CGRect], _ look: MapLook, _ heights: Heights?) -> [CGRect] {
+        let area = format.trim.insetBy(dx: 3, dy: 3), blue = MapLook.ns(look.water), ink = MapLook.ns(look.ink), halo = MapLook.ns(look.halo)
         // Orte nah an der Strecke sind wichtiger als gleich große weiter weg.
         let near = route.copy(strokingWithWidth: 12, lineCap: .round, lineJoin: .round, miterLimit: 1)
         var all = [Label]()
@@ -267,7 +346,7 @@ struct StageMap: Equatable, Sendable {
             add("water_name") { f, name, p in look.calm && f["class"] == "lake" && !near.contains(p) ? nil : Label(text: name, size: f["class"] == "ocean" || f["class"] == "sea" ? 11 : 7.5, weight: .regular, italic: true, color: blue, at: p, order: 30, dot: false, water: true) }
             add("mountain_peak") { f, name, p in
                 guard !look.calm, f["class"] == "peak" || f["class"] == "volcano" else { return nil }
-                return Label(text: "▲ " + name + (Double(f["ele"]).map { " " + StageFacts.whole($0) } ?? ""), size: 6.5, weight: .regular, italic: false, color: brown, at: p, order: 50 + Double(min(f.rank, 30))/10, dot: false)
+                return Label(text: "▲ " + name + summit(f["ele"], p, heights), size: 6.5, weight: .regular, italic: false, color: Self.brown, at: p, order: 50 + Double(min(f.rank, 30))/10, dot: false)
             }
         }
         all.sort { ($0.order, $0.text, $0.at.x) < ($1.order, $1.text, $1.at.x) }
@@ -308,6 +387,7 @@ struct StageMap: Equatable, Sendable {
             }
             write(c, l.text, font, l.color, p, halo: halo)
         }
+        return taken
     }
     private func write(_ c: CGContext, _ text: String, _ font: NSFont, _ color: NSColor, _ p: CGPoint, halo: NSColor? = nil) {
         c.saveGState(); c.translateBy(x: p.x, y: p.y); c.scaleBy(x: Self.mm, y: -Self.mm); c.textMatrix = .identity
