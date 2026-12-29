@@ -362,6 +362,12 @@ struct TourView: View {
                     Text("Etappe").frame(width: 92, alignment: .leading)
                     Stepper(value: Binding(get: { stage.number }, set: { n in shelf.change(id) { t in if let i = t.stages.firstIndex(where: { $0.id == stage.id }) { t.stages[i].number = n; t.sort() } } }), in: 1...999) { Text("\(stage.number)").monospacedDigit() }
                 }
+                HStack {
+                    Text("Datum").frame(width: 92, alignment: .leading)
+                    // Die Uhrzeit bleibt erhalten, sie ordnet mehrere Etappen am selben Tag.
+                    if let date = stage.date { DatePicker("Datum", selection: Binding(get: { date }, set: { v in change { $0.date = v } }), displayedComponents: .date).labelsHidden().environment(\.locale, Locale(identifier: "de_DE")).accessibilityLabel("Datum der Etappe") }
+                    else { Button("Eintragen") { change { $0.date = Calendar.current.startOfDay(for: tour.stages.compactMap(\.date).max() ?? Date()) } }.help("Diese Etappe hat noch kein Datum") }
+                }.help("Steht ohne Jahr auf der Karte. Danach ordnet die App die Karte im Fotobuch auch vor die Fotos dieser Etappe ein.")
                 TextField("Startort", text: Binding(get: { stage.start }, set: { v in change { $0.start = v } })).textFieldStyle(.roundedBorder)
                 TextField("Zielort", text: Binding(get: { stage.goal }, set: { v in change { $0.goal = v } })).textFieldStyle(.roundedBorder)
                 FactField(title: "Strecke", unit: "km", value: stage.facts.meters, show: FactText.show(km:), read: FactText.number, set: { v in if let v { change { $0.facts.meters = v*1000 } } }, optional: false)

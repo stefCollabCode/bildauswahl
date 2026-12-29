@@ -68,10 +68,18 @@ struct StageMap: Equatable, Sendable {
         text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
         return text
     }
+    /// „12. August“, rechts neben der Nummer. Das Jahr steht schon vorne auf dem Buch.
+    private static let day = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "d. MMMM"; return f }()
+    private var dateLine: CTLine? {
+        stage.date.map { CTLineCreateWithAttributedString(Self.string(Self.day.string(from: $0), Self.font(11, .medium), Self.accent)) }
+    }
+    private static func wide(_ line: CTLine) -> Double { CTLineGetTypographicBounds(line, nil, nil, nil) }
     /// Größe des Infofelds; sie richtet sich nach dem Text.
     var infoSize: CGSize {
         let fit = CTFramesetterSuggestFrameSizeWithConstraints(CTFramesetterCreateWithAttributedString(infoText), CFRange(), nil, CGSize(width: Self.widest/Self.mm, height: 10000), nil)
-        return CGSize(width: ceil(fit.width + 1)*Self.mm + 2*Self.padX, height: ceil(fit.height + 1)*Self.mm + 2*Self.padY)
+        // Zwischen Nummer und Datum bleibt immer Luft, auch wenn der Name der Etappe kurz ist.
+        let top = dateLine.map { Self.wide(CTLineCreateWithAttributedString(Self.string("Etappe \(stage.number)", Self.font(11, .bold), Self.accent))) + 18 + Self.wide($0) } ?? 0
+        return CGSize(width: ceil(max(fit.width, top) + 1)*Self.mm + 2*Self.padX, height: ceil(fit.height + 1)*Self.mm + 2*Self.padY)
     }
     /// Hier darf das Feld liegen: innerhalb der Schnittkante und über der Zeile mit Maßstab und Quelle.
     private func allowed(_ size: CGSize) -> CGRect {
@@ -112,7 +120,13 @@ struct StageMap: Equatable, Sendable {
         c.restoreGState(); c.saveGState()
         c.translateBy(x: box.minX + Self.padX, y: box.maxY - Self.padY); c.scaleBy(x: Self.mm, y: -Self.mm); c.textMatrix = .identity
         let area = CGRect(x: 0, y: 0, width: (box.width - 2*Self.padX)/Self.mm + 0.5, height: (box.height - 2*Self.padY)/Self.mm)
-        CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(infoText), CFRange(), CGPath(rect: area, transform: nil), nil), c)
+        let frame = CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(infoText), CFRange(), CGPath(rect: area, transform: nil), nil)
+        CTFrameDraw(frame, c)
+        if let line = dateLine {
+            // Auf derselben Grundlinie wie „Etappe“.
+            var start = CGPoint.zero; CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 1), &start)
+            c.textPosition = CGPoint(x: (box.width - 2*Self.padX)/Self.mm - Self.wide(line), y: start.y); CTLineDraw(line, c)
+        }
         c.restoreGState()
     }
 

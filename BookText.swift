@@ -167,13 +167,13 @@ struct BookTextView: View {
                     }
                     .onHover { ($0 ? NSCursor.openHand : NSCursor.arrow).set() }
                     .onTapGesture(count: 2) { design.pickText(page, text.id, typing: true) }
-                    .simultaneousGesture(TapGesture().onEnded { design.pickText(page, text.id) })
+                    .simultaneousGesture(TapGesture().onEnded { design.pickText(page, text.id); design.asks += 1 })
                     .highPriorityGesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("book")).onChanged { v in
                         design.pickText(page, text.id)
                         let next = text.moved(v.translation.width/scale, v.translation.height/scale, format); draft = next.text; middle = next.middle
                     }.onEnded { _ in finish() })
                     .contextMenu {
-                        Button("Bearbeiten") { design.pickText(page, text.id, typing: true) }
+                        Button("Bearbeiten") { design.pickText(page, text.id, typing: true); design.asks += 1 }
                         Button("Duplizieren") { design.copyText(page, text.id) }
                         Button("Text löschen") { design.deleteText(page, text.id) }
                     }
@@ -198,6 +198,23 @@ struct BookTextView: View {
             .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("book")).onChanged { draft = text.widened($0.translation.width/scale, left: left, format) }.onEnded { _ in finish() })
             .offset(x: (left ? box.minX : box.maxX)*scale - 9, y: box.midY*scale - 9)
             .help("Breite ändern").accessibilityHidden(true)
+    }
+}
+
+/// Der Reiter „Text“: Einstellungen des markierten Textes oder ein Weg zum ersten.
+struct BookTexts: View {
+    @ObservedObject var design: BookDesign
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let page = design.page, let text = design.words { TextPanel(design: design, page: page, text: text).id(text.id) }
+                else {
+                    Button { design.addText() } label: { Label("Neuer Text", systemImage: "plus") }.disabled(!design.canAddText)
+                    Text(design.page == BookCover.id ? "Titel und Untertitel des Covers schreibst du unter „Layout“. Für einen freien Text klicke erst auf eine Seite." : "Der neue Text kommt auf die gewählte Seite. Um einen vorhandenen zu ändern, klicke ihn auf der Seite an.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

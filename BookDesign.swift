@@ -16,6 +16,8 @@ import SwiftUI
     @Published var text: UUID?
     /// Das Schreibfeld rechts soll gleich bereit sein.
     @Published var typing = false
+    /// Zählt Klicks auf Texte, damit auch ein schon markierter Text wieder seine Einstellungen zeigt.
+    @Published var asks = 0
     /// Gibt die Tasten nach dem Schreiben an das Buch zurück.
     var leaveField: () -> Void = {}
     /// Der nächste Klick auf ein Bild tauscht es mit diesem.
@@ -633,7 +635,9 @@ struct BookDesignView: View {
         }
         .overlay { if let dragged { CroppedPhoto(url: design.url(dragged), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: thumb(dragged, 100)).shadow(radius: 6).position(point).allowsHitTesting(false) } }
         .frame(maxWidth: .infinity, maxHeight: .infinity).onChange(of: dragging) { _, on in if !on { dragged = nil; target = nil } }
-        .onChange(of: design.text) { _, now in if now != nil, tab != .layout { tab = .layout } }
+        // Ein Klick auf einen Text zeigt seine Einstellungen. Danach geht es mit dem Layout der Seite weiter.
+        .onChange(of: design.text) { _, now in if now != nil { tab = .text } else if tab == .text { tab = .layout } }
+        .onChange(of: design.asks) { _, _ in tab = .text }
     }
     private func thumb(_ name: String, _ height: Double) -> CGSize { CGSize(width: height*min(2.5, max(0.4, design.aspect(name) ?? 1.5)), height: height) }
     private func drag(_ name: String, _ drop: @escaping (BookDesign.Spot) -> Void) -> some Gesture<DragGesture.Value> {
@@ -754,7 +758,6 @@ struct BookPanel: View {
                     if let slot = design.slot, let photo = cover.shown(slot) { crop(photo, slot); Divider() }
                     CoverPanel(design: design, cover: cover, shape: shape)
                 } else if let sheet = design.current, let i = design.book.pages.firstIndex(where: { $0.id == sheet.id }) {
-                    if let text = design.words { TextPanel(design: design, page: sheet.id, text: text).id(text.id); Divider() }
                     if let photo = design.photo, let slot = design.slot { crop(photo, slot); Divider() }
                     if design.cuts(sheet) { whole(sheet); Divider() }
                     HStack {

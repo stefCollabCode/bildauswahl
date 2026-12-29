@@ -24,18 +24,18 @@ extension BookDesign {
     var marked: Spot? { page.flatMap { p in slot.map { Spot(page: p, slot: $0) } } }
 }
 
-/// Rechte Leiste des Fotobuchs mit zwei Tabs, wie das Informationsfenster in Pages.
+/// Rechte Leiste des Fotobuchs mit drei Tabs, wie das Informationsfenster in Pages.
 struct BookSide: View {
-    enum Tab: String { case layout, photos }
+    enum Tab: String { case layout, text, photos }
     @ObservedObject var design: BookDesign
     let drag: (String) -> AnyGesture<DragGesture.Value>
     @AppStorage("bookTab") private var tab = Tab.layout
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Bereich", selection: $tab) { Text("Layout").tag(Tab.layout); Text("Fotos").tag(Tab.photos) }
+            Picker("Bereich", selection: $tab) { Text("Layout").tag(Tab.layout); Text("Text").tag(Tab.text); Text("Fotos").tag(Tab.photos) }
                 .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 14).padding(.vertical, 10)
             Divider()
-            if tab == .layout { BookPanel(design: design) } else { BookPhotos(design: design, drag: drag) }
+            if tab == .layout { BookPanel(design: design) } else if tab == .text { BookTexts(design: design) } else { BookPhotos(design: design, drag: drag) }
         }.frame(maxHeight: .infinity, alignment: .top)
     }
 }
