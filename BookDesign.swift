@@ -311,7 +311,7 @@ import SwiftUI
         }
         // Was auf dem Cover steht, kommt innen nicht noch einmal vor.
         let front = book.front, files = readable(picks.filter { !front.contains($0) })
-        let pages = BookLayout.chapters(files, old: book.pages, legs, dates: taken, format: format, captions: book.captions, count: count)
+        let pages = BookLayout.chapters(files, old: book.pages, legs, dates: taken, format: format, captions: book.captions, count: count, fronts: fronts)
             ?? BookLayout.keepMaps(book.pages, in: BookLayout.suggest(files, format: format, captions: book.captions, count: count.map { max(1, $0 - book.kept) }))
         change(step) { $0.pages = BookLayout.keepTexts($0.pages, in: pages); $0.wanted = count }
         page = book.pages.first?.id; slot = nil
@@ -450,7 +450,15 @@ import SwiftUI
     // MARK: Karten
     /// Etappen im Buch, deren Datum bekannt ist.
     private var legs: [BookLayout.Leg] {
-        BookLayout.legs(Set(book.pages.compactMap { $0.map?.stage }).compactMap { id in tours.stage(id)?.date.map { (id, $0) } })
+        BookLayout.legs(Set(book.pages.compactMap { $0.map?.stage }).subtracting(fronts.values).compactMap { id in tours.stage(id)?.date.map { (id, $0) } })
+    }
+    /// Übersichtskarten im Buch, je unter der ersten Etappe ihrer Tour. Ohne Etappe im Buch zählt eine Übersichtskarte selbst als Etappe.
+    private var fronts: [UUID: UUID] {
+        let used = Set(book.pages.compactMap { $0.map?.stage })
+        return Dictionary(tours.tours.compactMap { tour in
+            guard used.contains(tour.id) else { return nil }
+            return tour.stages.filter { used.contains($0.id) && $0.date != nil }.min { $0.date! < $1.date! }.map { ($0.id, tour.id) }
+        }, uniquingKeysWith: { a, _ in a })
     }
     private func learnDates(_ names: [String]) async {
         let open = names.filter { !asked.contains($0) }.map { ($0, url($0)) }
@@ -487,16 +495,16 @@ import SwiftUI
         sort { [self] in
             await learnDates(Array(book.used))
             return { [self] in
-                let legs = self.legs, sorted = BookLayout.arrange(book.pages, legs, dates: taken)
+                let legs = self.legs, fronts = self.fronts, sorted = BookLayout.arrange(book.pages, legs, dates: taken, fronts: fronts)
                 // Die gewünschte Seitenzahl wächst mit, sonst würde ein neuer Vorschlag das Buch wieder kürzen.
                 if let sorted { change(step) { $0.pages = sorted; if $0.wanted != nil { $0.wanted = sorted.count } } }
                 let maps = book.pages.filter { $0.map != nil }
                 if let card = maps.first(where: { $0.map?.stage == stage }) ?? maps.first { page = card.id; slot = nil }
-                let late = maps.count - legs.count
+                let late = maps.count - legs.count - fronts.count, whole = stage.map { fronts.values.contains($0) } ?? false
                 let dates = book.pages.flatMap { $0.photos.compactMap { $0 } }.map { taken[$0.file] }
                 done(sorted == nil ? (BookLayout.meets(dates, legs) ? "Die Fotos im Buch sind nicht nach Datum geordnet, deshalb stehen die Karten am Ende. Klicke oben auf „Neuer Vorschlag“ und dann auf „Nach Aufnahmedatum“."
                         : "Die Karten stehen am Ende. Zu den Etappen gibt es im Buch keine Fotos mit passendem Aufnahmedatum.")
-                    : (maps.count == 1 ? "Die Karte steht" : "Die Karten stehen") + " jetzt links vor den Fotos der Etappe" + (late > 0 ? ", \(late) ohne Datum nicht" : ""))
+                    : whole && maps.count > 1 ? "Die Übersichtskarte steht jetzt vor der ersten Etappe" : (maps.count == 1 ? "Die Karte steht" : "Die Karten stehen") + " jetzt links vor den Fotos der Etappe" + (late > 0 ? ", \(late) ohne Datum nicht" : ""))
             }
         }
     }

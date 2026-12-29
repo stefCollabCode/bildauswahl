@@ -19,7 +19,7 @@ struct StageMap: Equatable, Sendable {
     var spot: CGPoint?
     var style = MapStyle.terrain
     /// Alles, wovon der Kartenhintergrund abhängt.
-    var key: String { "\(stage.id)|\(stage.start)|\(stage.goal)|\(scale)|\(format.id)|\(infoFrame)|\(style)" }
+    var key: String { "\(stage.id)|\(stage.start)|\(stage.goal)|\(scale)|\(format.id)|\(infoFrame)|\(style)|\(stage.whole.map { "\($0.stops)" } ?? "")" }
 
     // MARK: Lage
     /// Millimeter je Welteinheit.
@@ -59,10 +59,12 @@ struct StageMap: Equatable, Sendable {
         [f.km, f.up.map { "↗\u{FE0E} " + StageFacts.whole($0) + " m" }, f.down.map { "↘\u{FE0E} " + StageFacts.whole($0) + " m" }, f.time].compactMap { $0 }
     }
     private static let padX = 5.0, padY = 4.0, widest = 120.0
+    private var head: String { stage.whole.map { $0.stops.count == 1 ? "1 Etappe" : "\($0.stops.count) Etappen" } ?? "Etappe \(stage.number)" }
     private var infoText: NSAttributedString {
         let text = NSMutableAttributedString(), style = NSMutableParagraphStyle(); style.lineBreakMode = .byWordWrapping; style.paragraphSpacing = 3.5
-        text.append(Self.string("Etappe \(stage.number)", Self.font(11, .bold), Self.accent))
-        if !stage.title.isEmpty { text.append(Self.string("\n" + stage.title, Self.font(16, .semibold), Self.ink)) }
+        text.append(Self.string(head, Self.font(11, .bold), Self.accent))
+        let title = stage.whole?.name ?? stage.title
+        if !title.isEmpty { text.append(Self.string("\n" + title, Self.font(16, .semibold), Self.ink)) }
         // Geschützte Leerzeichen halten Zahl und Einheit zusammen.
         text.append(Self.string("\n" + Self.values(stage.facts).map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: "\u{00A0}\u{00A0}  "), Self.font(11.5, .medium), Self.ink))
         text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
@@ -70,15 +72,22 @@ struct StageMap: Equatable, Sendable {
     }
     /// „12. August“, rechts neben der Nummer. Das Jahr steht schon vorne auf dem Buch.
     private static let day = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "d. MMMM"; return f }()
+    private static let bare = { let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.dateFormat = "d."; return f }()
+    /// Bei der Übersichtskarte „3. – 21. August“ oder „28. Juli – 14. August“.
+    var dates: String? {
+        guard let from = stage.date else { return nil }
+        guard let until = stage.whole?.until, !Calendar.current.isDate(from, inSameDayAs: until) else { return Self.day.string(from: from) }
+        return (Calendar.current.isDate(from, equalTo: until, toGranularity: .month) ? Self.bare : Self.day).string(from: from) + " – " + Self.day.string(from: until)
+    }
     private var dateLine: CTLine? {
-        stage.date.map { CTLineCreateWithAttributedString(Self.string(Self.day.string(from: $0), Self.font(11, .medium), Self.accent)) }
+        dates.map { CTLineCreateWithAttributedString(Self.string($0, Self.font(11, .medium), Self.accent)) }
     }
     private static func wide(_ line: CTLine) -> Double { CTLineGetTypographicBounds(line, nil, nil, nil) }
     /// Größe des Infofelds; sie richtet sich nach dem Text.
     var infoSize: CGSize {
         let fit = CTFramesetterSuggestFrameSizeWithConstraints(CTFramesetterCreateWithAttributedString(infoText), CFRange(), nil, CGSize(width: Self.widest/Self.mm, height: 10000), nil)
         // Zwischen Nummer und Datum bleibt immer Luft, auch wenn der Name der Etappe kurz ist.
-        let top = dateLine.map { Self.wide(CTLineCreateWithAttributedString(Self.string("Etappe \(stage.number)", Self.font(11, .bold), Self.accent))) + 18 + Self.wide($0) } ?? 0
+        let top = dateLine.map { Self.wide(CTLineCreateWithAttributedString(Self.string(head, Self.font(11, .bold), Self.accent))) + 18 + Self.wide($0) } ?? 0
         return CGSize(width: ceil(max(fit.width, top) + 1)*Self.mm + 2*Self.padX, height: ceil(fit.height + 1)*Self.mm + 2*Self.padY)
     }
     /// Hier darf das Feld liegen: innerhalb der Schnittkante und über der Zeile mit Maßstab und Quelle.
@@ -193,6 +202,13 @@ struct StageMap: Equatable, Sendable {
         c.addPath(route); c.setLineWidth(2.0); c.setStrokeColor(CGColor(gray: 1, alpha: 0.85)); c.strokePath()
         c.addPath(route); c.setLineWidth(1.05); c.setStrokeColor(Self.accent.cgColor); c.strokePath()
         var marks = [CGRect]()
+        // Übersichtskarte: ein kleiner Punkt an jedem Etappenort.
+        for p in (stage.whole?.stops ?? []).flatMap({ [$0.from, $0.to] }).map(spot) {
+            let dot = CGRect(x: p.x - 0.8, y: p.y - 0.8, width: 1.6, height: 1.6)
+            c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fillEllipse(in: dot.insetBy(dx: -0.45, dy: -0.45))
+            c.fillEllipse(in: dot); c.setStrokeColor(Self.accent.cgColor); c.setLineWidth(0.5); c.strokeEllipse(in: dot)
+            marks.append(dot.insetBy(dx: -0.4, dy: -0.4))
+        }
         if let a = stage.first, let b = stage.last {
             let start = point(WorldBox.x(a.longitude), WorldBox.y(a.latitude)), goal = point(WorldBox.x(b.longitude), WorldBox.y(b.latitude))
             for (p, color) in [(goal, Self.accent.cgColor), (start, CGColor(gray: 1, alpha: 1))] {
@@ -202,10 +218,33 @@ struct StageMap: Equatable, Sendable {
                 marks.append(dot.insetBy(dx: -1, dy: -1))
             }
         }
+        marks += badges(c, marks)
         let taken = labels(c, placed, route, marks, look, data.heights)
         if let field { numbers(c, heightMarks(field, taken: taken, route: route, placed), look) }
         drawFoot(c)
         c.restoreGState()
+    }
+
+    private func spot(_ p: [Double]) -> CGPoint { point(WorldBox.x(p[1]), WorldBox.y(p[0])) }
+    /// Nummern der Etappen in blauen Kreisen, jede in der Mitte ihrer Strecke. Liegt dort schon etwas, rückt sie daneben.
+    private func badges(_ c: CGContext, _ marks: [CGRect]) -> [CGRect] {
+        var boxes = [CGRect](), area = format.trim.insetBy(dx: 4, dy: 4); area.size.height -= 5
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .bold)
+        for stop in stage.whole?.stops ?? [] {
+            let text = "\(stop.number)", wide = Self.wide(text, font), w = max(4.4, wide + 2), at = spot(stop.middle)
+            func box(_ p: CGPoint) -> CGRect { CGRect(x: p.x - w/2, y: p.y - 2.2, width: w, height: 4.4) }
+            var around = [CGPoint.zero]
+            for r in [3.4, 5.0, 7.0] { for i in 0..<8 { let turn = Double(i)*Double.pi/4; around.append(CGPoint(x: cos(turn)*r, y: sin(turn)*r)) } }
+            let frames = around.map { box(CGPoint(x: at.x + $0.x, y: at.y + $0.y)) }
+            let full: [CGRect] = boxes + marks + [infoFrame]
+            func free(_ b: CGRect) -> Bool { let wide = b.insetBy(dx: -0.4, dy: -0.4); return area.contains(b) && !full.contains { $0.intersects(wide) } }
+            let b: CGRect = frames.first(where: free) ?? frames[0]
+            c.setFillColor(CGColor(gray: 1, alpha: 1)); c.addPath(CGPath(roundedRect: b.insetBy(dx: -0.4, dy: -0.4), cornerWidth: 2.6, cornerHeight: 2.6, transform: nil)); c.fillPath()
+            c.setFillColor(Self.accent.cgColor); c.addPath(CGPath(roundedRect: b, cornerWidth: 2.2, cornerHeight: 2.2, transform: nil)); c.fillPath()
+            write(c, text, font, .white, CGPoint(x: b.midX - wide/2, y: b.midY + Double(font.capHeight)*Self.mm/2))
+            boxes.append(b.insetBy(dx: -0.4, dy: -0.4))
+        }
+        return boxes
     }
 
     // MARK: Gelände
@@ -328,6 +367,8 @@ struct StageMap: Equatable, Sendable {
     private struct Label { let text: String, size: Double, weight: NSFont.Weight, italic: Bool, color: NSColor, at: CGPoint, order: Double, dot: Bool; var end = false, water = false, small = false
         /// Abstand zwischen den Buchstaben in Punkt und mögliche Plätze, nur bei Landschaften.
         var kern = 0.0, spots = [CGPoint]()
+        /// Etappenort auf der Übersichtskarte.
+        var stop = false
     }
     /// Je kleiner der Maßstab, desto weniger Namen: `air` ist der Abstand in Millimetern, `big` lässt Weiler, Ortsteile und Inseln abseits der Strecke weg.
     private var thinning: (air: Double, peaks: Int, waters: Int, rivers: Int, big: Bool) {
@@ -350,6 +391,13 @@ struct StageMap: Equatable, Sendable {
             guard let spot, !name.isEmpty, !all.contains(where: { $0.text == name }) else { continue }
             all.append(Label(text: name, size: 12, weight: .bold, italic: false, color: ink, at: point(WorldBox.x(spot.longitude), WorldBox.y(spot.latitude)), order: -20, dot: true, end: true))
         }
+        // Je Ort ein Name: der häufigste, sonst der kürzeste. „Hovden“ sagt mehr als „Canyon-Runde von Hovden“.
+        let stops = (stage.whole?.stops ?? []).flatMap { [($0.from, $0.start), ($0.to, $0.goal)] }.map { ($0.0, $0.1.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let often = Dictionary(stops.map { ($0.1, 1) }, uniquingKeysWith: +)
+        for (at, name) in stops.sorted(by: { (-often[$0.1]!, $0.1.count, $0.1) < (-often[$1.1]!, $1.1.count, $1.1) }) {
+            let p = spot(at)
+            if !name.isEmpty, !all.contains(where: { $0.text == name || (($0.stop || $0.end) && hypot($0.at.x - p.x, $0.at.y - p.y) < 3) }) { all.append(Label(text: name, size: 9.5, weight: .semibold, italic: false, color: ink, at: p, order: -18, dot: true, stop: true)) }
+        }
         for (t, tile) in placed {
             func add(_ layer: String, _ make: (MapTile.Feature, String, CGPoint) -> Label?) {
                 for f in tile.layers[layer] ?? [] {
@@ -363,7 +411,7 @@ struct StageMap: Equatable, Sendable {
                 let small = f["class"] == "hamlet" || f["class"] == "suburb" || f["class"] == "island"
                 return Label(text: name, size: size, weight: weight, italic: f["class"] == "island", color: ink, at: p, order: order + Double(min(f.rank, 30))/10 - (near.contains(p) ? 15 : 0), dot: !small || f["class"] == "hamlet", small: small)
             }
-            add("water_name") { f, name, p in (look.calm && f["class"] == "lake" && !near.contains(p)) || (scale > 60_000 && ["strait", "bay"].contains(f["class"]) && reach(p) < 25) ? nil : Label(text: name, size: f["class"] == "ocean" || f["class"] == "sea" ? 11 : 7.5, weight: .regular, italic: true, color: blue, at: p, order: 30 + (f["class"] == "lake" ? 4 - min(4, reach(p)/10) : 4.5) - (near.contains(p) ? 2 : 0), dot: false, water: true) }
+            add("water_name") { f, name, p in (look.calm && f["class"] == "lake" && !near.contains(p)) || (stage.whole != nil && ["strait", "bay"].contains(f["class"])) || (scale > 60_000 && ["strait", "bay"].contains(f["class"]) && reach(p) < 25) ? nil : Label(text: name, size: f["class"] == "ocean" || f["class"] == "sea" ? 11 : 7.5, weight: .regular, italic: true, color: blue, at: p, order: 30 + (f["class"] == "lake" ? 4 - min(4, reach(p)/10) : 4.5) - (near.contains(p) ? 2 : 0), dot: false, water: true) }
             add("mountain_peak") { f, name, p in
                 guard !look.calm, f["class"] == "peak" || f["class"] == "volcano" else { return nil }
                 return Label(text: "▲ " + name + summit(f["ele"], p, heights), size: 6.5, weight: .regular, italic: false, color: Self.brown, at: p, order: 50 + Double(min(f.rank, 30))/10, dot: false)
@@ -381,10 +429,10 @@ struct StageMap: Equatable, Sendable {
             let close = near.contains(l.at)
             if !l.end, !close, few.big && l.small { return }
             let air = close ? few.air*0.4 : l.water ? few.air*0.5 : few.air
-            if !l.end, l.spots.isEmpty, set.contains(where: { hypot($0.x - l.at.x, $0.y - l.at.y) < air }) { return }
+            if !l.end, !l.stop, l.spots.isEmpty, set.contains(where: { hypot($0.x - l.at.x, $0.y - l.at.y) < air }) { return }
             let font = Self.font(l.size, l.weight, italic: l.italic)
             let line = CTLineCreateWithAttributedString(Self.string(l.text, font, l.color, l.kern))
-            let w = CTLineGetTypographicBounds(line, nil, nil, nil)*Self.mm, up = Double(font.capHeight)*Self.mm, h = l.size*Self.mm*1.05, gap = l.end ? 3.4 : l.dot ? 1.3 : 0
+            let w = CTLineGetTypographicBounds(line, nil, nil, nil)*Self.mm, up = Double(font.capHeight)*Self.mm, h = l.size*Self.mm*1.05, gap = l.end ? 3.4 : l.stop ? 2.2 : l.dot ? 1.3 : 0
             // Rechts, links, oben, unten: die erste freie Stelle gewinnt.
             var options: [CGPoint] = l.dot ? [CGPoint(x: l.at.x + gap, y: l.at.y + up/2), CGPoint(x: l.at.x - gap - w, y: l.at.y + up/2), CGPoint(x: l.at.x - w/2, y: l.at.y - gap), CGPoint(x: l.at.x - w/2, y: l.at.y + gap + up)]
                 : [CGPoint(x: l.at.x - w/2, y: l.at.y + up/2)]
@@ -402,7 +450,7 @@ struct StageMap: Equatable, Sendable {
             if l.order >= 50 { quiet += 1 }; if l.water { waters += 1 }; if l.spots.isEmpty { set.append(l.at) }
             seen[l.text, default: []].append(l.at); taken.append(box(p)); if l.end { ends.append(box(p)) }
             let covered = marks.contains { $0.contains(l.at) }
-            if l.dot, !l.end, !covered {
+            if l.dot, !l.end, !l.stop, !covered {
                 let r = l.size > 10 ? 0.65 : 0.45, dot = CGRect(x: l.at.x - r, y: l.at.y - r, width: 2*r, height: 2*r)
                 c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fillEllipse(in: dot.insetBy(dx: -0.25, dy: -0.25)); c.setFillColor(ink.cgColor); c.fillEllipse(in: dot)
                 taken.append(dot.insetBy(dx: -0.4, dy: -0.4))

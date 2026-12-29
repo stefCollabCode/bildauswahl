@@ -4,7 +4,11 @@ import UniformTypeIdentifiers
 // Bereich „Karten“: Etappen einer Tour ansehen, korrigieren und in ein Fotobuch einfügen.
 
 extension Stage {
-    var menuTitle: String { "Etappe \(number)" + (title.isEmpty ? "" : ": " + title) }
+    var menuTitle: String { whole != nil ? "Übersichtskarte" : "Etappe \(number)" + (title.isEmpty ? "" : ": " + title) }
+}
+extension Tour {
+    /// Alle Karten der Tour. Ab zwei Etappen kommt die Übersichtskarte zuerst.
+    var cards: [UUID] { (stages.count > 1 ? [id] : []) + stages.map(\.id) }
 }
 
 /// Kartenbild ohne Infofeld. Zeichnet im Hintergrund neu, sobald sich etwas ändert, und zeigt bis dahin das alte Bild.
@@ -125,9 +129,9 @@ struct MapPanel: View {
                 Button("Automatisch") { design.moveInfo(sheet.id, nil) }.disabled(sheet.map?.spot == nil).help("Die Ecke, in der am wenigsten Strecke verdeckt ist")
             }.controlSize(.small)
             Divider()
-            StageScale(stage: map.stage, common: tours.scale(design.book, design.format) ?? map.scale, format: design.format) { s in tours.change(stage: map.stage.id) { $0.scale = s } }
+            if map.stage.whole == nil { StageScale(stage: map.stage, common: tours.scale(design.book, design.format) ?? map.scale, format: design.format) { s in tours.change(stage: map.stage.id) { $0.scale = s } } }
             StylePicker(tour: tour) { s in tours.change(tour.id) { $0.style = s } }
-            Text("Der Maßstab gilt nur für diese Etappe, der Stil für alle Karten der Tour.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(map.stage.whole != nil ? "Die Übersichtskarte hat einen eigenen Maßstab, damit alle Etappen darauf passen. Der Stil gilt für alle Karten der Tour." : "Der Maßstab gilt nur für diese Etappe, der Stil für alle Karten der Tour.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !Tour.fits(map.stage, map.scale, design.format) { TooBig() }
             Button("Angaben ändern …") { design.openTour(tour.id) }
         } else {
@@ -243,7 +247,10 @@ struct TourView: View {
                 if tour.stages.isEmpty { empty } else if !single { overview(tour) } else {
                     HStack(spacing: 0) {
                         list(tour).frame(width: 250); Divider()
-                        if let stage = tour.stages.first(where: { $0.id == chosen }) ?? tour.stages.first {
+                        if chosen == tour.id, tour.stages.count > 1, let whole = shelf.overview(tour, format) {
+                            preview(tour.map(whole, format)); Divider()
+                            wholeDetails(tour).frame(width: 260)
+                        } else if let stage = tour.stages.first(where: { $0.id == chosen }) ?? tour.stages.first {
                             let map = tour.map(stage, format)
                             preview(map); Divider()
                             details(tour, stage, map).frame(width: 260).id(stage.id)
@@ -274,9 +281,10 @@ struct TourView: View {
             reading = false; if let first = fresh.first { chosen = first; single = false; await shelf.findNames(id) }
         }
     }
-    private func bookMenu(_ title: String, _ stages: [Stage]) -> some View {
+    private func bookMenu(_ title: String, _ stages: [Stage]) -> some View { bookMenu(title, stages.map(\.id)) }
+    private func bookMenu(_ title: String, _ cards: [UUID]) -> some View {
         Menu(title) {
-            ForEach(books) { book in Button(book.name) { insert(stages.map(\.id), book.id) } }
+            ForEach(books) { book in Button(book.name) { insert(cards, book.id) } }
             if books.isEmpty { Text("Lege zuerst links ein Fotobuch an.") }
         }
     }
@@ -299,7 +307,7 @@ struct TourView: View {
                     Divider()
                     ForEach(Tour.scales, id: \.self) { Text(Tour.text($0)).tag(Double?.some($0)) }
                 }.fixedSize().help("Gilt für alle Karten dieser Tour, außer für Etappen mit eigenem Maßstab. Automatisch heißt: so genau wie möglich, ohne dass eine Etappe über die Seite hinausragt.")
-                bookMenu(tour.stages.count == 1 ? "Karte ins Fotobuch" : "Alle \(tour.stages.count) ins Fotobuch", tour.stages).fixedSize()
+                bookMenu(tour.stages.count == 1 ? "Karte ins Fotobuch" : "Alle \(tour.cards.count) ins Fotobuch", tour.cards).fixedSize()
             }
         }.lineLimit(1).padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
     }
@@ -322,6 +330,12 @@ struct TourView: View {
             let gap = 22.0, columns = max(1, Int((geo.size.width - gap)/(400 + gap))), wide = max(200, min(640, (geo.size.width - gap*Double(columns + 1))/Double(columns)))
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(wide), spacing: gap), count: columns), spacing: gap) {
+                    if tour.stages.count > 1, let whole = shelf.overview(tour, format) {
+                        Button { chosen = tour.id; single = true } label: {
+                            StagePhoto(map: tour.map(whole, format), scale: wide/format.trim.width, store: store).contentShape(Rectangle())
+                        }.buttonStyle(.plain).help("Übersichtskarte mit allen Etappen").accessibilityLabel("Übersichtskarte")
+                            .contextMenu { bookMenu("Ins Fotobuch einfügen", [tour.id]) }
+                    }
                     ForEach(tour.stages) { stage in
                         Button { chosen = stage.id; single = true } label: {
                             StagePhoto(map: tour.map(stage, format), scale: wide/format.trim.width, store: store).contentShape(Rectangle())
@@ -334,6 +348,12 @@ struct TourView: View {
     }
     private func list(_ tour: Tour) -> some View {
         List(selection: Binding(get: { chosen ?? tour.stages.first?.id }, set: { chosen = $0 })) {
+            if tour.stages.count > 1 {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Übersichtskarte").fontWeight(.medium)
+                    Text("Alle \(tour.stages.count) Etappen").font(.caption).foregroundStyle(.secondary)
+                }.padding(.vertical, 3).tag(tour.id).contextMenu { bookMenu("Ins Fotobuch einfügen", [tour.id]) }
+            }
             ForEach(tour.stages) { stage in
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
@@ -347,6 +367,16 @@ struct TourView: View {
                     .contextMenu { bookMenu("Ins Fotobuch einfügen", [stage]); Divider(); Button("Löschen …") { deleting = stage } }
             }
         }.listStyle(.inset)
+    }
+    private func wholeDetails(_ tour: Tour) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text("Übersichtskarte").font(.headline)
+            Text("Sie zeigt alle Etappen zusammen und entsteht von selbst. Änderst du eine Etappe oder kommt eine dazu, ändert sie sich mit.").fixedSize(horizontal: false, vertical: true)
+            Text("Im Infofeld stehen der Name der Tour und die Summen aller Etappen. Fehlt bei einer Etappe ein Wert, erscheint dafür keine Summe.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            bookMenu("Diese Karte ins Fotobuch", [tour.id])
+            Text("Dort kommt sie vor die erste Etappe. Das Infofeld lässt sich mit der Maus verschieben.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
     }
     private func preview(_ map: StageMap) -> some View {
         GeometryReader { geo in

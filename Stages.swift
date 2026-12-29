@@ -29,6 +29,13 @@ struct WorldBox: Codable, Equatable, Hashable, Sendable {
     var meters: Double { 40_075_016.686/cosh(.pi*(1 - 2*midY)) }
 }
 
+/// Zusätzliches für die Übersichtskarte über alle Etappen. Sie wird immer frisch aus der Tour berechnet und nie gespeichert.
+struct Overview: Codable, Equatable, Sendable {
+    /// Eine Etappe auf der Übersichtskarte: Nummer in der Mitte ihrer Strecke, Orte an den Enden.
+    struct Stop: Codable, Equatable, Sendable { var number: Int, start, goal: String, from, to, middle: [Double] }
+    var name = "", until: Date?, stops = [Stop]()
+}
+
 struct Stage: Codable, Equatable, Hashable, Identifiable, Sendable {
     var id = UUID()
     var number = 1
@@ -44,9 +51,18 @@ struct Stage: Codable, Equatable, Hashable, Identifiable, Sendable {
     var box = WorldBox(minX: 0, minY: 0, maxX: 1, maxY: 1)
     /// Eigener Maßstab, etwa für eine kurze Wanderung zwischen langen Radetappen; nil heißt wie die ganze Tour.
     var scale: Double?
+    /// Nur bei der Übersichtskarte gesetzt.
+    var whole: Overview?
     var title: String { [start, goal].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: " – ") }
     var first: CLLocationCoordinate2D? { track.first.flatMap { $0.count > 1 ? .init(latitude: $0[0], longitude: $0[1]) : nil } }
     var last: CLLocationCoordinate2D? { track.last.flatMap { $0.count > 1 ? .init(latitude: $0[$0.count - 2], longitude: $0[$0.count - 1]) : nil } }
+    /// Punkt auf halber Länge der Strecke.
+    var middle: [Double] {
+        let dots = track.flatMap { p in stride(from: 0, to: p.count - 1, by: 2).map { (WorldBox.x(p[$0 + 1]), WorldBox.y(p[$0]), p[$0], p[$0 + 1]) } }
+        let steps = zip(dots, dots.dropFirst()).map { hypot($1.0 - $0.0, $1.1 - $0.1) }; var rest = steps.reduce(0, +)/2
+        for (i, d) in steps.enumerated() { rest -= d; if rest <= 0 { return [dots[i + 1].2, dots[i + 1].3] } }
+        return dots.first.map { [$0.2, $0.3] } ?? [0, 0]
+    }
     // Die Kennung genügt zum Sortieren in Mengen; der Vergleich prüft trotzdem alles.
     func hash(into hasher: inout Hasher) { hasher.combine(id); hasher.combine(facts); hasher.combine(number) }
 }
@@ -79,6 +95,32 @@ struct Tour: Codable, Equatable, Identifiable, Sendable {
     func scale(_ format: BookFormat) -> Double { scale ?? automatic(format) }
     func scale(_ stage: Stage, _ format: BookFormat) -> Double { stage.scale ?? scale(format) }
     func map(_ stage: Stage, _ format: BookFormat) -> StageMap { StageMap(stage: stage, scale: scale(stage, format), format: format, style: style ?? .terrain) }
+    /// Alle Etappen zusammen auf einer Karte. Sie trägt die Kennung der Tour und hat ihren eigenen, möglichst genauen Maßstab.
+    func overview(_ format: BookFormat) -> Stage? {
+        guard let first = stages.first, let last = stages.last else { return nil }
+        var all = Stage(); all.id = id; all.number = 0; all.start = first.start; all.goal = last.goal
+        func sum(_ value: (StageFacts) -> Double?) -> Double? { let v = stages.compactMap { value($0.facts) }; return v.count == stages.count ? v.reduce(0, +) : nil }
+        all.facts = StageFacts(meters: stages.map(\.facts.meters).reduce(0, +), up: sum(\.up), down: sum(\.down), seconds: sum(\.seconds)); all.measured = all.facts
+        let b = stages.map(\.box)
+        all.box = WorldBox(minX: b.map(\.minX).min()!, minY: b.map(\.minY).min()!, maxX: b.map(\.maxX).max()!, maxY: b.map(\.maxY).max()!)
+        all.scale = Self.scales.first { Self.fits(all, $0, format) } ?? Self.scales.last!
+        // Punkte, die auf dem Papier keine 0,08 mm auseinanderliegen, sind hier überflüssig.
+        let step = 0.08*all.scale!/1000/all.box.meters
+        all.track = stages.flatMap(\.track).map { part in
+            var thin = [Double](), x = -9.0, y = -9.0
+            for i in stride(from: 0, to: part.count - 1, by: 2) {
+                let px = WorldBox.x(part[i + 1]), py = WorldBox.y(part[i])
+                if hypot(px - x, py - y) >= step || i >= part.count - 2 { thin += [part[i], part[i + 1]]; x = px; y = py }
+            }
+            return thin
+        }
+        let days = stages.compactMap(\.date); all.date = days.min()
+        all.whole = Overview(name: name, until: days.max(), stops: stages.compactMap { s in
+            guard let a = s.first, let z = s.last else { return nil }
+            return .init(number: s.number, start: s.start, goal: s.goal, from: [a.latitude, a.longitude], to: [z.latitude, z.longitude], middle: s.middle)
+        })
+        return all
+    }
     /// Maßstäbe zur Auswahl für eine einzelne Etappe: alle, bei denen sie ganz auf die Seite passt.
     static func choices(_ stage: Stage, _ format: BookFormat) -> [Double] { scales.filter { ($0 <= 2_000_000 && fits(stage, $0, format)) || $0 == stage.scale } }
     static func text(_ scale: Double) -> String { "1:" + StageFacts.whole(scale) }
@@ -246,8 +288,16 @@ enum GPX {
         } catch { self.error = "Die Tour konnte nicht gespeichert werden.\n\n" + error.localizedDescription; return false }
     }
     subscript(id: UUID) -> Tour? { tours.first { $0.id == id } }
-    func tour(of stage: UUID) -> Tour? { tours.first { $0.stages.contains { $0.id == stage } } }
-    func stage(_ id: UUID) -> Stage? { tours.lazy.flatMap(\.stages).first { $0.id == id } }
+    func tour(of stage: UUID) -> Tour? { tours.first { $0.id == stage || $0.stages.contains { $0.id == stage } } }
+    /// Die Kennung einer Tour steht für ihre Übersichtskarte.
+    func stage(_ id: UUID) -> Stage? { if let tour = self[id] { return overview(tour) }; return tours.lazy.flatMap(\.stages).first { $0.id == id } }
+    /// Gemerkt, damit nicht jedes Neuzeichnen alle Strecken durchgeht.
+    private var overviews = [String: (tour: Tour, stage: Stage?)]()
+    func overview(_ tour: Tour, _ format: BookFormat = BookFormat.all[0]) -> Stage? {
+        let key = tour.id.uuidString + format.id
+        if let known = overviews[key], known.tour == tour { return known.stage }
+        let stage = tour.overview(format); overviews[key] = (tour, stage); return stage
+    }
 
     func create(_ name: String) -> UUID? {
         let tour = Tour(name: name)
@@ -321,8 +371,8 @@ enum GPX {
         return ids.isEmpty ? nil : tours.filter { $0.stages.contains { ids.contains($0.id) } }.map { $0.scale(format) }.max()
     }
     func map(_ sheet: BookSheet, _ book: BookLayout, _ format: BookFormat) -> StageMap? {
-        guard let map = sheet.map, let stage = stage(map.stage), let scale = scale(book, format) else { return nil }
-        return StageMap(stage: stage, scale: stage.scale ?? scale, format: format, spot: map.spot, style: tour(of: stage.id)?.style ?? .terrain)
+        guard let map = sheet.map, let stage = self[map.stage].map({ overview($0, format) }) ?? stage(map.stage), let scale = stage.scale ?? scale(book, format) else { return nil }
+        return StageMap(stage: stage, scale: scale, format: format, spot: map.spot, style: tour(of: stage.id)?.style ?? .terrain)
     }
     func maps(_ book: BookLayout) -> [UUID: StageMap] {
         guard let format = BookFormat.find(book.format) else { return [:] }

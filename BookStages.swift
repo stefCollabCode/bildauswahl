@@ -62,9 +62,10 @@ extension BookLayout {
 
     /// Ordnet die Karten in vorhandene Seiten ein. Die Fotos behalten ihre Reihenfolge, keines geht verloren.
     /// nil, wenn sich die Karten den Fotos nicht zuordnen lassen.
-    static func arrange(_ pages: [BookSheet], _ legs: [Leg], dates: [String: Date]) -> [BookSheet]? {
+    /// `fronts` nennt zu einer ersten Etappe die Übersichtskarte ihrer Tour. Sie kommt auf die rechte Seite davor, dann muss keine leer bleiben.
+    static func arrange(_ pages: [BookSheet], _ legs: [Leg], dates: [String: Date], fronts: [UUID: UUID] = [:]) -> [BookSheet]? {
         var maps = [UUID: BookSheet](), rest = [BookSheet](), after = false
-        let ids = Set(legs.map(\.id))
+        let ids = Set(legs.map(\.id)).union(fronts.values)
         for page in pages {
             if let stage = page.map?.stage, ids.contains(stage), maps[stage] == nil { maps[stage] = page; after = true; continue }
             // Eine leere Seite hinter einer Karte stammt vom letzten Einordnen.
@@ -86,6 +87,10 @@ extension BookLayout {
         }
         var result = parts[0], start = 0
         for (i, leg) in legs.enumerated() {
+            if let front = fronts[leg.id].flatMap({ maps[$0] }) {
+                if result.count % 2 == 1 { if result.count > start, result.last!.isBlank { result.removeLast() } else { shift(&result, from: start) } }
+                result.append(front); start = result.count
+            }
             // Seite 1 liegt rechts, links liegen also die geraden Seiten.
             if result.count % 2 == 0 { shift(&result, from: start) }
             result.append(maps[leg.id]!); start = result.count; result += parts[i + 1]
@@ -96,7 +101,7 @@ extension BookLayout {
 
     /// Verteilt alle Fotos neu, für jede Etappe getrennt, mit ihrer Karte links davor. `count` ist die gewünschte Seitenzahl.
     /// nil, wenn die Zuordnung fehlt oder die Seiten dafür nicht reichen.
-    static func chapters(_ files: [(String, Double)], old: [BookSheet], _ legs: [Leg], dates: [String: Date], format: BookFormat, captions: Bool, count: Int?) -> [BookSheet]? {
+    static func chapters(_ files: [(String, Double)], old: [BookSheet], _ legs: [Leg], dates: [String: Date], format: BookFormat, captions: Bool, count: Int?, fronts: [UUID: UUID] = [:]) -> [BookSheet]? {
         var maps = [UUID: BookSheet](), others = [BookSheet]()
         let ids = Set(legs.map(\.id))
         // Reine Textseiten bleiben bei ihrer Etappe, vor oder hinter deren Fotos.
@@ -106,14 +111,14 @@ extension BookLayout {
             else if page.solo { solos.append((leg, !seen, page)) }
             else if page.map == nil, !page.isBlank { seen = true }
         }
-        for page in old { if let stage = page.map?.stage { if ids.contains(stage), maps[stage] == nil { maps[stage] = page } else { others.append(page) } } }
-        let legs = legs.filter { maps[$0.id] != nil }, cards = legs.count + others.count + solos.count
+        for page in old { if let stage = page.map?.stage { if ids.contains(stage) || fronts.values.contains(stage), maps[stage] == nil { maps[stage] = page } else { others.append(page) } } }
+        let legs = legs.filter { maps[$0.id] != nil }, front = legs.map { fronts[$0.id].flatMap { maps[$0] } }, cards = legs.count + others.count + solos.count + front.compactMap { $0 }.count
         guard let cuts = cuts(files.map { dates[$0.0] }, legs) else { return nil }
         let edges = [0] + cuts + [files.count], parts = (0...legs.count).map { Array(files[edges[$0]..<edges[$0 + 1]]) }
         let room = (count ?? format.allowed(suggest(files, format: format, captions: captions).count + cards)) - cards
         // Mit einer ungeraden Zahl von Fotoseiten je Abschnitt liegt die nächste Karte wieder links.
         let own = parts.indices.map { i in solos.filter { s in (s.leg.flatMap { l in legs.firstIndex { $0.id == l } } ?? -1) + 1 == i } }
-        var sizes = parts.indices.map { own[$0].count % 2 == 0 ? 1 : parts[$0].isEmpty ? 0 : 2 }
+        var sizes = parts.indices.map { (own[$0].count + ($0 < front.count && front[$0] != nil ? 1 : 0)) % 2 == 0 ? 1 : parts[$0].isEmpty ? 0 : 2 }
         if (room - sizes.reduce(0, +)) % 2 != 0 { let n = sizes.count - 1; sizes[n] = parts[n].isEmpty ? 1 - sizes[n] : 3 - sizes[n] }
         guard room >= sizes.reduce(0, +) else { return nil }
         while room - sizes.reduce(0, +) >= 2 {
@@ -123,7 +128,7 @@ extension BookLayout {
         }
         var result = [BookSheet]()
         for (i, files) in parts.enumerated() {
-            if i > 0 { result.append(maps[legs[i - 1].id]!) }
+            if i > 0 { if let page = front[i - 1] { result.append(page) }; result.append(maps[legs[i - 1].id]!) }
             result += own[i].filter(\.first).map(\.page) + suggest(files, format: format, captions: captions, count: sizes[i]) + own[i].filter { !$0.first }.map(\.page)
         }
         return result + others
