@@ -242,11 +242,12 @@ struct BookTexts: View {
             VStack(alignment: .leading, spacing: 14) {
                 if let page = design.page, let text = design.words { TextPanel(design: design, page: page, text: text).id(text.id) }
                 else {
+                    captions
+                    Divider()
+                    Text("Freie Texte").font(.headline)
                     Button { design.addText() } label: { Label("Neuer Text", systemImage: "plus") }.disabled(!design.canAddText)
                     Text(design.page == BookCover.id ? "Titel und Untertitel des Covers schreibst du unter „Layout“. Für einen freien Text klicke erst auf eine Seite." : "Der neue Text kommt auf die gewählte Seite. Um einen vorhandenen zu ändern, klicke ihn auf der Seite an.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Divider()
-                    captions
                 }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
