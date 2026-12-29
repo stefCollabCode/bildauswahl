@@ -525,9 +525,10 @@ struct Workspace: View {
     }
     func addMaps(_ stages:[UUID],_ id:UUID) {
         // Erst sichern, dann das Buch öffnen und die Karten vor ihre Etappen setzen.
+        let known=Set(((try? shelf.read(id))?.pages ?? []).compactMap { $0.map?.stage })
         guard shelf.add(maps:stages,to:id) != nil else { return }
         openBook(id)
-        design.sortMaps(show:stages.first) { notice=$0 }
+        design.sortMaps(show:stages.first,fresh:Set(stages).subtracting(known)) { notice=$0 }
     }
     /// Wenn alle Fotos des Buchs in der jetzigen Auswahl vorkommen, dort aber anders geordnet sind.
     var canFollowPicks: Bool {

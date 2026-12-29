@@ -443,9 +443,13 @@ import SwiftUI
     func clear(_ spot: Spot) { change { $0[spot.page, spot.slot] = nil } }
     func clearSlot() { if let page, let slot { clear(.init(page: page, slot: slot)) } }
     func addPage() {
-        let new = BookSheet.blank()
-        change { b in b.pages.insert(new, at: (b.pages.firstIndex { $0.id == page } ?? b.pages.count - 1) + 1) }
-        page = new.id; slot = 0
+        // Immer eine ganze Doppelseite hinter der gewählten. So bleibt jede folgende Seite links oder rechts, wo sie war.
+        let new = [BookSheet.blank(), .blank()]
+        change { b in
+            let i = b.pages.firstIndex { $0.id == page } ?? b.pages.count - 1
+            b.pages.insert(contentsOf: new, at: min(b.pages.count, i % 2 == 1 ? i + 2 : i + 1))
+        }
+        page = new[0].id; slot = 0
     }
     // MARK: Karten
     /// Etappen im Buch, deren Datum bekannt ist.
@@ -487,15 +491,21 @@ import SwiftUI
     func addMaps(_ stages: [UUID], done: @escaping (String) -> Void = { _ in }) {
         let known = Set(book.pages.compactMap { $0.map?.stage }), fresh = stages.filter { !known.contains($0) }, step = "maps-\(UUID())"
         if !fresh.isEmpty { change(step) { $0.pages += fresh.map(BookSheet.card) } }
-        sortMaps(show: stages.first, step, done)
+        sortMaps(show: stages.first, fresh: Set(fresh), step, done)
     }
     /// Setzt jede Karte links vor die Fotos ihrer Etappe und zeigt danach die gewünschte oder die erste Karte.
-    func sortMaps(show stage: UUID? = nil, _ step: String? = nil, _ done: @escaping (String) -> Void = { _ in }) {
+    /// Mit `fresh` nur die neuen, alle anderen Karten bleiben an ihrer Stelle. Fotoseiten ändern sich nie.
+    func sortMaps(show stage: UUID? = nil, fresh: Set<UUID>? = nil, _ step: String? = nil, _ done: @escaping (String) -> Void = { _ in }) {
         guard active else { return }
         sort { [self] in
+            // Alle gewünschten Karten sind schon im Buch: nur hinblättern.
+            if fresh?.isEmpty == true { return { [self] in
+                if let card = book.pages.first(where: { $0.map != nil && $0.map?.stage == stage }) { page = card.id; slot = nil }
+                done("Diese Karte ist schon im Buch")
+            } }
             await learnDates(Array(book.used))
             return { [self] in
-                let legs = self.legs, fronts = self.fronts, sorted = BookLayout.arrange(book.pages, legs, dates: taken, fronts: fronts)
+                let legs = self.legs, fronts = self.fronts, sorted = BookLayout.arrange(book.pages, legs, dates: taken, fronts: fronts, fresh: fresh)
                 // Die gewünschte Seitenzahl wächst mit, sonst würde ein neuer Vorschlag das Buch wieder kürzen.
                 if let sorted { change(step) { $0.pages = sorted; if $0.wanted != nil { $0.wanted = sorted.count } } }
                 let maps = book.pages.filter { $0.map != nil }
@@ -853,7 +863,7 @@ struct BookPanel: View {
                         Text("Seite \(i + 1)").font(.headline); Spacer()
                         Button { design.movePage(-1) } label: { Image(systemName: "arrow.left") }.disabled(i == 0).help("Seite nach vorn").accessibilityLabel("Seite nach vorn")
                         Button { design.movePage(1) } label: { Image(systemName: "arrow.right") }.disabled(i == design.book.pages.count - 1).help("Seite nach hinten").accessibilityLabel("Seite nach hinten")
-                        Button { design.addPage() } label: { Image(systemName: "plus") }.help("Neue Seite dahinter").accessibilityLabel("Neue Seite dahinter")
+                        Button { design.addPage() } label: { Image(systemName: "plus") }.help("Neue Doppelseite dahinter").accessibilityLabel("Neue Doppelseite dahinter")
                         Button { design.deletePage() } label: { Image(systemName: "trash") }.help("Seite entfernen. Ihre Fotos bleiben im Fotobuch.").accessibilityLabel("Seite entfernen")
                     }
                     if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else { ForEach(0...4, id: \.self) { n in

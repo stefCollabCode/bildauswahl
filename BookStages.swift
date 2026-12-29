@@ -43,62 +43,80 @@ extension BookLayout {
         let mine = Set(album), known = Set(names); album = names.filter(mine.contains) + album.filter { !known.contains($0) }
     }
 
-    private static func sheet(_ photos: [BookPhoto?]) -> BookSheet { BookSheet(template: BookTemplate.whole(photos.count).id, photos: photos) }
-    /// Ändert den letzten Abschnitt um eine Seite, damit die nächste Karte links liegt.
-    /// Dafür verteilen sich die Fotos der vollsten Seite auf zwei, oder zwei einzelne Fotos teilen sich eine Seite. Nur wenn beides nicht geht, kommt eine leere Seite dazu.
+    /// Ändert den letzten Abschnitt um eine Seite, damit die nächste Karte auf der richtigen Seite liegt.
+    /// Fotoseiten bleiben dabei, wie sie sind: Eine übrige leere Seite am Ende fällt weg, sonst kommt eine dazu.
     private static func shift(_ pages: inout [BookSheet], from: Int) {
-        let full = pages.indices.filter { $0 >= from && pages[$0].photos.compactMap({ $0 }).count > 1 }
-        guard let i = full.max(by: { pages[$0].photos.compactMap { $0 }.count < pages[$1].photos.compactMap { $0 }.count }) else {
-            let pair = pages.indices.last { $0 > from && !pages[$0].photos.compactMap { $0 }.isEmpty && !pages[$0 - 1].photos.compactMap { $0 }.isEmpty }
-            guard let pair else { pages.append(.blank()); return }
-            var both = sheet((pages[pair - 1].photos + pages[pair].photos).filter { $0 != nil }); both.id = pages[pair - 1].id
-            both.texts = (pages[pair - 1].texts ?? []) + (pages[pair].texts ?? []); if both.words.isEmpty { both.texts = nil }
-            pages.replaceSubrange((pair - 1)...pair, with: [both]); return
-        }
-        let photos = pages[i].photos.compactMap { $0 }, half = (photos.count + 1)/2
-        var one = sheet(Array(photos[..<half])); one.id = pages[i].id; one.texts = pages[i].texts
-        pages.replaceSubrange(i...i, with: [one, sheet(Array(photos[half...]))])
+        if pages.count > from, pages.last!.isBlank { pages.removeLast() } else { pages.append(.blank()) }
     }
 
-    /// Ordnet die Karten in vorhandene Seiten ein. Die Fotos behalten ihre Reihenfolge, keines geht verloren.
+    /// Ordnet die Karten in vorhandene Seiten ein. Keine andere Seite ändert dabei ihr Layout, ihre Fotos oder ihre Reihenfolge.
+    /// Beginnt eine Etappe mitten auf einer Seite, steht die Karte dort, wo der größere Teil der Fotos zu ihr passt.
+    /// Neue Karten verschieben alles Folgende um ganze Doppelseiten, damit jede Seite links oder rechts bleibt, wo sie war.
     /// nil, wenn sich die Karten den Fotos nicht zuordnen lassen.
     /// `fronts` nennt zu einer ersten Etappe die Übersichtskarte ihrer Tour. Sie kommt auf die rechte Seite davor, dann muss keine leer bleiben.
-    static func arrange(_ pages: [BookSheet], _ legs: [Leg], dates: [String: Date], fronts: [UUID: UUID] = [:]) -> [BookSheet]? {
-        var maps = [UUID: BookSheet](), rest = [BookSheet](), after = false
-        // Leere Seiten und Textseiten gleich hinter einer Karte gehören zu ihr und bleiben dort.
+    /// `fresh` nennt neu eingefügte Karten. Die übrigen bleiben dann an ihrer Stelle zwischen den Fotos; nil ordnet alle nach Datum ein.
+    static func arrange(_ pages: [BookSheet], _ legs: [Leg], dates: [String: Date], fronts: [UUID: UUID] = [:], fresh: Set<UUID>? = nil) -> [BookSheet]? {
+        var maps = [UUID: BookSheet](), rest = [BookSheet]()
+        // Seiten ohne Foto gleich hinter einer Karte gehören zu ihr und bleiben dort.
         var with = [UUID: [BookSheet]](), last: UUID?
+        // Wie viele Fotos vor jeder Karte stehen.
+        var ahead = [UUID: Int](), n = 0
+        // Wo sie bisher lag, ab 0 gezählt. Neue Karten hängen ganz hinten und zählen nicht.
+        var place = [UUID: Int]()
+        var odd = pages.filter { p in p.map.map { fresh?.contains($0.stage) != true } ?? true }.count % 2 == 1
         let ids = Set(legs.map(\.id)).union(fronts.values)
-        for page in pages {
-            if let stage = page.map?.stage, ids.contains(stage), maps[stage] == nil { maps[stage] = page; after = true; last = stage; continue }
-            // Eine leere Seite hinter einer Karte stammt vom letzten Einordnen.
-            if !(after && page.isBlank) {
-                if page.solo, let last { with[last, default: []].append(page) } else { rest.append(page); last = nil }
-            }
-            after = false
+        for (i, page) in pages.enumerated() {
+            if let stage = page.map?.stage, ids.contains(stage), maps[stage] == nil { maps[stage] = page; ahead[stage] = n; place[stage] = i; last = stage; continue }
+            if page.solo || page.isBlank, let last { with[last, default: []].append(page); continue }
+            rest.append(page); last = nil; n += page.photos.compactMap { $0 }.count
         }
-        let legs = legs.filter { maps[$0.id] != nil }
-        guard let cuts = cuts(rest.flatMap { $0.photos.compactMap { $0 } }.map { dates[$0.file] }, legs) else { return nil }
-        var parts = Array(repeating: [BookSheet](), count: legs.count + 1), n = 0, part = 0
-        for page in rest {
-            var groups = [(Int, [BookPhoto?])]()
-            for photo in page.photos.compactMap({ $0 }) {
-                part = cuts.filter { $0 <= n }.count; n += 1
-                if groups.last?.0 == part { groups[groups.count - 1].1.append(photo) } else { groups.append((part, [photo])) }
+        let legs = legs.filter { maps[$0.id] != nil }, new = legs.map { fresh?.contains($0.id) ?? true }
+        let shots = rest.flatMap { $0.photos.compactMap { $0 } }.map { dates[$0.file] }
+        var cuts: [Int]
+        let old = zip(legs, new).filter { !$1 }.map { ahead[$0.0.id]! }
+        // Nur die neuen Karten suchen sich einen Platz. Stehen die alten durcheinander, ordnen sich alle neu.
+        let all = fresh == nil || old != old.sorted()
+        if !all, !old.isEmpty {
+            let found = Self.cuts(shots, legs)
+            if found == nil, new.contains(true) { return nil }
+            cuts = legs.indices.map { new[$0] ? found![$0] : ahead[legs[$0].id]! }
+            // Eine neue Karte bleibt zwischen ihren Nachbarn.
+            for i in cuts.indices where new[i] {
+                let low = i > 0 ? cuts[i - 1] : 0, high = cuts.indices.first { $0 > i && !new[$0] }.map { cuts[$0] } ?? shots.count
+                cuts[i] = min(max(cuts[i], low), max(low, high))
             }
-            if groups.count < 2 { parts[part].append(page); continue }
-            // Auf dieser Seite beginnt eine neue Etappe, deshalb wird sie geteilt.
-            for (i, g) in groups.enumerated() { var new = sheet(g.1); if i == 0 { new.id = page.id; new.texts = page.texts }; parts[g.0].append(new) }
+        } else { guard let found = Self.cuts(shots, legs) else { return nil }; cuts = found }
+        var parts = Array(repeating: [BookSheet](), count: legs.count + 1), part = 0; n = 0
+        for page in rest {
+            let count = page.photos.compactMap { $0 }.count
+            if count > 0 {
+                let own = (n..<n + count).map { i in cuts.filter { $0 <= i }.count }
+                let most = Dictionary(own.map { ($0, 1) }, uniquingKeysWith: +).max { ($0.value, $0.key) < ($1.value, $1.key) }!.key
+                part = max(part, most); n += count
+            }
+            parts[part].append(page)
         }
         var result = parts[0], start = 0
         for (i, leg) in legs.enumerated() {
+            // Um wie viele Seiten das Buch durch neue Karten hier wächst. Ungerade wäre alles Folgende auf der falschen Seite.
+            var grown = 0
+            func even() { let old = result.count; shift(&result, from: start); grown += result.count - old }
+            // Wurde vorher eine einzelne Seite gelöscht, liegen die Karten dahinter rechts. Dann rückt eine Seite alles wieder zurecht.
+            let behind = legs.indices.filter { $0 > i && !new[$0] || $0 == i && !new[i] }.map { place[legs[$0].id]! }
+            let mend = odd && behind.filter { $0 % 2 == 0 }.count*2 > behind.count
+            func pair() { if !all, (grown % 2 != 0) != mend { result.append(.blank()) }; if mend { odd = false } }
             if let front = fronts[leg.id].flatMap({ maps[$0] }) {
-                let own = with[front.map!.stage] ?? []
-                if (result.count + own.count) % 2 == 1 { if result.count > start, result.last!.isBlank { result.removeLast() } else { shift(&result, from: start) } }
-                result.append(front); result += own; start = result.count
+                let own = with[front.map!.stage] ?? [], here = all || fresh!.contains(front.map!.stage)
+                if here, (result.count + own.count) % 2 == 1 { even() }
+                result.append(front); start = result.count; if here { grown += 1 }
+                if !new[i] { pair(); grown = 0 }
+                result += own
             }
             // Seite 1 liegt rechts, links liegen also die geraden Seiten.
-            if result.count % 2 == 0 { shift(&result, from: start) }
-            result.append(maps[leg.id]!); result += with[leg.id] ?? []; start = result.count; result += parts[i + 1]
+            if all || new[i], result.count % 2 == 0 { even() }
+            result.append(maps[leg.id]!); start = result.count
+            if new[i] { grown += 1; pair() }
+            result += (with[leg.id] ?? []) + parts[i + 1]
         }
         if result.count % 2 == 1 { shift(&result, from: start) }
         return result
