@@ -21,6 +21,10 @@ import SwiftUI
     /// Zoomt die Seiten beim Bearbeiten um einen Faktor, nil zeigt eine Doppelseite ganz. Gesetzt, solange Seiten zu sehen sind.
     var magnify: ((Double?, _ live: Bool) -> Void)?
     weak var zoom: BookZoom?
+    /// Ob ein kopierter Text zum Einfügen bereitliegt.
+    @Published private(set) var copied = false
+    var board = NSPasteboard.general { didSet { copied = board.data(forType: Self.textType) != nil } }
+    static let textType = NSPasteboard.PasteboardType("io.github.stefcollabcode.bildauswahl.text")
     /// Das Buch wurde gerade geöffnet und noch nicht gezeigt.
     var opened = false
     /// Gibt die Tasten nach dem Schreiben an das Buch zurück.
@@ -92,7 +96,7 @@ import SwiftUI
 
     // MARK: Öffnen und Speichern
     func open(_ id: UUID, edits: (URL) -> PhotoEdit) {
-        close(); opened = true
+        close(); opened = true; copied = board.data(forType: Self.textType) != nil
         do { book = try shelf.read(id) } catch {
             self.error = "Das Fotobuch ist nicht lesbar. Es wurde nichts verändert.\n\n" + error.localizedDescription
             return
@@ -233,6 +237,29 @@ import SwiftUI
         new.id = UUID(); new.x += 6; new.y += 8
         edit(page) { $0.texts = $0.words + [new] }
         self.page = page; slot = nil; text = new.id
+    }
+    /// Legt den Text samt Schrift, Farbe und Lage in die Zwischenablage. Andere Programme bekommen nur die Wörter.
+    func takeText(_ page: UUID, _ id: UUID) {
+        guard let old = book.pages.first(where: { $0.id == page })?.words.first(where: { $0.id == id }), let data = try? JSONEncoder().encode(old) else { return }
+        board.clearContents(); board.setData(data, forType: Self.textType); board.setString(old.text, forType: .string)
+        copied = true
+    }
+    /// Setzt den kopierten Text an dieselbe Stelle der gewählten Seite. Steht dort schon einer, rückt er etwas zur Seite.
+    @discardableResult func pasteText(_ target: UUID? = nil) -> Bool {
+        guard !loading, let home = target ?? page, let sheet = book.pages.first(where: { $0.id == home }),
+              let data = board.data(forType: Self.textType), var new = try? JSONDecoder().decode(BookText.self, from: data) else { return false }
+        new.id = UUID()
+        func taken() -> Bool { let box = new.frame(format); return sheet.words.contains { let b = $0.frame(format); return abs(b.minX - box.minX) < 4 && abs(b.minY - box.minY) < 4 } }
+        for _ in 0..<20 where taken() { new.x += 6; new.y += 8 }
+        if taken() { new.x = format.trim.midX - new.width/2; new.y = format.trim.midY }
+        edit(home) { $0.texts = $0.words + [new] }
+        page = home; slot = nil; swapping = nil; text = new.id; leaveField()
+        return true
+    }
+    /// ⌘C und ⌘V auf den Seiten. false heißt: nicht zuständig.
+    func shortcut(_ key: String) -> Bool {
+        if key == "c", let page, let text, words != nil { takeText(page, text); return true }
+        return key == "v" && pasteText()
     }
     func deleteText(_ page: UUID, _ id: UUID) {
         edit(page) { sheet in sheet.texts = sheet.words.filter { $0.id != id }; if sheet.words.isEmpty { sheet.texts = nil } }
@@ -551,6 +578,7 @@ struct BookPageView: View {
         let format = design.format, scale = width/format.trim.width, (slots, named) = design.placed(sheet)
         ZStack(alignment: .topLeading) {
             Color.white.contentShape(Rectangle()).onTapGesture { design.page = sheet.id; design.slot = nil; design.text = nil; design.swapping = nil }
+                .contextMenu { if design.copied { Button("Text einfügen") { design.pasteText(sheet.id) } } }
             if sheet.map != nil { BookMapView(design: design, sheet: sheet, scale: scale) }
             ForEach(Array(slots.enumerated()), id: \.offset) { i, slot in
                 let spot = BookDesign.Spot(page: sheet.id, slot: i)
@@ -597,10 +625,11 @@ struct BookPageView: View {
                     if design.land(photo.file) != nil { Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(photo.file) }, set: { design.setCountry(photo.file, $0) })) }
                     Button("Von der Seite nehmen") { design.clear(spot) }
                     Button("Aus dem Fotobuch entfernen") { design.remove(photo.file) }
+                    if design.copied { Button("Text einfügen") { design.pasteText(spot.page) } }
                     Divider()
                     PhotoMapMenu(url: design.url(photo.file))
                     Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([design.url(photo.file)]) }
-                }
+                } else if design.copied { Button("Text einfügen") { design.pasteText(spot.page) } }
             }
     }
 }
@@ -692,7 +721,7 @@ struct BookDesignView: View {
                 Color.clear.onAppear { slots.visible = area; zoom.visible = area }.onChange(of: area) { _, now in slots.visible = now; zoom.visible = now }
             } }
             .onAppear {
-                zoom.resize = resize; zoom.refresh = { turned += 1 }; zoom.ids = { design.book.pages.map(\.id) }
+                zoom.resize = resize; zoom.refresh = { turned += 1 }; zoom.ids = { design.book.pages.map(\.id) }; zoom.shortcut = { design.shortcut($0) }
                 design.magnify = { magnify($0, live: $1) }; design.zoom = zoom
                 if design.opened { design.opened = false; zoom.fresh = true; zoom.first = design.page == design.book.pages.first?.id ? nil : design.page; DispatchQueue.main.async { zoom.fill() } }
                 else if let id = design.page, id != design.book.pages.first?.id { DispatchQueue.main.async { zoom.reveal(id) } } else { zoom.middle() }

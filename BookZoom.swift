@@ -59,6 +59,8 @@ struct BookGrid: Equatable {
     var resize: (Double) -> Void = { _ in }
     /// Zeichnet neu, wenn beim Scrollen andere Seiten ins Bild kommen.
     var refresh: () -> Void = {}
+    /// Tasten mit ⌘ auf den Seiten. true heißt: erledigt.
+    var shortcut: (String) -> Bool = { _ in false }
     /// Alle Seiten in ihrer Reihenfolge und das Cover.
     var ids: () -> [UUID] = { [] }
     /// Sichtbarer Bereich im Koordinatensystem „book“.
@@ -212,12 +214,19 @@ struct BookGrid: Equatable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow(); stop(); watch()
-            if window != nil { monitor = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .scrollWheel]) { [weak self] e in self.map { $0.take(e) } ?? e } }
+            if window != nil { monitor = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .scrollWheel, .keyDown]) { [weak self] e in self.map { $0.take(e) } ?? e } }
         }
         func stop() { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil; if let seen { NotificationCenter.default.removeObserver(seen) }; seen = nil }
         /// nil heißt: verbraucht.
         func take(_ e: NSEvent) -> NSEvent? {
             guard let zoom, e.window === window, let area = enclosingScrollView else { return e }
+            if e.type == .keyDown {
+                // Beim Schreiben, zum Beispiel im Textfeld, gehören Kopieren und Einfügen dem Feld.
+                guard e.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, window?.attachedSheet == nil, let key = e.charactersIgnoringModifiers?.lowercased() else { return e }
+                // Ist dort nichts markiert, kopiert ⌘C den ganzen Text samt Aussehen.
+                if let field = window?.firstResponder as? NSText, key != "c" || field.selectedRange.length > 0 { return e }
+                return zoom.shortcut(key) ? nil : e
+            }
             let p = area.convert(e.locationInWindow, from: nil)
             guard area.bounds.contains(p) else { return e }
             let at = CGPoint(x: zoom.visible.minX + p.x, y: zoom.visible.minY + (area.isFlipped ? p.y : area.bounds.height - p.y))

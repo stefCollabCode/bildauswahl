@@ -212,6 +212,7 @@ struct BookTextView: View {
                     }.onEnded { _ in finish() })
                     .contextMenu {
                         Button("Bearbeiten") { design.pickText(page, text.id, typing: true); design.asks += 1 }
+                        Button("Kopieren") { design.takeText(page, text.id) }
                         Button("Duplizieren") { design.copyText(page, text.id) }
                         Button("Text löschen") { design.deleteText(page, text.id) }
                     }
@@ -250,7 +251,10 @@ struct BookTexts: View {
                     captions
                     Divider()
                     Text("Freie Texte").font(.headline)
-                    Button { design.addText() } label: { Label("Neuer Text", systemImage: "plus") }.disabled(!design.canAddText)
+                    HStack {
+                        Button { design.addText() } label: { Label("Neuer Text", systemImage: "plus") }.disabled(!design.canAddText)
+                        if design.copied { Button("Einfügen") { design.pasteText() }.disabled(!design.canAddText || design.page == nil).help("Kopierten Text auf der gewählten Seite einfügen (⌘V)") }
+                    }
                     Text(design.page == BookCover.id ? "Titel und Untertitel des Covers schreibst du unter „Layout“. Für einen freien Text klicke erst auf eine Seite." : "Der neue Text kommt auf die gewählte Seite. Um einen vorhandenen zu ändern, klicke ihn auf der Seite an. Fotos bleiben hier fest an ihrem Platz.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
@@ -330,7 +334,7 @@ struct TextPanel: View {
             Button("Waagerecht") { center(true) }; Button("Senkrecht") { center(false) }
         }.controlSize(.small)
         if !text.fits(design.format) { Label("Der Text ist zu lang für die Seite, das Ende fehlt. Kürze ihn, nimm eine kleinere Schrift oder mach das Feld breiter.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-        Text("Ziehe den Text auf der Seite an seinen Platz. Mit den Punkten links und rechts änderst du die Breite.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text("Ziehe den Text auf der Seite an seinen Platz. Mit den Punkten links und rechts änderst du die Breite. ⌘C kopiert ihn. Klicke danach auf eine andere Seite und füge ihn mit ⌘V ein.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
     private func center(_ across: Bool) {
         let box = text.frame(design.format), trim = design.format.trim

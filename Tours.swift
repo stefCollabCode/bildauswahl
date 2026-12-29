@@ -88,6 +88,7 @@ struct BookMapView: View {
         ZStack(alignment: .topLeading) {
             if let map = tours.map(sheet, design.book, format) {
                 StageMapImage(map: map, width: wide).contentShape(Rectangle()).onTapGesture { pick() }
+                    .contextMenu { if design.copied { Button("Text einfügen") { design.pasteText(sheet.id) } } }
                     .accessibilityElement().accessibilityLabel("Karte, " + map.stage.menuTitle)
                 let home = map.infoFrame.origin, at = drag ?? home, edge = StageInfoView.edge
                 StageInfoView(map: map, scale: scale)
