@@ -31,9 +31,11 @@ struct BookText: Codable, Equatable, Identifiable, Sendable {
     var align = Align.left
     var ink = 0x262626
     var back = Back.none
+    /// Der zugewiesene Textstil, `TextStyle.none` für „Ohne Stil“. nil bei Texten aus der Zeit davor.
+    var style: UUID?
 
     var isEmpty: Bool { text.allSatisfy(\.isWhitespace) }
-    private var pad: Double { back == .field ? 3 : 0 }
+    var pad: Double { back == .field ? 3 : 0 }
     var light: Bool { Double(ink >> 16 & 255)*0.299 + Double(ink >> 8 & 255)*0.587 + Double(ink & 255)*0.114 > 160 }
     static func color(_ value: Int) -> CGColor { CGColor(srgbRed: Double(value >> 16 & 255)/255, green: Double(value >> 8 & 255)/255, blue: Double(value & 255)/255, alpha: 1) }
     static func safe(_ format: BookFormat) -> CGRect { format.trim.insetBy(dx: margin, dy: margin) }
@@ -42,11 +44,20 @@ struct BookText: Codable, Equatable, Identifiable, Sendable {
         let base = BookCover.font(family, face, points, bold ? .bold : .regular)
         return italic ? NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask) : base
     }
-    private func words(_ hint: String?) -> NSAttributedString {
+    /// Aussehen beim Schreiben auf der Seite, in Punkt.
+    var look: [NSAttributedString.Key: Any] {
+        var look: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(cgColor: Self.color(ink)) ?? .black, .paragraphStyle: paragraph]
+        if back == .shadow { let s = NSShadow(); s.shadowOffset = .zero; s.shadowBlurRadius = points*0.35; s.shadowColor = NSColor(white: light ? 0 : 1, alpha: light ? 0.75 : 0.95); look[.shadow] = s }
+        return look
+    }
+    private var paragraph: NSParagraphStyle {
         let style = NSMutableParagraphStyle(); style.lineBreakMode = .byWordWrapping; style.lineHeightMultiple = 1.1
         style.alignment = align == .left ? .left : align == .center ? .center : .right
+        return style
+    }
+    private func words(_ hint: String?) -> NSAttributedString {
         let color = NSColor(cgColor: Self.color(ink)) ?? .black
-        return NSAttributedString(string: isEmpty ? hint ?? "" : text, attributes: [.font: font, .foregroundColor: isEmpty ? color.withAlphaComponent(0.45) : color, .paragraphStyle: style])
+        return NSAttributedString(string: isEmpty ? hint ?? "" : text, attributes: [.font: font, .foregroundColor: isEmpty ? color.withAlphaComponent(0.45) : color, .paragraphStyle: paragraph])
     }
     /// Lage des ganzen Kastens auf der Seite. Er wächst mit dem Text nach unten und bleibt immer innerhalb der Seite.
     func frame(_ format: BookFormat) -> CGRect {
@@ -65,7 +76,8 @@ struct BookText: Codable, Equatable, Identifiable, Sendable {
     }
     /// Zeichnet den Text. Bearbeiten, Vorschau und Druck benutzen dieselbe Funktion.
     /// `c` rechnet in Millimetern mit Ursprung unten links, so hoch wie die Seite samt Beschnitt. `hint` steht nur auf dem Bildschirm in leeren Texten.
-    func draw(_ c: CGContext, _ format: BookFormat, hint: String? = nil) {
+    /// Mit `hollow` fehlen die Wörter, weil gerade auf der Seite geschrieben wird.
+    func draw(_ c: CGContext, _ format: BookFormat, hint: String? = nil, hollow: Bool = false) {
         guard !isEmpty || hint != nil else { return }
         let mm = BookCover.mm, box = frame(format), low = CGRect(x: box.minX, y: format.height - box.maxY, width: box.width, height: box.height)
         c.saveGState(); defer { c.restoreGState() }
@@ -77,6 +89,7 @@ struct BookText: Codable, Equatable, Identifiable, Sendable {
             let k = abs(c.ctm.a) + abs(c.ctm.b)
             c.setShadow(offset: .zero, blur: max(1, points*mm*0.35)*k, color: CGColor(gray: light ? 0 : 1, alpha: light ? 0.75 : 0.95))
         }
+        if hollow, !text.isEmpty { return }
         let inner = low.insetBy(dx: pad, dy: pad)
         c.scaleBy(x: mm, y: mm); c.textMatrix = .identity
         // Etwas Luft nach unten, damit durch Runden keine Zeile wegfällt.
@@ -186,13 +199,13 @@ struct BookTextView: View {
     @State private var middle = (x: false, y: false)
     @Environment(\.bookPlain) private var plain
     var body: some View {
-        let format = design.format, now = draft ?? text, box = now.frame(format), chosen = !plain && design.page == page && design.text == text.id
+        let format = design.format, now = draft ?? text, box = now.frame(format), chosen = !plain && design.page == page && design.text == text.id, writing = chosen && design.typing
         let size = CGSize(width: box.width*scale, height: box.height*scale), trim = format.trim
         ZStack(alignment: .topLeading) {
             Canvas { context, size in
                 context.withCGContext { c in
                     c.translateBy(x: 0, y: size.height); c.scaleBy(x: scale, y: -scale)
-                    now.draw(c, format, hint: plain ? nil : "Text")
+                    now.draw(c, format, hint: plain ? nil : "Text", hollow: writing)
                 }
             }.allowsHitTesting(false).accessibilityHidden(true)
             if chosen, middle.x { Rectangle().fill(Color.accentColor).frame(width: 1, height: trim.height*scale).offset(x: trim.midX*scale, y: trim.minY*scale).allowsHitTesting(false) }
@@ -216,13 +229,20 @@ struct BookTextView: View {
                         Button("Duplizieren") { design.copyText(page, text.id) }
                         Button("Text löschen") { design.deleteText(page, text.id) }
                     }
-                    .help("Ziehen zum Verschieben, Doppelklick zum Schreiben")
+                    .help("Doppelklick zum Schreiben, Ziehen zum Verschieben")
                     .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(text.isEmpty ? "Leerer Text" : "Text: " + text.text)
                     .background { if let frames { GeometryReader { geo in
                         let area = geo.frame(in: .named("book"))
                         Color.clear.onAppear { frames.texts[text.id] = area }.onDisappear { frames.texts[text.id] = nil }.onChange(of: area) { _, now in frames.texts[text.id] = now }
                     } } }
                     .frame(width: size.width, height: size.height).offset(x: box.minX*scale, y: box.minY*scale)
+                if writing {
+                    let mm = BookCover.mm, inner = box.insetBy(dx: now.pad, dy: now.pad)
+                    PageWriting(text: now, size: CGSize(width: inner.width/mm, height: inner.height/mm), change: { words in design.setText(page, text.id, "words") { $0.text = words } },
+                                done: { if design.text == text.id, design.typing { design.typing = false; design.leaveField() } },
+                                gone: { if !(NSApp.keyWindow?.firstResponder is NSText) { design.leaveField() } })
+                        .frame(width: inner.width*scale, height: inner.height*scale).offset(x: inner.minX*scale, y: inner.minY*scale)
+                }
                 if chosen { grip(true, box, format); grip(false, box, format) }
             }
         }.frame(width: format.width*scale, height: format.height*scale, alignment: .topLeading)
@@ -247,34 +267,49 @@ struct BookTexts: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if let page = design.page, let text = design.words { TextPanel(design: design, page: page, text: text, ask: { task = $0 }).id(text.id) }
+                if design.placing != nil { placing }
+                else if let page = design.page, let text = design.words { TextPanel(design: design, page: page, text: text, ask: { task = $0 }).id(text.id) }
                 else {
                     captions
                     Divider()
                     Text("Freie Texte").font(.headline)
                     HStack {
-                        NewTextButton(styles: design.styles, add: { design.addText($0) }, ask: { task = $0 }).disabled(!design.canAddText)
+                        NewTextButton(styles: design.styles, add: { design.startText($0) }, ask: { task = $0 }).disabled(!design.canStartText)
                         if design.copied { Button("Einfügen") { design.pasteText() }.disabled(!design.canAddText || design.page == nil).help("Kopierten Text auf der gewählten Seite einfügen (⌘V)") }
                     }
-                    Text(design.page == BookCover.id ? "Titel und Untertitel des Covers schreibst du unter „Layout“. Für einen freien Text klicke erst auf eine Seite." : "Der neue Text kommt auf die gewählte Seite. Um einen vorhandenen zu ändern, klicke ihn auf der Seite an. Fotos bleiben hier fest an ihrem Platz.")
+                    Text(design.page == BookCover.id ? "Titel und Untertitel des Covers schreibst du unter „Layout“. Freie Texte gibt es nur auf den Seiten." : "Klicke auf „Neuer Text“ und dann auf die Stelle im Buch, an der er stehen soll. Vorhandene Texte änderst du mit einem Doppelklick direkt auf der Seite. Fotos bleiben hier fest an ihrem Platz.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        }.sheet(item: $task, onDismiss: { design.leaveField() }) { t in TextStylePanel(styles: design.styles, task: t) { task = nil } }
+        }.sheet(item: $task, onDismiss: { design.leaveField() }) { t in
+            // Aus einem Text gesichert, gehört der neue Stil gleich zu diesem Text.
+            TextStylePanel(styles: design.styles, task: t, saved: { style in if let page = design.page, let text = design.text { design.setText(page, text) { $0.style = style.id } } }) { task = nil }
+        }
+        .onDisappear { design.placing = nil }
+    }
+    @ViewBuilder private var placing: some View {
+        Text("Neuer Text").font(.headline)
+        Label("Klicke jetzt im Buch auf die Stelle, an der der Text stehen soll.", systemImage: "hand.tap").fixedSize(horizontal: false, vertical: true)
+        Button("Abbrechen") { design.placing = nil }
     }
     @ViewBuilder private var captions: some View {
-        let now = design.book.lettering ?? BookLettering()
+        let now = design.book.lettering ?? BookLettering(), own = design.book.own?.count ?? 0
         Text("Bildunterschriften").font(.headline)
-        if design.book.captions {
+        HStack {
+            Button("Alle ein") { design.setCaptions(true) }.disabled(design.book.captions && own == 0).help("Bei allen Fotos den Ortsnamen zeigen. Dafür gehen die Koordinaten der Fotos an Apple.")
+            Button("Alle aus") { design.setCaptions(false) }.disabled(!design.book.labelled).help("Bei keinem Foto den Ortsnamen zeigen")
+        }
+        if own > 0 { Text((own == 1 ? "Bei 1 Foto hast du es" : "Bei \(own) Fotos hast du es") + " einzeln anders eingestellt. „Alle ein“ und „Alle aus“ heben das auf.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        if design.book.labelled {
             FontChooser(family: now.family, face: now.face) { family, face in design.setLettering { $0.family = family; if let face { $0.face = face } } }
             Picker("Schriftgröße", selection: Binding(get: { now.points }, set: { v in design.setLettering { $0.points = v } })) {
                 ForEach(Set(BookLettering.sizes + [now.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) }
             }.pickerStyle(.menu)
             InkRow(inks: BookLettering.inks, chosen: now.ink ?? BookLettering.plain) { v in design.setLettering { $0.ink = v == BookLettering.plain ? nil : v } }
             if design.book.lettering != nil { Button("Zurücksetzen") { design.setLettering { $0 = BookLettering() } }.controlSize(.small).help("Wieder „Modern“ in 10 pt und Anthrazit") }
-            Text("Gilt für alle Ortsnamen in diesem Buch. Bei randlosen Fotos steht der Name im Foto und bleibt weiß, damit er lesbar ist.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Die Schrift gilt für alle Ortsnamen in diesem Buch. Ein- und ausschalten kannst du sie auch einzeln: Doppelklick auf das Foto. Bei randlosen Fotos steht der Name im Foto und bleibt weiß, damit er lesbar ist.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
-            Text("Ortsnamen zu den Fotos schaltest du oben mit „Orte“ ein. Danach wählst du hier ihre Schrift.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Unter den Fotos steht dann, wo sie aufgenommen wurden. Für ein einzelnes Foto: Doppelklick darauf und „Bildunterschrift zeigen“ wählen.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -303,33 +338,29 @@ struct TextPanel: View {
     @ObservedObject var design: BookDesign
     let page: UUID, text: BookText
     var ask: (TextStyleTask) -> Void = { _ in }
-    @FocusState private var typing: Bool
+    @State private var focused = false
     private func set(_ name: String? = nil, _ body: @escaping (inout BookText) -> Void) { design.setText(page, text.id, name, body) }
     private func bind<T>(_ key: WritableKeyPath<BookText, T>, _ name: String? = nil) -> Binding<T> {
         Binding(get: { text[keyPath: key] }, set: { value in set(name) { $0[keyPath: key] = value } })
     }
-    private func start() { if design.typing { design.typing = false; DispatchQueue.main.async { typing = true } } }
     var body: some View {
         HStack {
             Text("Text").font(.headline); Spacer()
-            Button { design.addText() } label: { Image(systemName: "plus") }.help("Weiterer Text auf dieser Seite").accessibilityLabel("Weiterer Text auf dieser Seite")
+            Button { design.startText(nil) } label: { Image(systemName: "plus") }.help("Neuer Text. Klicke danach auf die Stelle im Buch.").accessibilityLabel("Neuer Text")
             Button { design.copyText(page, text.id) } label: { Image(systemName: "plus.square.on.square") }.help("Text duplizieren").accessibilityLabel("Text duplizieren")
             Button { design.deleteText(page, text.id) } label: { Image(systemName: "trash") }.help("Text löschen").accessibilityLabel("Text löschen")
         }
-        TextEditor(text: bind(\.text, "words")).font(.body).focused($typing).frame(height: 96).padding(4)
-            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(typing ? Color.accentColor : .gray.opacity(0.4), lineWidth: typing ? 2 : 1).allowsHitTesting(false) }
-            .overlay(alignment: .topLeading) { if text.text.isEmpty { Text("Hier schreiben").foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 4).allowsHitTesting(false) } }
-            .accessibilityLabel("Text schreiben")
-            .onExitCommand { design.text = nil; design.leaveField() }
-            .onAppear(perform: start).onChange(of: design.typing) { _, _ in start() }
-        TextStyleRow(styles: design.styles, text: text, choose: { style in set { style.apply(to: &$0) } }, ask: ask)
+        WritingField(text: bind(\.text, "words"), focused: { focused = $0 }, escape: { design.text = nil; design.leaveField() }).frame(height: 96).padding(2)
+            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Color.accentColor : .gray.opacity(0.4), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
+            .overlay(alignment: .topLeading) { if text.text.isEmpty { Text("Hier oder auf der Seite schreiben").foregroundStyle(.secondary).padding(.leading, 6).padding(.top, 6).allowsHitTesting(false) } }
+        TextStyleRow(styles: design.styles, text: text, choose: { style in set { style.assign(to: &$0) } }, ask: ask)
         TextLook(style: Binding(get: { TextStyle(name: "", from: text) }, set: { style in set { style.apply(to: &$0) } }))
         HStack {
             Text("Mittig"); Spacer()
             Button("Waagerecht") { center(true) }; Button("Senkrecht") { center(false) }
         }.controlSize(.small)
         if !text.fits(design.format) { Label("Der Text ist zu lang für die Seite, das Ende fehlt. Kürze ihn, nimm eine kleinere Schrift oder mach das Feld breiter.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-        Text("Ziehe den Text auf der Seite an seinen Platz. Mit den Punkten links und rechts änderst du die Breite. ⌘C kopiert ihn. Klicke danach auf eine andere Seite und füge ihn mit ⌘V ein.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text("Doppelklicke auf der Seite in den Text, um dort zu schreiben. Rot unterstrichene Wörter kennt die Rechtschreibprüfung nicht, ein Rechtsklick zeigt Vorschläge. Mit Escape bist du fertig und kannst den Text an seinen Platz ziehen. Mit den Punkten links und rechts änderst du die Breite. ⌘C kopiert ihn. Klicke danach auf eine andere Seite und füge ihn mit ⌘V ein.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
     private func center(_ across: Bool) {
         let box = text.frame(design.format), trim = design.format.trim

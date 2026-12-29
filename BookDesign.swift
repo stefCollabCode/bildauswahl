@@ -13,11 +13,18 @@ import SwiftUI
     @Published var page: UUID? { didSet { if page != oldValue, text != nil { text = nil } } }
     @Published var slot: Int? { didSet { if slot != nil, text != nil { text = nil } } }
     /// Der markierte Text auf der Seite.
-    @Published var text: UUID?
-    /// Das Schreibfeld rechts soll gleich bereit sein.
+    @Published var text: UUID? { didSet { if text != oldValue, typing { typing = false } } }
+    /// Im markierten Text wird gerade auf der Seite geschrieben.
     @Published var typing = false
     /// Zählt Klicks auf Texte, damit auch ein schon markierter Text wieder seine Einstellungen zeigt.
     @Published var asks = 0
+    /// Zählt Doppelklicks auf Fotos. Rechts erscheinen dann ihre Eigenschaften.
+    @Published private(set) var details = 0
+    /// Zählt hoch, wenn Ort oder Datum eines Fotos festgelegt wurden.
+    @Published private(set) var renewed = 0
+    /// Ein neuer Text wartet auf den Klick an seine Stelle.
+    struct Placing: Equatable { var style: TextStyle? }
+    @Published var placing: Placing?
     /// Zoomt die Seiten beim Bearbeiten um einen Faktor, nil zeigt eine Doppelseite ganz. Gesetzt, solange Seiten zu sehen sind.
     var magnify: ((Double?, _ live: Bool) -> Void)?
     weak var zoom: BookZoom?
@@ -52,6 +59,7 @@ import SwiftUI
     }
     /// Liest das Aufnahmedatum beim nächsten Ordnen neu.
     func renewDate(_ url: URL) {
+        renewed += 1
         for name in asked where BookPhoto.url(name).standardizedFileURL.path == url.standardizedFileURL.path { asked.remove(name); taken[name] = nil }
     }
     var tours = TourShelf.shared
@@ -81,8 +89,8 @@ import SwiftUI
     /// Fotofelder und wo ein Ortsname steht. Fehlt noch ein Ort der Seite, wartet sie, damit die Fotos nicht mehrmals springen.
     func placed(_ sheet: BookSheet) -> (frames: [CGRect], named: [Int: String]) {
         guard sheet.map == nil else { return ([], [:]) }
-        let places = PlaceNames.shared, ready = book.captions && (places.problem || sheet.photos.allSatisfy { $0.map { places.knows(url($0.file)) } ?? true })
-        return sheet.placed(format, aspects: sheet.photos.map { $0.flatMap { aspect($0.file) } }, captions: ready, countries: book.countries) { places.places[url($0)] }
+        let places = PlaceNames.shared, ready = sheet.photos.contains { $0.map { book.labels($0.file) } ?? false } && (places.problem || sheet.photos.allSatisfy { $0.map { places.knows(url($0.file)) } ?? true })
+        return sheet.placed(format, aspects: sheet.photos.map { $0.flatMap { aspect($0.file) } }, captions: ready && book.captions, own: ready ? book.own : nil, countries: book.countries) { places.places[url($0)] }
     }
     /// Zu wenig Bildpunkte für einen scharfen Druck in dieser Größe.
     func coarse(_ photo: BookPhoto, _ frame: CGRect) -> Bool { sizes[photo.file].map { BookPrint.resolution($0, photo, frame) < BookPrint.least } ?? false }
@@ -166,7 +174,7 @@ import SwiftUI
     }
     func remove(_ name: String) {
         change { b in
-            b.album.removeAll { $0 == name }; b.countries?.removeAll { $0 == name }
+            b.album.removeAll { $0 == name }; b.countries?.removeAll { $0 == name }; b.own?[name] = nil
             for s in 0..<b.slots(BookCover.id) where b[BookCover.id, s]?.file == name { b[BookCover.id, s] = nil }
             for i in b.pages.indices { for s in b.pages[i].photos.indices where b.pages[i].photos[s]?.file == name { b.pages[i].photos[s] = nil } }
         }
@@ -177,7 +185,7 @@ import SwiftUI
         opening?.cancel(); sorter?.cancel(); sorting = false; endPreview()
         if let id, let page { lastPages[id] = page }
         if keep { flush() } else { saving?.cancel(); saving = nil }
-        active = false; loading = false; book = BookLayout(); sizes = [:]; page = nil; slot = nil; text = nil; typing = false; swapping = nil; past = []; lastChange = nil; id = nil
+        active = false; loading = false; book = BookLayout(); sizes = [:]; page = nil; slot = nil; text = nil; typing = false; placing = nil; swapping = nil; past = []; lastChange = nil; id = nil
     }
     /// Sofort sichern, etwa beim Schließen.
     func flush() {
@@ -221,19 +229,38 @@ import SwiftUI
     var words: BookText? { current?.words.first { $0.id == text } }
     /// Schreibt auf die gewählte Seite, ohne Auswahl auf die erste. Das Cover hat seine eigenen Titelfelder.
     var canAddText: Bool { !loading && !book.pages.isEmpty && page != BookCover.id }
-    /// Mit `style` sieht der Text genau so aus wie der Stil.
-    func addText(_ style: TextStyle? = nil) {
-        guard canAddText, let home = current?.id ?? book.pages.first?.id, let sheet = book.pages.first(where: { $0.id == home }) else { return }
+    var canStartText: Bool { !loading && !book.pages.isEmpty }
+    /// Der nächste Klick auf eine Seite bestimmt, wo der Text steht.
+    func startText(_ style: TextStyle?) {
+        guard canStartText else { return }
+        placing = Placing(style: style); swapping = nil; text = nil; leaveField()
+    }
+    /// Schreibt den markierten Text auf der Seite weiter.
+    func write() { guard words != nil, let page else { return }; zoom?.reveal(page); typing = true }
+    /// Mit `style` sieht der Text genau so aus wie der Stil. `at` ist die angeklickte Stelle in Millimetern, ohne sie sucht sich der Text einen Platz.
+    func addText(_ style: TextStyle? = nil, on target: UUID? = nil, at point: CGPoint? = nil) {
+        placing = nil
+        guard target != nil || canAddText, let home = target ?? current?.id ?? book.pages.first?.id, let sheet = book.pages.first(where: { $0.id == home }) else { return }
         // Neue Texte sehen aus wie der letzte im Buch, damit alles zusammenpasst.
         var new = book.pages.flatMap(\.words).last ?? BookText()
-        style?.apply(to: &new)
+        style?.assign(to: &new)
         new.id = UUID(); new.text = ""; new.width = min(new.width, 110)
         let area = format.trim, tall = new.frame(format).height
         new.x = area.midX - new.width/2; new.y = sheet.map == nil && sheet.photos.allSatisfy { $0 == nil } ? area.midY - tall/2 : area.maxY - 30 - tall
-        while sheet.words.contains(where: { abs($0.x - new.x) < 4 && abs($0.y - new.y) < 4 }) { new.x += 6; new.y -= 10 }
+        let wish = new.width
+        func settle(_ p: CGPoint) {
+            // Der Klick trifft die Mitte der ersten Zeile, je nach Ausrichtung ihren Anfang, ihre Mitte oder ihr Ende.
+            let safe = BookText.safe(format), left = max(0, p.x - safe.minX), right = max(0, safe.maxX - p.x)
+            new.width = min(wish, max(40, new.align == .left ? right : new.align == .right ? left : 2*min(left, right)))
+            new.x = p.x - (new.align == .left ? 0 : new.align == .right ? new.width : new.width/2); new.y = p.y - new.frame(format).height/2
+            let box = new.frame(format); new.x = box.minX; new.y = box.minY
+        }
+        if let point { settle(point) } else { while sheet.words.contains(where: { abs($0.x - new.x) < 4 && abs($0.y - new.y) < 4 }) { new.x += 6; new.y -= 10 } }
         // Über einem Foto oder einer Karte braucht die Schrift einen ruhigen Grund. Ein gewählter Stil bestimmt das selbst.
         let box = new.frame(format), covered = sheet.map != nil || sheet.list != nil || zip(sheet.photos, frames(sheet)).contains { $0 != nil && $1.intersects(box) }
         if style != nil {} else if covered, new.back == .none { new.back = .field } else if !covered { new.back = .none; if new.ink == 0xFFFFFF { new.ink = 0x262626 } }
+        // Ein Feld hat einen Rand, der die Schrift sonst verschieben würde.
+        if let point { settle(point) }
         edit(home) { $0.texts = $0.words + [new] }
         page = home; slot = nil; swapping = nil; text = new.id; typing = true
     }
@@ -360,7 +387,25 @@ import SwiftUI
     }
     /// Seitenzahl für später vormerken, solange noch keine Fotos im Buch sind.
     func want(_ count: Int?) { change { $0.wanted = count } }
-    func setCaptions(_ on: Bool) { change { $0.captions = on } }
+    /// Alle Ortsnamen ein oder aus. Einzelne Einstellungen gelten danach nicht mehr.
+    func setCaptions(_ on: Bool) { change { $0.captions = on; $0.own = nil } }
+    /// Fotos derselben Seite, die sich einen Ortsnamen teilen, sonst nur dieses.
+    private func sharing(_ file: String) -> [String] {
+        guard let sheet = book.pages.first(where: { $0.photos.contains { $0?.file == file } }) else { return [file] }
+        let files = sheet.photos.compactMap { $0?.file }, places = files.map { PlaceNames.shared.places[url($0)] }
+        guard files.count > 1, files.allSatisfy(book.labels), let first = places[0], places.allSatisfy({ $0 == first }) else { return [file] }
+        return files
+    }
+    func sharesCaption(_ file: String) -> Bool { sharing(file).count > 1 }
+    /// Ein gemeinsamer Ortsname verschwindet für die ganze Seite, sonst rückte er nur zum nächsten Foto.
+    func setCaption(_ file: String, _ on: Bool) {
+        let files = on ? [file] : sharing(file)
+        change { b in
+            var own = b.own ?? [:]
+            for f in files { own[f] = on == b.captions ? nil : on }
+            b.own = own.isEmpty ? nil : own
+        }
+    }
     /// Schrift aller Ortsnamen im Buch.
     func setLettering(_ body: (inout BookLettering) -> Void) {
         change { b in var next = b.lettering ?? BookLettering(); body(&next); b.lettering = next == BookLettering() ? nil : next }
@@ -368,8 +413,8 @@ import SwiftUI
     /// Schreibt bei einem Foto zum Ort auch das Land dazu.
     func setCountry(_ file: String, _ on: Bool) { change { $0.countries = ($0.countries ?? []).filter { $0 != file } + (on ? [file] : []) } }
     func showsCountry(_ file: String) -> Bool { book.countries?.contains(file) ?? false }
-    /// Der Ort eines Fotos, falls Orte eingeschaltet sind und sein Land bekannt ist.
-    func land(_ file: String) -> Place? { book.captions ? PlaceNames.shared.places[url(file)].flatMap { $0.country.isEmpty || $0.country == $0.name ? nil : $0 } : nil }
+    /// Der Ort eines Fotos, falls sein Ortsname eingeschaltet ist und sein Land bekannt ist.
+    func land(_ file: String) -> Place? { book.labels(file) ? PlaceNames.shared.places[url(file)].flatMap { $0.country.isEmpty || $0.country == $0.name ? nil : $0 } : nil }
     /// Überzählige Fotos sind danach nicht mehr platziert.
     func apply(_ template: BookTemplate) {
         guard let page else { return }
@@ -410,6 +455,11 @@ import SwiftUI
     func select(_ spot: Spot) {
         if let from = swapping { swapping = nil; swap(from, spot); return }
         page = spot.page; slot = spot.slot; lastChange = nil
+    }
+    /// Doppelklick: markiert das Foto und zeigt rechts seine Eigenschaften.
+    func inspect(_ spot: Spot) {
+        guard placing == nil, book[spot.page, spot.slot] != nil else { return }
+        page = spot.page; slot = spot.slot; details += 1
     }
     func swap(_ a: Spot, _ b: Spot) {
         guard a != b, book.has(b.page), b.slot < book.slots(b.page) else { return }
@@ -608,6 +658,7 @@ struct BookPageView: View {
     @ObservedObject private var places = PlaceNames.shared
     var body: some View {
         let format = design.format, scale = width/format.trim.width, (slots, named) = design.placed(sheet)
+        let labelled = sheet.photos.contains { $0.map { design.book.labels($0.file) } ?? false }
         ZStack(alignment: .topLeading) {
             Color.white.contentShape(Rectangle()).onTapGesture { design.page = sheet.id; design.slot = nil; design.text = nil; design.swapping = nil }
                 .contextMenu { if design.copied { Button("Text einfügen") { design.pasteText(sheet.id) } } }
@@ -621,11 +672,17 @@ struct BookPageView: View {
                         Color.clear.onAppear { frames.rects[spot] = frame }.onDisappear { frames.rects[spot] = nil }.onChange(of: frame) { _, now in frames.rects[spot] = now }
                     } } }
                     .offset(x: slot.minX*scale, y: slot.minY*scale)
-                if design.book.captions, i < sheet.photos.count, let photo = sheet.photos[i] {
+                if labelled, i < sheet.photos.count, let photo = sheet.photos[i] {
                     BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.layout.style == .bleed, format: format, scale: scale, lettering: design.book.lettering ?? BookLettering(), text: named[i])
                 }
             }
             ForEach(sheet.words) { BookTextView(design: design, page: sheet.id, text: $0, scale: scale, frames: frames) }
+            if !plain, let placing = design.placing {
+                Color.clear.contentShape(Rectangle())
+                    .onContinuousHover { phase in if case .active = phase { NSCursor.crosshair.set() } else { NSCursor.arrow.set() } }
+                    .onTapGesture { design.addText(placing.style, on: sheet.id, at: CGPoint(x: $0.x/scale, y: $0.y/scale)) }
+                    .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel("Text auf diese Seite setzen")
+            }
         }
         .frame(width: format.width*scale, height: format.height*scale, alignment: .topLeading)
         .offset(x: -format.bleed*scale, y: -format.bleed*scale)
@@ -649,12 +706,14 @@ struct BookPageView: View {
                 if !sheet.solo { Image(systemName: "plus").foregroundStyle(.gray) }
             }
             if chosen || design.swapping == spot { Rectangle().inset(by: format.bleed*scale*(sheet.layout.style == .bleed ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3) }
-        }.contentShape(Rectangle()).onTapGesture { design.select(spot) }
+        }.contentShape(Rectangle()).onTapGesture { design.select(spot) }.simultaneousGesture(TapGesture(count: 2).onEnded { if !plain { design.inspect(spot) } })
             .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(photo.map { "Foto " + design.url($0.file).lastPathComponent } ?? "Leeres Feld")
             .contextMenu {
                 if let photo {
                     Button("Tauschen") { design.swapping = nil; design.select(spot); design.swapping = spot }
                     if design.book.cover?.hasFront == true { Button("Als Titelfoto auf das Cover") { design.swap(spot, .init(page: BookCover.id, slot: 0)) } }
+                    Button("Eigenschaften zeigen") { design.inspect(spot) }
+                    Toggle("Bildunterschrift zeigen", isOn: Binding(get: { design.book.labels(photo.file) }, set: { design.setCaption(photo.file, $0) }))
                     if design.land(photo.file) != nil { Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(photo.file) }, set: { design.setCountry(photo.file, $0) })) }
                     Button("Von der Seite nehmen") { design.clear(spot) }
                     Button("Aus dem Fotobuch entfernen") { design.remove(photo.file) }
@@ -714,7 +773,8 @@ struct BookDesignView: View {
         .overlay { if let dragged { CroppedPhoto(url: design.url(dragged), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: thumb(dragged, 100)).shadow(radius: 6).position(point).allowsHitTesting(false) } }
         .frame(maxWidth: .infinity, maxHeight: .infinity).onChange(of: dragging) { _, on in if !on { dragged = nil; target = nil } }
         // Ein Klick auf einen Text zeigt seine Einstellungen. Danach geht es mit dem Layout der Seite weiter.
-        .onChange(of: design.text) { _, now in if now != nil { tab = .text } else if tab == .text { tab = .layout } }
+        .onChange(of: design.text) { _, now in if now != nil { tab = .text } else if tab == .text, design.placing == nil { tab = .layout } }
+        .onChange(of: design.details) { _, _ in tab = .layout }
         .onChange(of: design.asks) { _, _ in tab = .text }
     }
     private func thumb(_ name: String, _ height: Double) -> CGSize { CGSize(width: height*min(2.5, max(0.4, design.aspect(name) ?? 1.5)), height: height) }
@@ -902,9 +962,10 @@ struct BookPanel: View {
                         }
                     }
                     Text("Hellgrau: Die Fotos bleiben ganz. Dunkelgrau: Sie füllen das Feld und werden dafür angeschnitten.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                } else { Text("Klicke auf eine Seite, um ihre Vorlage zu ändern, oder auf ein Foto, um den Ausschnitt anzupassen.").foregroundStyle(.secondary) }
+                } else { Text("Klicke auf eine Seite, um ihre Vorlage zu ändern, oder doppelt auf ein Foto, um seine Eigenschaften zu sehen.").foregroundStyle(.secondary) }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        }
+        // Ein Doppelklick beginnt wieder oben, dort stehen die Eigenschaften.
+        }.id(design.details)
     }
     @ViewBuilder private func whole(_ sheet: BookSheet) -> some View {
         let cut = design.book.pages.filter(design.cuts)
@@ -918,6 +979,8 @@ struct BookPanel: View {
             let ratio = frame.width/frame.height
             let size = ratio > 1.1 ? CGSize(width: 240, height: 240/ratio) : CGSize(width: 218*ratio, height: 218)
             let part = photo.crop(image: design.aspect(photo.file) ?? ratio, slot: ratio)
+            PhotoDetails(design: design, file: photo.file, inside: design.page != BookCover.id)
+            Divider()
             Text("Ausschnitt").font(.headline)
             CroppedPhoto(url: design.url(photo.file), crop: part, size: size).id(photo.file).contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 1).onChanged { value in
@@ -933,9 +996,6 @@ struct BookPanel: View {
                 Slider(value: Binding(get: { photo.zoom }, set: { z in design.adjust { $0.zoom = z } }), in: 1...3).accessibilityLabel("Foto vergrößern")
                 Image(systemName: "plus.magnifyingglass").accessibilityHidden(true)
             }.foregroundStyle(.secondary)
-            if design.page != BookCover.id, let place = design.land(photo.file) {
-                Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(photo.file) }, set: { design.setCountry(photo.file, $0) })).help("Im Buch steht dann „\(place.text(country: true))“")
-            }
             if design.coarse(photo, frame) { Label("Zu wenig Bildpunkte für diese Größe. Nimm ein kleineres Feld oder verkleinere den Zoom.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
             HStack {
                 Button(design.swapping == nil ? "Tauschen" : "Abbrechen") { design.swapping = design.swapping == nil ? design.page.map { .init(page: $0, slot: slot) } : nil }.help("Danach auf das andere Foto klicken")
@@ -944,6 +1004,35 @@ struct BookPanel: View {
             }.controlSize(.small)
             if design.swapping != nil { Text("Klicke jetzt auf das Foto, mit dem du tauschen willst.").font(.callout).foregroundStyle(.orange) }
         }
+    }
+}
+
+/// Die Eigenschaften des markierten Fotos: Name, Aufnahme, Ort und Bildunterschrift.
+struct PhotoDetails: View {
+    @ObservedObject var design: BookDesign
+    let file: String
+    /// Auf dem Cover gibt es keine Ortsnamen.
+    let inside: Bool
+    @ObservedObject private var places = PlaceNames.shared
+    @State private var date: Date?
+    @State private var ready = false
+    var body: some View {
+        let url = design.url(file), shown = design.book.labels(file), place = PhotoNotes.shared[url]?.place ?? places.places[url]
+        Text("Foto").font(.headline)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle).help(url.path)
+            if ready { Label(date?.formatted(.dateTime.day().month(.wide).year().hour().minute().locale(Locale(identifier: "de_DE"))) ?? "Kein Aufnahmedatum", systemImage: "calendar") }
+            if let place { Label(place.text(country: true), systemImage: "mappin") } else if places.knows(url) { Label("Kein Ort bekannt", systemImage: "mappin.slash") }
+        }.font(.callout).foregroundStyle(.secondary)
+            .task(id: "\(file)|\(design.renewed)") { let found = await Task.detached { captureDate(url) }.value; if !Task.isCancelled { date = found; ready = true } }
+        if inside {
+            Toggle("Bildunterschrift zeigen", isOn: Binding(get: { shown }, set: { design.setCaption(file, $0) })).help("Den Ortsnamen zu diesem Foto schreiben. Dafür gehen seine Koordinaten an Apple.")
+            if let land = design.land(file) {
+                Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(file) }, set: { design.setCountry(file, $0) })).help("Im Buch steht dann „\(land.text(country: true))“")
+            }
+            if design.sharesCaption(file) { Text("Alle Fotos dieser Seite sind am selben Ort. Der Name steht deshalb nur einmal da und wird für die ganze Seite ausgeschaltet.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        }
+        Button("Ort und Datum festlegen …") { design.note(file) }.controlSize(.small)
     }
 }
 

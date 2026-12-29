@@ -83,8 +83,9 @@ struct BookPhotos: View {
             }
             .contentShape(Rectangle())
             .onTapGesture { if let home { design.show(home.spot) } else if let spot = design.marked { design.bring(name, to: spot) } }
+            .simultaneousGesture(TapGesture(count: 2).onEnded { if let home { design.inspect(home.spot) } })
             .gesture(drag(name))
-            .help(design.url(name).lastPathComponent + "\n" + (home != nil ? "Klicken zeigt die Seite, Ziehen tauscht" : design.slot == nil ? "In ein Feld ziehen" : "Klicken setzt das Foto in das markierte Feld"))
+            .help(design.url(name).lastPathComponent + "\n" + (home != nil ? "Klicken zeigt die Seite, Doppelklick die Eigenschaften, Ziehen tauscht" : design.slot == nil ? "In ein Feld ziehen" : "Klicken setzt das Foto in das markierte Feld"))
             .accessibilityElement().accessibilityAddTraits(.isButton)
             .accessibilityLabel(design.url(name).lastPathComponent + (home.map { ", " + $0.title } ?? ", nicht platziert"))
             .contextMenu {

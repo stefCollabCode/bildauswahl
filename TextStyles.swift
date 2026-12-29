@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Textstile: Schrifteinstellungen mit Namen. Sie gelten für alle Fotobücher auf diesem Mac.
-// Ein Text übernimmt beim Zuweisen das Aussehen und merkt sich den Stil nicht. So ändert sich kein fertiges Buch, wenn ein Stil später anders aussieht.
+// Ein Text übernimmt beim Zuweisen das Aussehen und merkt sich nur, welcher Stil es war. So ändert sich kein fertiges Buch, wenn ein Stil später anders aussieht.
 
 struct TextStyle: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
@@ -14,7 +14,11 @@ struct TextStyle: Codable, Equatable, Identifiable, Sendable {
     var ink = 0x262626
     var back = BookText.Back.none
 
-    static let starters = [TextStyle(name: "Titel", points: 36, bold: true, align: .center), TextStyle(name: "Überschrift", points: 20, bold: true), TextStyle(name: "Fließtext", points: 11)]
+    private static func fixed(_ n: Int) -> UUID { UUID(uuidString: "B11DA05A-0000-4000-8000-00000000000\(n)")! }
+    // Feste Kennungen, damit ein Text seinen Stil auch nach einem Neustart wiederfindet.
+    static let starters = [TextStyle(id: fixed(1), name: "Titel", points: 36, bold: true, align: .center), TextStyle(id: fixed(2), name: "Überschrift", points: 20, bold: true), TextStyle(id: fixed(3), name: "Fließtext", points: 11)]
+    /// „Ohne Stil“: die Grundeinstellungen eines Textes.
+    static let none = TextStyle(id: fixed(0), name: "Ohne Stil")
     /// Wie Namen verglichen und gespeichert werden.
     static func clean(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     static func same(_ a: String, _ b: String) -> Bool { clean(a).compare(clean(b), options: .caseInsensitive) == .orderedSame }
@@ -24,6 +28,8 @@ struct TextStyle: Codable, Equatable, Identifiable, Sendable {
         text.points = points; text.face = face; text.family = family; text.bold = bold; text.italic = italic
         text.align = align; text.ink = ink; text.back = back
     }
+    /// Gibt dem Text das Aussehen und merkt sich den Stil.
+    func assign(to text: inout BookText) { apply(to: &text); text.style = id }
     func matches(_ text: BookText) -> Bool { var next = text; apply(to: &next); return next == text }
 }
 extension TextStyle {
@@ -50,12 +56,19 @@ extension TextStyle {
         try JSONEncoder().encode(next).write(to: file, options: .atomic)
         list = next
     }
+    /// Der Stil eines Textes und ob der Text inzwischen davon abweicht. nil heißt: ohne Stil.
+    func current(_ text: BookText) -> (style: TextStyle, changed: Bool)? {
+        if text.style == TextStyle.none.id { return nil }
+        if let own = list.first(where: { $0.id == text.style }) { return (own, !own.matches(text)) }
+        return list.first { $0.matches(text) }.map { ($0, false) }
+    }
     func named(_ name: String) -> TextStyle? { list.first { TextStyle.same($0.name, name) } }
     /// Ein Stil mit demselben Namen wird ersetzt und behält seinen Platz in der Liste.
-    func save(_ name: String, from text: BookText) throws {
+    @discardableResult func save(_ name: String, from text: BookText) throws -> TextStyle {
         var new = TextStyle(name: name, from: text), next = list
         if let i = next.firstIndex(where: { TextStyle.same($0.name, name) }) { new.id = next[i].id; next[i] = new } else { next.append(new) }
         try set(next)
+        return new
     }
 }
 
@@ -73,18 +86,19 @@ struct TextStyleRow: View {
     let text: BookText
     let choose: (TextStyle) -> Void, ask: (TextStyleTask) -> Void
     var body: some View {
-        let now = styles.list.first { $0.matches(text) }
+        let now = styles.current(text), title = now.map { $0.style.name + ($0.changed ? " (geändert)" : "") } ?? "Ohne Stil"
         HStack {
             Text("Textstil"); Spacer()
-            Menu(now?.name ?? "Ohne Stil") {
-                ForEach(styles.list) { s in Toggle(s.name, isOn: Binding(get: { s.id == now?.id }, set: { _ in choose(s) })) }
+            Menu(title) {
+                Toggle("Ohne Stil", isOn: Binding(get: { now == nil }, set: { _ in choose(.none) }))
+                ForEach(styles.list) { s in Toggle(s.name, isOn: Binding(get: { s.id == now?.style.id && now?.changed == false }, set: { _ in choose(s) })) }
                 Divider()
                 Button("Als Stil sichern …") { ask(.save(text, name: "")) }
-                if now == nil, !styles.list.isEmpty {
+                if now == nil || now?.changed == true, !styles.list.isEmpty {
                     Menu("Stil ersetzen") { ForEach(styles.list) { s in Button("„\(s.name)“ …") { ask(.save(text, name: s.name)) } } }
                 }
                 Button("Stile verwalten …") { ask(.manage) }
-            }.fixedSize().accessibilityLabel("Textstil: " + (now?.name ?? "Ohne Stil"))
+            }.fixedSize().accessibilityLabel("Textstil: " + title).help(now?.changed == true ? "Der Text sieht anders aus als sein Stil. Wähle den Stil noch einmal, um ihn anzugleichen." : "Aussehen aus einem gesicherten Stil übernehmen")
         }
     }
 }
@@ -99,7 +113,7 @@ struct NewTextButton: View {
             Divider()
             Button("Stile verwalten …") { ask(.manage) }
         } label: { Label("Neuer Text", systemImage: "plus") } primaryAction: { add(nil) }
-            .fixedSize().help("Klicken für einen Text wie der letzte im Buch, Pfeil für einen Textstil")
+            .fixedSize().help("Danach auf die Stelle im Buch klicken. Der Pfeil bietet Textstile an.")
     }
 }
 
@@ -145,14 +159,14 @@ struct TextStyleSample: View {
 
 struct TextStylePanel: View {
     @ObservedObject var styles: TextStyles
-    let task: TextStyleTask, close: () -> Void
+    let task: TextStyleTask, saved: (TextStyle) -> Void, close: () -> Void
     @State private var name = ""
     @State private var draft = [TextStyle]()
     /// Der Stil, dessen Einstellungen aufgeklappt sind.
     @State private var open: UUID?
     @State private var message: String?
-    init(styles: TextStyles, task: TextStyleTask, open: UUID? = nil, close: @escaping () -> Void) {
-        self.styles = styles; self.task = task; self.close = close
+    init(styles: TextStyles, task: TextStyleTask, open: UUID? = nil, saved: @escaping (TextStyle) -> Void = { _ in }, close: @escaping () -> Void) {
+        self.styles = styles; self.task = task; self.saved = saved; self.close = close
         if case .save(_, let name) = task { _name = State(initialValue: name) }
         _draft = State(initialValue: styles.list); _open = State(initialValue: open)
     }
@@ -168,7 +182,7 @@ struct TextStylePanel: View {
         TextField("Name", text: $name, prompt: Text("zum Beispiel Kapitelanfang")).textFieldStyle(.roundedBorder)
         if let old { Label("Den Stil „\(old.name)“ gibt es schon. Er wird ersetzt.", systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true) }
         note("Der Stil merkt sich Schriftart, Größe, Farbe, Ausrichtung und Hintergrund. Du kannst ihn in allen Fotobüchern verwenden. Schon gestaltete Texte ändern sich nicht.")
-        buttons(old == nil ? "Sichern" : "Ersetzen", ready: !empty) { try styles.save(name, from: text) }
+        buttons(old == nil ? "Sichern" : "Ersetzen", ready: !empty) { saved(try styles.save(name, from: text)) }
     }
     @ViewBuilder private var managing: some View {
         let names = draft.map { TextStyle.clean($0.name).lowercased() }, twice = Set(names).count < names.count

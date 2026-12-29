@@ -601,6 +601,13 @@ struct Workspace: View {
         }
         // Beim Schreiben gehören alle Tasten dem Textfeld.
         if NSApp.keyWindow?.firstResponder is NSText { return .ignored }
+        if let placing=design.placing {
+            switch key.key {
+            case .escape: later { design.placing=nil };return .handled
+            case .return where design.canAddText: later { design.addText(placing.style) };return .handled
+            default: break
+            }
+        }
         if design.words != nil {
             let step=key.modifiers.contains(.shift) ? 5.0 : 1.0
             switch key.key {
@@ -608,7 +615,7 @@ struct Workspace: View {
             case .rightArrow: later { design.nudge(step,0) };return .handled
             case .upArrow: later { design.nudge(0,-step) };return .handled
             case .downArrow: later { design.nudge(0,step) };return .handled
-            case .return: later { design.typing=true };return .handled
+            case .return: later { design.write() };return .handled
             case .escape: later { design.text=nil };return .handled
             case .delete, .deleteForward: later { if let page=design.page, let text=design.text { design.deleteText(page,text) } };return .handled
             default: break
@@ -658,7 +665,7 @@ struct Workspace: View {
             Button { if design.book.pages.isEmpty { design.propose() } else { asksPropose=true } } label:{ Label("Neuer Vorschlag",systemImage:"wand.and.stars") }.disabled(design.loading || design.picks.isEmpty).help("Alle Fotos dieses Buchs neu verteilen. Mit Rückgängig kommst du zurück.")
             mapMenu
             Toggle(isOn:Binding(get:{ design.book.captions },set:{ design.setCaptions($0) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
-                .disabled(design.loading).help("Ortsnamen zu den Fotos schreiben. Dafür gehen die Koordinaten der Fotos an Apple.")
+                .disabled(design.loading).help("Ortsnamen zu allen Fotos schreiben. Einzelne schaltest du nach einem Doppelklick auf das Foto rechts um. Für die Namen gehen die Koordinaten der Fotos an Apple.")
         }
         ToolbarItem(placement:.primaryAction) {
             Button { design.startPreview(); refocus() } label:{ Label("Vorschau",systemImage:"book").labelStyle(.titleAndIcon) }

@@ -22,7 +22,7 @@ import SwiftUI
     }
     func run(book: BookLayout, to target: URL, edits: [URL: PhotoEdit], places: PlaceBook? = nil, maps: [UUID: StageMap] = [:], tables: [UUID: StageTable] = [:]) async throws -> Bool {
         paging = true; defer { paging = false }
-        return try await start(book.used.map(BookPhoto.url), steps: book.pages.count + (book.cover == nil ? 0 : 1), places: book.captions ? places : nil) { labels, report in
+        return try await start(book.used.map(BookPhoto.url), steps: book.pages.count + (book.cover == nil ? 0 : 1), places: book.labelled ? places : nil) { labels, report in
             // Kartendaten zuerst holen, damit ohne Internet gar nicht erst halbe Bücher entstehen.
             let ready = try await PreparedMap.all(book, maps)
             try BookPrint.write(book, to: target, edits: edits, labels: labels, maps: ready, tables: tables, progress: report)
