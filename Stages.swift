@@ -78,6 +78,22 @@ struct Tour: Codable, Equatable, Identifiable, Sendable {
     var komoot: String?
     var stages = [Stage]()
     mutating func sort() { stages.sort { ($0.number, $0.date ?? .distantPast) < ($1.number, $1.date ?? .distantPast) } }
+    /// Etappen in der Reihenfolge, in der sie gefahren wurden. nil, wenn ein Datum fehlt oder alle vom selben Tag sind, dann sagt es nichts aus.
+    static func dated(_ stages: [Stage]) -> [Stage]? {
+        let days = stages.compactMap(\.date)
+        guard days.count == stages.count, let first = days.first, days.contains(where: { !Calendar.current.isDate($0, inSameDayAs: first) }) else { return nil }
+        return stages.enumerated().sorted { ($0.element.date!, $0.offset) < ($1.element.date!, $1.offset) }.map(\.element)
+    }
+    /// Ob die Etappen anders stehen als nach Datum.
+    var astray: Bool { Self.dated(stages).map { $0.map(\.id) != stages.map(\.id) } ?? false }
+    /// Nummeriert von 1 an nach Datum.
+    mutating func orderByDate() {
+        guard var next = Self.dated(stages) else { return }
+        for i in next.indices { next[i].number = i + 1 }
+        stages = next
+    }
+    /// Ob neue Etappen ohne eigene Nummer nach Datum eingereiht werden dürfen. Eine selbst geänderte Reihenfolge bleibt.
+    var followsDates: Bool { stages.isEmpty || !astray && stages.map(\.number) == Array(1...stages.count) }
 
     /// Runde Maßstäbe, wie sie auf Landkarten üblich sind.
     static let scales = [10, 15, 20, 25, 30, 40, 50, 75, 100, 125, 150, 200, 250, 300, 350, 400, 500, 600, 750, 1000, 1250, 1500, 2000, 3000, 4000, 5000, 7500, 10000, 15000, 20000].map { Double($0)*1000 }
@@ -336,12 +352,9 @@ enum GPX {
             }
         }
         // Nach Datum ordnen; ohne Uhrzeiten bleibt die Reihenfolge der Dateinamen.
-        fresh = fresh.enumerated().sorted { a, b in
-            if a.element.number != b.element.number, a.element.number > 0, b.element.number > 0 { return a.element.number < b.element.number }
-            if let x = a.element.date, let y = b.element.date, x != y { return x < y }
-            return a.offset < b.offset
-        }.map(\.element)
-        // Nummern aus den Namen nur übernehmen, wenn sie überall stehen und eindeutig sind.
+        // Nummern aus den Namen zählen nur, wenn sie überall stehen und eindeutig sind.
+        if !fresh.contains(where: { $0.number == 0 }), Set(fresh.map(\.number)).count == fresh.count { fresh.sort { $0.number < $1.number } }
+        else { fresh = Tour.dated(fresh) ?? fresh }
         let numbers = fresh.map(\.number), taken = Set(known.map(\.number))
         if numbers.contains(0) || Set(numbers).count < numbers.count || !taken.isDisjoint(with: numbers) {
             let next = (taken.max() ?? 0) + 1

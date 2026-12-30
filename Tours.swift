@@ -332,6 +332,7 @@ struct TourView: View {
             } label: { Label("Hinzufügen", systemImage: "plus") }.fixedSize().disabled(reading).help("Etappen aus einer komoot-Collection oder als GPX-Dateien hinzufügen")
             if reading || shelf.naming.contains(id) { ProgressView().controlSize(.small); Text(reading ? "Dateien werden gelesen …" : "Orte werden gesucht …").foregroundStyle(.secondary) }
             else if tour.stages.contains(where: { $0.start.isEmpty || $0.goal.isEmpty }) { Button("Orte suchen") { Task { await shelf.findNames(id) } }.help("Fehlende Start- und Zielorte bei Apple nachschlagen. Dafür gehen gerundete Koordinaten an Apple.") }
+            if tour.astray { Button("Nach Datum ordnen") { shelf.change(id) { $0.orderByDate() } }.help("Die Etappen nach ihrem Aufnahmedatum ordnen und neu von 1 an nummerieren") }
             Spacer()
             if !tour.stages.isEmpty {
                 StylePicker(tour: tour) { s in shelf.change(id) { $0.style = s } }.fixedSize()

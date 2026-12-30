@@ -76,9 +76,11 @@ enum Komoot {
             Card(id: r.id, position: Int(r.position) ?? i + 1, name: r.name, facts: StageFacts(meters: meters(r.distance) ?? 0, up: meters(r.up), down: meters(r.down), seconds: seconds(r.duration)))
         }
     }
+    /// Ob jeder Name eine eigene Nummer trägt. Sonst entscheidet das Datum, denn komoot ordnet Collections nicht nach Datum.
+    static func numbered(_ cards: [Card]) -> Bool { Set(cards.compactMap { GPX.number($0.name) }).count == cards.count }
     /// Nummern aus den Namen („3 Voss-Flåm“), wenn sie überall stehen und eindeutig sind, sonst die Reihenfolge der Collection.
     static func numbers(_ cards: [Card]) -> [String: Int] {
-        let named = cards.compactMap { GPX.number($0.name) }, good = Set(named).count == cards.count
+        let named = cards.compactMap { GPX.number($0.name) }, good = numbered(cards)
         return Dictionary(cards.enumerated().map { ($1.id, good ? named[$0] : $1.position) }, uniquingKeysWith: { a, _ in a })
     }
     /// Start und Ziel aus Namen wie „1 Bergen-Voss“. Bei mehreren Strichen ist unklar, was zusammengehört, dann hilft die Ortssuche.
@@ -202,6 +204,10 @@ enum Komoot {
         // Wurde die Collection schon einmal geladen, kommen nur fehlende Etappen dazu. Eigene Korrekturen bleiben.
         tour = shelf.tours.first { $0.komoot == collection.id }?.id
         let known = Set(tour.flatMap { shelf[$0] }?.stages.compactMap(\.komoot) ?? []), open = cards.filter { !known.contains($0.id) }
+        // Auch wenn das Laden abbricht, stehen die schon geladenen Etappen richtig.
+        let dates = !Komoot.numbered(cards) && (tour.flatMap { shelf[$0] }?.followsDates ?? true)
+        func arrange() { if dates, let tour { shelf.change(tour) { $0.orderByDate() } } }
+        defer { arrange() }
         var missing = [String](), row = 0, fresh = 0
         for (i, card) in open.enumerated() {
             phase = .loading(done: i, count: open.count, name: card.name)
@@ -215,6 +221,7 @@ enum Komoot {
                 if row == 3 || missing.count == open.count { throw ReviewError(e.reason + (fresh > 0 ? "\n\n\(fresh == 1 ? "Eine Etappe ist" : "\(fresh) Etappen sind") schon in der Tour." : "")) }
             }
         }
+        arrange()
         if let tour { await shelf.findNames(tour) }
         try Task.checkCancellation()
         let old = cards.count - open.count
