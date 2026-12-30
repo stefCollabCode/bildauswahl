@@ -197,7 +197,7 @@ struct OwnLayouts: View {
     @State private var message: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Eigene Layouts").font(.callout).foregroundStyle(.secondary)
+            Text("Eigene").font(.callout).foregroundStyle(.secondary)
             if !layouts.list.isEmpty {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
                     ForEach(layouts.list) { own in

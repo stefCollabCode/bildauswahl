@@ -211,6 +211,31 @@ struct StageListIcon: View {
     }
 }
 
+/// Die Etappenliste unter „Inhalt“: das Bildchen, woher die Angaben kommen, und auf ihrer Seite die Einstellungen.
+struct StageListChoice: View {
+    @ObservedObject var design: BookDesign
+    let sheet: BookSheet
+    @ObservedObject var tours: TourShelf
+    var body: some View {
+        let on = sheet.list != nil, tour = sheet.list.map { tours[$0.tour] } ?? design.tourForList(sheet.id)
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Etappenliste").font(.callout).foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: 10) {
+                Button { if !on { design.addList() } } label: {
+                    StageListIcon(format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
+                }.buttonStyle(.plain).disabled(!on && tour == nil).opacity(on || tour != nil ? 1 : 0.4).help(tour.map { "Alle Etappen von „\($0.name)“ als Tabelle auf diese Seite setzen" } ?? "Dafür braucht es eine Tour").accessibilityLabel("Etappenliste").accessibilityAddTraits(on ? .isSelected : [])
+                Text(Self.origin(tour, on: on)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let list = sheet.list { StageListPanel(design: design, page: sheet.id, list: list, tours: tours).padding(.top, 4) }
+        }
+    }
+    /// Woher die Angaben der Liste kommen.
+    static func origin(_ tour: Tour?, on: Bool) -> String {
+        if let tour { return "Kommt aus der Tour „\(tour.name)“, links unter „Karten“. Änderst du dort etwas, ändert sich die Liste mit." }
+        return on ? "Die Tour zu dieser Liste gibt es nicht mehr. Wähle eine andere." : "Zeigt alle Etappen einer Tour als Tabelle. Lege dafür zuerst links unter „Karten“ eine Tour mit Etappen an."
+    }
+}
+
 /// Einstellungen der Etappenliste, solange ihre Seite gewählt ist.
 struct StageListPanel: View {
     @ObservedObject var design: BookDesign
@@ -218,7 +243,6 @@ struct StageListPanel: View {
     @ObservedObject var tours: TourShelf
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Etappenliste").font(.callout.weight(.semibold))
             let known = tours.tours.filter { !$0.stages.isEmpty }
             if known.count > 1 || !known.contains(where: { $0.id == list.tour }) {
                 Picker("Tour", selection: Binding(get: { list.tour }, set: { v in design.setList(page) { $0.tour = v } })) {

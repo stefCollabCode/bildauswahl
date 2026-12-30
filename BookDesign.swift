@@ -963,10 +963,12 @@ struct BookPanel: View {
                         Button { design.deletePage() } label: { Image(systemName: "trash") }.help("Seite entfernen. Ihre Fotos bleiben im Fotobuch.").accessibilityLabel("Seite entfernen")
                     }
                     if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else {
-                    if let list = sheet.list { StageListPanel(design: design, page: sheet.id, list: list, tours: design.tours); Divider() }
                     PaperRow(design: design, sheet: sheet)
                     Divider()
+                    Text("Inhalt").font(.headline)
                     OwnLayouts(design: design, sheet: sheet)
+                    StageListChoice(design: design, sheet: sheet, tours: design.tours)
+                    Divider()
                     ForEach(0...4, id: \.self) { n in
                         Text(n == 0 ? "Ohne Foto" : n == 1 ? "1 Foto" : "\(n) Fotos").font(.callout).foregroundStyle(.secondary)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
@@ -975,12 +977,6 @@ struct BookPanel: View {
                                 Button { design.apply(t) } label: {
                                     TemplateIcon(template: t, frames: frames, format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
                                 }.buttonStyle(.plain).help(t.name).accessibilityLabel(t.name).accessibilityAddTraits(on ? .isSelected : [])
-                            }
-                            if n == 0, let tour = design.tourForList(sheet.id) {
-                                let on = sheet.list != nil
-                                Button { if !on { design.addList() } } label: {
-                                    StageListIcon(format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
-                                }.buttonStyle(.plain).help("Etappenliste: alle Etappen von „\(tour.name)“ als Tabelle").accessibilityLabel("Etappenliste").accessibilityAddTraits(on ? .isSelected : [])
                             }
                         }
                     }
