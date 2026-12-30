@@ -574,6 +574,9 @@ import SwiftUI
             body(&photo); photo.x = min(1, max(0, photo.x)); photo.y = min(1, max(0, photo.y)); photo.zoom = min(3, max(1, photo.zoom)); b[page, slot] = photo
         }
     }
+    static let fineZoom = 0.005
+    /// Zoomt das gewählte Foto um einen halben Prozentpunkt. Krumme Werte vom Schieberegler rasten dabei auf ganze Schritte ein.
+    func zoomFinely(_ steps: Double) { adjust { p in p.zoom = ((p.zoom/Self.fineZoom).rounded() + steps)*Self.fineZoom } }
     func clear(_ spot: Spot) { change { $0[spot.page, spot.slot] = nil } }
     func clearSlot() { if let page, let slot { clear(.init(page: page, slot: slot)) } }
     func addPage() {
@@ -682,6 +685,8 @@ struct CroppedPhoto: View {
     @State private var bitmap: CGImage?
     @State private var failed = false
     @Environment(\.bookCoarse) private var coarse
+    /// Ob das Bild die Form der Fläche hat, auf die es gezeichnet wird. Kleine Vorschauen weichen durch das Runden etwas ab.
+    static func fits(_ image: CGSize, _ area: CGSize) -> Bool { abs(image.width/image.height/(area.width/area.height) - 1) < 0.01 }
     var body: some View {
         let full = CGSize(width: size.width/crop.width, height: size.height/crop.height), long = max(full.width, full.height)/coarse
         // Vergrößert braucht es mehr Bildpunkte, sonst wird das Foto unscharf.
@@ -689,8 +694,13 @@ struct CroppedPhoto: View {
         ZStack(alignment: .topLeading) {
             Color.gray.opacity(0.25)
             if let bitmap {
-                Image(decorative: bitmap, scale: 1).resizable().interpolation(.high).frame(width: full.width, height: full.height)
-                    .offset(x: -crop.minX*full.width, y: -crop.minY*full.height)
+                let picture = Image(decorative: bitmap, scale: 1).resizable().interpolation(.high)
+                if Self.fits(CGSize(width: bitmap.width, height: bitmap.height), full) {
+                    picture.frame(width: full.width, height: full.height).offset(x: -crop.minX*full.width, y: -crop.minY*full.height)
+                } else {
+                    // Die Maße sind noch unbekannt oder nach einer Bearbeitung veraltet. Lieber kurz angeschnitten als verzerrt.
+                    picture.scaledToFill().frame(width: size.width, height: size.height)
+                }
             } else if failed {
                 Label("Foto fehlt", systemImage: "photo.badge.exclamationmark").font(.caption).foregroundStyle(.secondary).frame(width: size.width, height: size.height)
             }
@@ -1146,10 +1156,11 @@ struct PhotoDetails: View {
         let ratio = frame.width/frame.height, part = photo.crop(image: design.aspect(file) ?? ratio, slot: ratio), all = part.width > 0.995 && part.height > 0.995
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Image(systemName: "minus.magnifyingglass").accessibilityHidden(true)
+                fine(-1, "minus", "Etwas kleiner").disabled(photo.zoom <= 1)
                 Slider(value: Binding(get: { photo.zoom }, set: { z in design.adjust { $0.zoom = z } }), in: 1...3).accessibilityLabel("Foto vergrößern")
-                Image(systemName: "plus.magnifyingglass").accessibilityHidden(true)
-            }.foregroundStyle(.secondary).help("Foto im Feld vergrößern")
+                fine(1, "plus", "Etwas größer").disabled(photo.zoom >= 3)
+                Text((photo.zoom*100).formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "de_DE"))) + " %").font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
+            }.help("Foto im Feld vergrößern")
             HStack(alignment: .top) {
                 Text(all ? "Das ganze Foto ist zu sehen." : "Ziehe das Foto, um den Ausschnitt zu verschieben.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
@@ -1157,6 +1168,10 @@ struct PhotoDetails: View {
             }
             if design.coarse(photo, frame) { Label("Zu wenig Bildpunkte für diese Größe. Nimm ein kleineres Feld oder verkleinere den Zoom.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         }
+    }
+    /// Ein kleiner Zoomschritt. Gedrückt halten wiederholt ihn.
+    private func fine(_ steps: Double, _ icon: String, _ name: String) -> some View {
+        Button { design.zoomFinely(steps) } label: { Image(systemName: icon).frame(width: 14, height: 14) }.buttonRepeatBehavior(.enabled).controlSize(.small).help(name + ", gedrückt halten für mehr").accessibilityLabel(name)
     }
     /// Tauschen und Herausnehmen, solange das Foto im Buch steht.
     @ViewBuilder private var moves: some View {
