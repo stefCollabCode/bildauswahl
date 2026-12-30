@@ -221,8 +221,10 @@ struct BookGrid: Equatable {
         func take(_ e: NSEvent) -> NSEvent? {
             guard let zoom, e.window === window, let area = enclosingScrollView else { return e }
             if e.type == .keyDown {
-                // Beim Schreiben, zum Beispiel im Textfeld, gehören Kopieren und Einfügen dem Feld.
-                guard e.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, window?.attachedSheet == nil, let key = e.charactersIgnoringModifiers?.lowercased() else { return e }
+                // Beim Schreiben, zum Beispiel im Textfeld, gehören Kopieren, Einfügen und Rückgängig dem Feld.
+                let held = e.modifierFlags.intersection([.command, .shift, .option, .control])
+                guard held.contains(.command), window?.attachedSheet == nil, var key = e.charactersIgnoringModifiers?.lowercased() else { return e }
+                if held == [.command, .shift], key == "z" { key = "Z" } else if held != .command { return e }
                 // Ist dort nichts markiert, kopiert ⌘C den ganzen Text samt Aussehen.
                 if let field = window?.firstResponder as? NSText, key != "c" || field.selectedRange.length > 0 { return e }
                 return zoom.shortcut(key) ? nil : e
@@ -261,15 +263,11 @@ struct BookZoomPad: NSViewRepresentable {
     static func dismantleNSView(_ pad: BookZoom.Pad, coordinator: ()) { pad.stop() }
 }
 
-/// Schieber für die Seitengröße. Er merkt sich beim Ziehen seine Stelle selbst, damit nicht das ganze Fenster neu gezeichnet wird.
-struct BookZoomSlider: View {
+/// Lupen für die Seitengröße, dieselben wie in der Vorschau.
+struct BookZoomButtons: View {
     let design: BookDesign
-    @Binding var width: Double
-    @State private var draft: Double?
     var body: some View {
-        Slider(value: Binding(get: { draft ?? log(BookZoom.keep(width)) }, set: { v in
-            if let zoom = design.zoom, let magnify = design.magnify { draft = v; magnify(exp(v)/zoom.width, true) } else { width = exp(v) }
-        }), in: log(BookZoom.least)...log(BookZoom.most)) { Text("Seitengröße") } onEditingChanged: { on in if !on { design.zoom?.commit(); draft = nil } }
-            .labelsHidden().frame(width: 110).help("Seiten vergrößern oder verkleinern (+ und −, 0 zeigt eine Doppelseite ganz)")
+        Button { design.magnify?(0.8, false) } label: { Label("Verkleinern", systemImage: "minus.magnifyingglass") }.help("Seiten verkleinern (−). Mit 0 ist eine Doppelseite ganz zu sehen.")
+        Button { design.magnify?(1.25, false) } label: { Label("Vergrößern", systemImage: "plus.magnifyingglass") }.help("Seiten vergrößern (+). Mit 0 ist eine Doppelseite ganz zu sehen.")
     }
 }

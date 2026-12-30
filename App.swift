@@ -698,11 +698,16 @@ struct Workspace: View {
             Button { show(.picks) } label:{ Label("Fotobuch schließen",systemImage:"chevron.left") }.help("Zurück zu den Fotos. Das Buch ist gespeichert.")
         }
         ToolbarItemGroup(placement:.primaryAction) {
-            BookZoomSlider(design:design,width:$bookPageWidth)
+            BookZoomButtons(design:design).disabled(design.loading || design.book.pages.isEmpty)
+        }
+        ToolbarItemGroup(placement:.primaryAction) {
+            Button { design.undo() } label:{ Label("Rückgängig",systemImage:"arrow.uturn.backward") }.disabled(design.past.isEmpty).help("Letzte Änderung am Buch zurücknehmen (⌘Z)")
+            Button { design.redo() } label:{ Label("Wiederholen",systemImage:"arrow.uturn.forward") }.disabled(design.future.isEmpty).help("Zurückgenommene Änderung wiederholen (⇧⌘Z)")
+        }
+        ToolbarItemGroup(placement:.primaryAction) {
             Button { asksPages=true } label:{ Label(design.book.pages.isEmpty ? "Seitenzahl" : design.book.pages.count == 1 ? "1 Seite" : "\(design.book.pages.count) Seiten",systemImage:"book.pages").labelStyle(.titleAndIcon) }
                 .disabled(design.loading).help("Anzahl der Seiten festlegen")
                 .popover(isPresented:$asksPages,arrowEdge:.bottom) { PageCountPanel(design:design,close:{ asksPages=false; refocus() }) }
-            Button { design.undo() } label:{ Label("Rückgängig",systemImage:"arrow.uturn.backward") }.disabled(design.past.isEmpty).help("Letzte Änderung am Buch zurücknehmen")
             Button { if design.book.pages.isEmpty { design.propose() } else { asksPropose=true } } label:{ Label("Neuer Vorschlag",systemImage:"wand.and.stars") }.disabled(design.loading || design.picks.isEmpty).help("Alle Fotos dieses Buchs neu verteilen. Mit Rückgängig kommst du zurück.")
             mapMenu
             Toggle(isOn:Binding(get:{ design.book.captions },set:{ design.setCaptions($0) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }

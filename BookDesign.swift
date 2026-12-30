@@ -46,6 +46,8 @@ import SwiftUI
     /// Vergrößerung in der Vorschau.
     @Published var lens = BookLens()
     @Published private(set) var past = [BookLayout]()
+    /// Zurückgenommene Schritte für „Wiederholen“. Die nächste eigene Änderung leert sie.
+    @Published private(set) var future = [BookLayout]()
     private var lastChange: String?
     private var saving: Task<Void, Never>?, opening: Task<Void, Never>?
     private let shelf: BookShelf
@@ -150,7 +152,7 @@ import SwiftUI
             // Nur ein Buch ohne Seiten bekommt einen Vorschlag. Alles andere bleibt, wie es gespeichert wurde.
             if book.bare, !book.album.isEmpty {
                 if book.kept > 0 { await learnDates(book.album); guard !Task.isCancelled else { return } }
-                propose(); past = []
+                propose(); past = []; future = []
             }
             start()
         }
@@ -201,7 +203,7 @@ import SwiftUI
         opening?.cancel(); sorter?.cancel(); sorting = false; endPreview()
         if let id, let page { lastPages[id] = page }
         if keep { flush() } else { saving?.cancel(); saving = nil }
-        active = false; loading = false; book = BookLayout(); sizes = [:]; page = nil; slot = nil; text = nil; typing = false; placing = nil; swapping = nil; past = []; lastChange = nil; id = nil
+        active = false; loading = false; book = BookLayout(); sizes = [:]; page = nil; slot = nil; text = nil; typing = false; placing = nil; swapping = nil; past = []; future = []; lastChange = nil; id = nil
     }
     /// Sofort sichern, etwa beim Schließen.
     func flush() {
@@ -221,6 +223,7 @@ import SwiftUI
         var next = book; edit(&next)
         guard next != book else { return }
         if same == nil || same != lastChange { past.append(book); if past.count > 60 { past.removeFirst() } }
+        if !future.isEmpty { future = [] }
         lastChange = same; book = next
         checkSelection()
         save()
@@ -229,10 +232,12 @@ import SwiftUI
         change(same) { b in if let i = b.pages.firstIndex(where: { $0.id == id }) { body(&b.pages[i]) } }
     }
     func paint(_ same: String?, _ edit: (inout BookLayout) -> Void) { change(same, edit) }
-    func undo() {
-        guard var old = past.popLast() else { return }
-        old.name = book.name
-        book = old; lastChange = nil; swapping = nil
+    func undo() { if let old = past.popLast() { future.append(book); show(old) } }
+    func redo() { if let next = future.popLast() { past.append(book); show(next) } }
+    /// Zeigt einen gemerkten Stand. Der Name des Buchs gehört nicht dazu.
+    private func show(_ stand: BookLayout) {
+        var next = stand; next.name = book.name
+        book = next; lastChange = nil; swapping = nil
         checkSelection()
         save()
     }
@@ -316,8 +321,10 @@ import SwiftUI
         page = home; slot = nil; swapping = nil; text = new.id; leaveField()
         return true
     }
-    /// ⌘C und ⌘V auf den Seiten. false heißt: nicht zuständig.
+    /// ⌘C, ⌘V, ⌘Z und ⇧⌘Z („Z“) auf den Seiten. false heißt: nicht zuständig.
     func shortcut(_ key: String) -> Bool {
+        if key == "z" { if past.isEmpty { return false }; undo(); return true }
+        if key == "Z" { if future.isEmpty { return false }; redo(); return true }
         if key == "c", let page, let text, words != nil { takeText(page, text); return true }
         return key == "v" && pasteText()
     }
@@ -887,7 +894,7 @@ struct BookDesignView: View {
         // Der schmale Rand hält die Seiten neben der Seitenleiste. Sonst reichen sie unter sie, und die Mitte stimmt nicht.
         .padding(.leading, 1).background(Color(nsColor: .underPageBackgroundColor))
     }
-    /// Zoom über Tasten und Schieber. Die gewählte Seite bleibt an ihrem Platz, ohne Auswahl die Mitte. nil zeigt eine Doppelseite ganz.
+    /// Zoom über Tasten und Lupen. Die gewählte Seite bleibt an ihrem Platz, ohne Auswahl die Mitte. nil zeigt eine Doppelseite ganz.
     private func magnify(_ factor: Double?, live: Bool) {
         let area = zoom.visible, middle = CGPoint(x: area.midX, y: area.midY), chosen = design.page.flatMap { zoom.pages[$0] }.map { $0.intersection(area) }.flatMap { $0.isEmpty ? nil : $0 }
         if let factor {
