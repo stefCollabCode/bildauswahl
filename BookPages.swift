@@ -210,6 +210,14 @@ struct BookPhoto: Codable, Equatable, Sendable {
     /// Ein Klick auf Plus oder Minus ändert den Zoom um einen halben Prozentpunkt. Krumme Werte vom Schieberegler rasten dabei auf ganze Schritte ein.
     mutating func zoomFinely(_ steps: Double) { zoom = ((zoom/Self.fineZoom).rounded() + steps)*Self.fineZoom }
     mutating func tidy() { x = min(1, max(0, x)); y = min(1, max(0, y)); zoom = min(3, max(1, zoom)) }
+    /// Zoomt so, dass die Stelle unter dem Mauszeiger stehen bleibt. `spot` liegt anteilig im Feld, `slot` ist dessen Form.
+    mutating func zoom(by factor: Double, at spot: CGPoint, image: Double, slot: Double) {
+        let old = crop(image: image, slot: slot), px = old.minX + spot.x*old.width, py = old.minY + spot.y*old.height
+        zoom = min(3, max(1, zoom*factor))
+        let new = crop(image: image, slot: slot)
+        if new.width < 0.9999 { x = (px - spot.x*new.width)/(1 - new.width) }; if new.height < 0.9999 { y = (py - spot.y*new.height)/(1 - new.height) }
+        tidy()
+    }
     /// Schiebt das Foto in seinem Feld mit der Maus. `size` ist die Größe des Felds auf dem Bildschirm, `from` der Stand am Anfang.
     mutating func pull(from: BookPhoto, by way: CGSize, size: CGSize, image: Double) {
         let part = crop(image: image, slot: size.width/size.height)

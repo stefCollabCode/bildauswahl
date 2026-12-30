@@ -223,6 +223,39 @@ struct OwnLayouts: View {
     }
 }
 
+/// Liegt unsichtbar hinter der Seite im Layoutfenster und fängt Spreizen und Scrollen ab.
+struct PhotoGestures: NSViewRepresentable {
+    enum Move { case zoom(Double), shift(CGSize) }
+    /// Die Stelle zählt ab der linken oberen Ecke. true heißt: erledigt.
+    let move: (Move, CGPoint) -> Bool, escape: () -> Bool
+    func makeNSView(context: Context) -> Pad { let pad = Pad(); pad.move = move; pad.escape = escape; return pad }
+    func updateNSView(_ pad: Pad, context: Context) { pad.move = move; pad.escape = escape }
+    static func dismantleNSView(_ pad: Pad, coordinator: ()) { pad.stop() }
+    final class Pad: NSView {
+        var move: (Move, CGPoint) -> Bool = { _, _ in false }, escape: () -> Bool = { false }
+        private var monitor: Any?
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow(); stop()
+            if window != nil { monitor = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .scrollWheel, .keyDown]) { [weak self] e in self.map { $0.take(e) } ?? e } }
+        }
+        func stop() { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
+        /// nil heißt: verbraucht.
+        func take(_ e: NSEvent) -> NSEvent? {
+            guard e.window === window else { return e }
+            // Escape beendet zuerst das Verschieben und schließt nicht gleich das Fenster.
+            if e.type == .keyDown { return e.keyCode == 53 && escape() ? nil : e }
+            let p = convert(e.locationInWindow, from: nil)
+            guard bounds.contains(p) else { return e }
+            if e.type == .magnify { return move(.zoom(1 + e.magnification), p) ? nil : e }
+            let k = e.hasPreciseScrollingDeltas ? 1.0 : 10
+            let done = e.modifierFlags.contains(.command) ? move(.zoom(exp(e.scrollingDeltaY*k*0.005)), p) : move(.shift(CGSize(width: e.scrollingDeltaX*k, height: e.scrollingDeltaY*k)), p)
+            return done ? nil : e
+        }
+    }
+}
+
 /// Fenster zum Anlegen und Bearbeiten eines Layouts. Die Felder zeigen die Fotos der gewählten Seite.
 struct LayoutEditor: View {
     @ObservedObject var design: BookDesign
@@ -241,16 +274,16 @@ struct LayoutEditor: View {
     @State private var hand = false
     @State private var pulled: BookPhoto?
     private let wide = 560.0
-    init(design: BookDesign, sheet: BookSheet, layout: PageLayout, known: Bool, crops: Bool = true, chosen: Int? = nil, save: @escaping (PageLayout, [String: BookPhoto]) throws -> Void, close: @escaping () -> Void) {
+    init(design: BookDesign, sheet: BookSheet, layout: PageLayout, known: Bool, crops: Bool = true, chosen: Int? = nil, hand: Bool = false, save: @escaping (PageLayout, [String: BookPhoto]) throws -> Void, close: @escaping () -> Void) {
         self.design = design; self.sheet = sheet; self.known = known; self.crops = crops; self.save = save; self.close = close
-        _layout = State(initialValue: layout); _chosen = State(initialValue: chosen ?? (layout.cells.isEmpty ? nil : 0))
+        _layout = State(initialValue: layout); _chosen = State(initialValue: chosen ?? (layout.cells.isEmpty ? nil : 0)); _hand = State(initialValue: hand)
     }
     private var size: CGSize { design.format.trim.size }
     private var k: Double { wide/size.width }
     /// Die Fotos, wie sie in diesem Layout auf der Seite stehen werden.
     private var photos: [BookPhoto?] { BookDesign.trial(sheet, BookTemplate(own: layout)).photos.map { $0.map { cropped[$0.file] ?? $0 } } }
-    private func adjust(_ body: (inout BookPhoto) -> Void) {
-        guard let i = chosen, photos.indices.contains(i), var photo = photos[i] else { return }
+    private func adjust(_ i: Int, _ body: (inout BookPhoto) -> Void) {
+        guard photos.indices.contains(i), var photo = photos[i] else { return }
         body(&photo); photo.tidy(); cropped[photo.file] = photo
     }
     private func change(_ i: Int, _ body: (CGRect, [CGRect]) -> LayoutGrid.Result) {
@@ -265,13 +298,17 @@ struct LayoutEditor: View {
             Text(known ? "Layout bearbeiten" : "Neues Layout").font(.title2.bold())
             TextField("Name", text: $layout.name, prompt: Text("zum Beispiel Drei kleine rechts")).textFieldStyle(.roundedBorder)
             page
-            if crops { zooming } else { Text("Ausschnitte wählst du hier, wenn die markierte Seite dieses Layout schon benutzt.").font(.callout).foregroundStyle(.secondary) }
+            if !crops { Text("Ausschnitte wählst du hier, wenn die markierte Seite dieses Layout schon benutzt.").font(.callout).foregroundStyle(.secondary) }
             HStack {
                 Button { var boxes = layout.boxes(size); boxes.append(LayoutGrid.room(boxes, page: size, margin: design.format.margin)); layout.set(boxes, size); chosen = boxes.count - 1 } label: { Label("Feld hinzufügen", systemImage: "plus") }.disabled(layout.cells.count >= PageLayout.most)
                 Button { if let i = chosen { layout.cells.remove(at: i); chosen = layout.cells.isEmpty ? nil : min(i, layout.cells.count - 1) } } label: { Label("Feld löschen", systemImage: "trash") }.disabled(chosen == nil)
                 Spacer()
                 Picker("Fotos", selection: $layout.whole) { Text("Feld füllen").tag(false); Text("Ganz zeigen").tag(true) }.pickerStyle(.segmented).fixedSize()
                     .help("„Feld füllen“ nutzt das Feld genau so, wie du es ziehst. „Ganz zeigen“ schneidet nichts ab, dafür bleibt im Feld oft Rand frei.")
+            }
+            if crops {
+                Text(hand ? "Ziehe jetzt das Foto in seinem Feld. Ein Doppelklick oder Escape beendet das." : "Ausschnitt wählen: Auf dem Foto zwei Finger spreizen zum Zoomen, mit zwei Fingern schieben. Mit der Maus: ⌘ und Mausrad zum Zoomen, Doppelklick und dann ziehen zum Verschieben.")
+                    .font(.callout).foregroundStyle(hand ? Color.orange : .primary).fixedSize(horizontal: false, vertical: true).frame(minHeight: 34, alignment: .topLeading)
             }
             Text("Ziehe ein Feld an seinen Platz und an den blauen Punkten auf die richtige Größe. Es rastet am Seitenrand, in der Mitte und an anderen Feldern ein. Felder am Seitenrand werden randlos gedruckt." + (known ? " Andere Seiten, die dieses Layout schon benutzen, bleiben, wie sie sind." : "")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let message { Label(message, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true) }
@@ -285,25 +322,40 @@ struct LayoutEditor: View {
             }
         }.padding(24).frame(width: wide + 48).onChange(of: chosen) { _, _ in hand = false }
     }
-    /// Dieselbe Leiste wie im Buch, hier immer an derselben Stelle, damit sie keine Punkte zum Ziehen verdeckt.
-    private var zooming: some View {
-        let photo = chosen.flatMap { photos.indices.contains($0) ? photos[$0] : nil }
-        return HStack { CropBar(photo: photo ?? BookPhoto(file: ""), hand: $hand, change: adjust).disabled(photo == nil); Spacer(minLength: 0) }
-            .help(photo == nil ? "Klicke zuerst auf ein Feld mit Foto" : "")
+    /// Spreizen zoomt das Foto unter dem Mauszeiger, zwei Finger oder das Mausrad schieben es in seinem Feld.
+    private func gesture(_ move: PhotoGestures.Move, at p: CGPoint) -> Bool {
+        let boxes = layout.boxes(size), at = CGPoint(x: p.x/k, y: p.y/k)
+        // Ein Foto, das gerade verschoben wird, geht vor. Sonst zählt das oberste Feld.
+        guard crops, let i = hand ? chosen : boxes.lastIndex(where: { $0.contains(at) }), let photo = photos.indices.contains(i) ? photos[i] : nil else { return false }
+        let r = shown(photos)[i]; guard r.width > 0, r.height > 0 else { return false }
+        if chosen != i { chosen = i }
+        let image = design.aspect(photo.file) ?? r.width/r.height
+        adjust(i) { p in
+            switch move {
+            case .zoom(let factor): p.zoom(by: factor, at: CGPoint(x: min(1, max(0, (at.x - r.minX)/r.width)), y: min(1, max(0, (at.y - r.minY)/r.height))), image: image, slot: r.width/r.height)
+            case .shift(let way): p.pull(from: p, by: way, size: CGSize(width: r.width*k, height: r.height*k), image: image)
+            }
+        }
+        return true
+    }
+    /// Wo die Fotos auf der sichtbaren Seite liegen, in Millimetern.
+    private func shown(_ photos: [BookPhoto?]) -> [CGRect] {
+        layout.frames(design.format, aspects: layout.cells.indices.map { i in i < photos.count ? photos[i].flatMap { design.aspect($0.file) } : nil }).map { $0.offsetBy(dx: -design.format.bleed, dy: -design.format.bleed) }
     }
     private var page: some View {
-        let boxes = layout.boxes(size), photos = photos, aspects = layout.cells.indices.map { i in i < photos.count ? photos[i].flatMap { design.aspect($0.file) } : nil }, shown = layout.frames(design.format, aspects: aspects), bleed = design.format.bleed
+        let boxes = layout.boxes(size), photos = photos, shown = shown(photos)
         return ZStack(alignment: .topLeading) {
             Color(cgColor: BookText.color(design.book.paper(sheet))).onTapGesture { chosen = nil }
             // Der übliche weiße Rand als Hilfe.
             Rectangle().stroke(.gray.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3])).padding(design.format.margin*k).allowsHitTesting(false)
-            ForEach(boxes.indices, id: \.self) { i in field(i, boxes[i], shown[i].offsetBy(dx: -bleed, dy: -bleed)) }
-            if let i = chosen, boxes.indices.contains(i) { ForEach(LayoutGrid.Edges.all, id: \.self) { handle(i, $0, boxes[i]) } }
+            ForEach(boxes.indices, id: \.self) { i in field(i, boxes[i], shown[i]) }
+            if hand, let i = chosen, boxes.indices.contains(i), let photo = photos.indices.contains(i) ? photos[i] : nil { rest(photo, boxes[i], shown[i]) }
+            if !hand, let i = chosen, boxes.indices.contains(i) { ForEach(LayoutGrid.Edges.all, id: \.self) { handle(i, $0, boxes[i]) } }
             if start != nil, let guide {
                 if let x = guide.x { Rectangle().fill(.orange).frame(width: 1, height: size.height*k).offset(x: min(wide - 1, x*k)).allowsHitTesting(false) }
                 if let y = guide.y { Rectangle().fill(.orange).frame(width: wide, height: 1).offset(y: min(size.height*k - 1, y*k)).allowsHitTesting(false) }
             }
-        }.frame(width: wide, height: size.height*k, alignment: .topLeading).coordinateSpace(name: "layout").overlay { Rectangle().strokeBorder(.gray.opacity(0.5)).allowsHitTesting(false) }.environment(\.colorScheme, .light)
+        }.frame(width: wide, height: size.height*k, alignment: .topLeading).clipped().background { PhotoGestures(move: gesture, escape: { if hand { hand = false; return true }; return false }) }.coordinateSpace(name: "layout").overlay { Rectangle().strokeBorder(.gray.opacity(0.5)).allowsHitTesting(false) }.environment(\.colorScheme, .light)
     }
     private func field(_ i: Int, _ box: CGRect, _ shown: CGRect) -> some View {
         let on = chosen == i, photo = photos.indices.contains(i) ? photos[i] : nil
@@ -321,14 +373,31 @@ struct LayoutEditor: View {
                 if hand, chosen == i, let photo {
                     if pulled == nil { pulled = photo }
                     guard let from = pulled else { return }
-                    adjust { $0.pull(from: from, by: v.translation, size: CGSize(width: shown.width*k, height: shown.height*k), image: design.aspect(photo.file) ?? shown.width/shown.height) }
+                    adjust(i) { $0.pull(from: from, by: v.translation, size: CGSize(width: shown.width*k, height: shown.height*k), image: design.aspect(photo.file) ?? shown.width/shown.height) }
                     return
                 }
                 chosen = i
                 if start == nil, hypot(v.translation.width, v.translation.height) < 3 { return }
                 change(i) { LayoutGrid.move($0, v.translation.width/k, v.translation.height/k, others: $1, page: size, margin: design.format.margin) }
             }.onEnded { _ in start = nil; guide = nil; pulled = nil })
-            .accessibilityElement().accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton).accessibilityLabel("Feld \(i + 1)").accessibilityAction { chosen = i }
+            .simultaneousGesture(TapGesture(count: 2).onEnded { if crops, photo != nil { hand.toggle() } })
+            // Dieselben Befehle für alle, die keine Gesten nutzen können oder wollen.
+            .contextMenu { if crops, let photo {
+                Button("Foto größer") { chosen = i; adjust(i) { $0.zoom *= 1.1 } }.disabled(photo.zoom >= 3)
+                Button("Foto kleiner") { chosen = i; adjust(i) { $0.zoom /= 1.1 } }.disabled(photo.zoom <= 1)
+                Button(hand && on ? "Ausschnitt fertig" : "Ausschnitt verschieben") { let next = !(hand && on); chosen = i; DispatchQueue.main.async { hand = next } }
+                Button("Ausschnitt zurücksetzen") { adjust(i) { $0.x = 0.5; $0.y = 0.5; $0.zoom = 1 } }.disabled(photo.x == 0.5 && photo.y == 0.5 && photo.zoom == 1)
+            } }
+            .accessibilityElement().accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton).accessibilityLabel("Feld \(i + 1)").accessibilityValue(photo.map { "Foto \(Int(($0.zoom*100).rounded())) Prozent" } ?? "leer").accessibilityAction { chosen = i }
+            .accessibilityAdjustableAction { way in if crops { adjust(i) { $0.zoom *= way == .increment ? 1.1 : 1/1.1 } } }
+    }
+    /// Der verborgene Teil des Fotos, blass rund um sein Feld, solange der Ausschnitt verschoben wird.
+    private func rest(_ photo: BookPhoto, _ box: CGRect, _ shown: CGRect) -> some View {
+        let part = photo.crop(image: design.aspect(photo.file) ?? shown.width/shown.height, slot: shown.width/shown.height), full = CGSize(width: shown.width*k/part.width, height: shown.height*k/part.height), hole = CGRect(x: part.minX*full.width, y: part.minY*full.height, width: shown.width*k, height: shown.height*k)
+        return CroppedPhoto(url: design.url(photo.file), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: full).id(photo.file).opacity(0.35)
+            .mask { Path { p in p.addRect(CGRect(origin: .zero, size: full)); p.addRect(hole) }.fill(style: FillStyle(eoFill: true)) }
+            .overlay(alignment: .topLeading) { Rectangle().strokeBorder(.orange, lineWidth: 3).frame(width: hole.width, height: hole.height).offset(x: hole.minX, y: hole.minY) }
+            .offset(x: shown.minX*k - hole.minX, y: shown.minY*k - hole.minY).allowsHitTesting(false).accessibilityHidden(true)
     }
     private func handle(_ i: Int, _ e: LayoutGrid.Edges, _ box: CGRect) -> some View {
         let x = (e.left ? box.minX : e.right ? box.maxX : box.midX)*k, y = (e.top ? box.minY : e.bottom ? box.maxY : box.midY)*k

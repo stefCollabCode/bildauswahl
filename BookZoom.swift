@@ -82,6 +82,8 @@ struct BookGrid: Equatable {
     var refresh: () -> Void = {}
     /// Tasten mit ⌘ auf den Seiten. true heißt: erledigt.
     var shortcut: (String) -> Bool = { _ in false }
+    /// Spreizen über dem Foto, dessen Ausschnitt gerade gewählt wird. true heißt: Das Foto wurde gezoomt, nicht die Seiten.
+    var crop: (Double, CGPoint) -> Bool = { _, _ in false }
     /// Alle Seiten in ihrer Reihenfolge und das Cover.
     var ids: () -> [UUID] = { [] }
     /// Sichtbarer Bereich im Koordinatensystem „book“.
@@ -272,9 +274,11 @@ struct BookGrid: Equatable {
             let p = area.convert(e.locationInWindow, from: nil)
             guard area.bounds.contains(p) else { return e }
             let at = CGPoint(x: zoom.visible.minX + p.x, y: zoom.visible.minY + (area.isFlipped ? p.y : area.bounds.height - p.y))
-            if e.type == .magnify { zoom.scale(1 + e.magnification, at: at); if e.phase == .ended || e.phase == .cancelled { zoom.commit() }; return nil }
+            if e.type == .magnify { if zoom.crop(1 + e.magnification, at) { return nil }; zoom.scale(1 + e.magnification, at: at); if e.phase == .ended || e.phase == .cancelled { zoom.commit() }; return nil }
             guard e.modifierFlags.contains(.command) else { zoom.release(); return e }
-            zoom.scale(exp(e.scrollingDeltaY*(e.hasPreciseScrollingDeltas ? 1 : 10)*0.005), at: at); return nil
+            let factor = exp(e.scrollingDeltaY*(e.hasPreciseScrollingDeltas ? 1 : 10)*0.005)
+            if !zoom.crop(factor, at) { zoom.scale(factor, at: at) }
+            return nil
         }
         /// Verschiebt die Seiten. (0, 0) ist ganz oben links.
         func go(to p: CGPoint) {

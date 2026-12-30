@@ -947,7 +947,7 @@ struct BookDesignView: View {
                 Color.clear.onAppear { slots.visible = area; zoom.visible = area }.onChange(of: area) { _, now in slots.visible = now; zoom.visible = now }
             } }
             .onAppear {
-                zoom.resize = resize; zoom.refresh = { turned += 1 }; zoom.ids = { design.book.pages.map(\.id) }; zoom.shortcut = { design.shortcut($0) }
+                zoom.resize = resize; zoom.refresh = { turned += 1 }; zoom.ids = { design.book.pages.map(\.id) }; zoom.shortcut = { design.shortcut($0) }; zoom.crop = { crop($0, at: $1) }
                 design.magnify = { magnify($0, live: $1) }; design.zoom = zoom
                 if design.opened { design.opened = false; zoom.fresh = true; zoom.first = design.page == design.book.pages.first?.id ? nil : design.page; DispatchQueue.main.async { zoom.fill() } }
                 else if let id = design.page, id != design.book.pages.first?.id { DispatchQueue.main.async { zoom.reveal(id) } } else { zoom.middle() }
@@ -998,6 +998,12 @@ struct BookDesignView: View {
                 if dragged != nil, let from = spot(value.startLocation, page), let to = slots.spot(at: value.location) { design.swap(from, to) }
                 dragged = nil; pulled = nil
             }
+    }
+    /// Ist „Ausschnitt“ eingeschaltet, zoomt Spreizen über dem markierten Foto nur dieses.
+    private func crop(_ factor: Double, at p: CGPoint) -> Bool {
+        guard design.framing, let photo = design.photo, let spot = design.marked, let r = slots.rects[spot], r.contains(p), r.width > 0, r.height > 0 else { return false }
+        design.adjust { $0.zoom(by: factor, at: CGPoint(x: (p.x - r.minX)/r.width, y: (p.y - r.minY)/r.height), image: design.aspect(photo.file) ?? r.width/r.height, slot: r.width/r.height) }
+        return true
     }
     /// Wo das markierte Foto zwischen allen Seiten liegt, und der untere Rand seiner Seite.
     private func chosen(_ grid: BookGrid) -> (box: CGRect, below: Double)? {
@@ -1154,7 +1160,7 @@ struct BookPanel: View {
     }
 }
 
-/// Zoom und Ausschnitt eines Fotos. Auf den Seiten, auf dem Cover und im Layoutfenster dieselbe Leiste.
+/// Zoom und Ausschnitt eines Fotos auf den Seiten und auf dem Cover. Im Layoutfenster geht das direkt am Foto, siehe `PhotoGestures`.
 struct CropBar: View {
     let photo: BookPhoto
     /// Ziehen am Foto verschiebt den Ausschnitt.
@@ -1163,7 +1169,7 @@ struct CropBar: View {
     var body: some View {
         HStack(spacing: 8) {
             Toggle(isOn: $hand) { Label("Ausschnitt", systemImage: "hand.draw").labelStyle(.titleAndIcon) }.toggleStyle(.button)
-                .help("Eingeschaltet verschiebst du beim Ziehen das Foto in seinem Feld")
+                .help("Eingeschaltet verschiebst du beim Ziehen das Foto in seinem Feld und zoomst es mit zwei Fingern")
             fine(-1, "minus", "Etwas kleiner").disabled(photo.zoom <= 1)
             Slider(value: Binding(get: { photo.zoom }, set: { z in zoom { $0.zoom = z } }), in: 1...3).frame(width: 110).accessibilityLabel("Foto vergrößern").help("Foto im Feld vergrößern")
             fine(1, "plus", "Etwas größer").disabled(photo.zoom >= 3)
