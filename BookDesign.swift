@@ -36,6 +36,8 @@ import SwiftUI
     var opened = false
     /// Gibt die Tasten nach dem Schreiben an das Buch zurück.
     var leaveField: () -> Void = {}
+    /// Öffnet das Fenster zum Löschen der nicht platzierten Fotos.
+    var askCleanup: () -> Void = {}
     /// Der nächste Klick auf ein Bild tauscht es mit diesem.
     @Published var swapping: Spot?
     @Published var error: String?

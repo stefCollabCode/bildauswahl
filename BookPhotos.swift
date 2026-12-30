@@ -55,7 +55,13 @@ struct BookPhotos: View {
                 }.pickerStyle(.segmented).labelsHidden()
                 // Die Zahlen stehen darunter: Im Umschalter wären sie breiter als die Spalte.
                 if !design.picks.isEmpty { Text("\(design.picks.count) \(design.picks.count == 1 ? "Foto" : "Fotos"), \(rest.isEmpty ? "alle platziert" : "\(rest.count.formatted()) nicht platziert")").font(.callout).monospacedDigit() }
-                if open, !rest.isEmpty, !design.book.pages.isEmpty { Button("Alle einsetzen") { design.placeAll() }.help("Füllt leere Felder und hängt neue Seiten an") }
+                if open, !rest.isEmpty, !design.book.pages.isEmpty {
+                    HStack {
+                        Button("Alle einsetzen") { design.placeAll() }.help("Füllt leere Felder und hängt neue Seiten an")
+                        Spacer(minLength: 6)
+                        Button { design.askCleanup() } label: { Label("Löschen …", systemImage: "trash") }.help("Zeigt die nicht platzierten Fotos und legt sie auf Wunsch in den Papierkorb")
+                    }
+                }
                 if !names.isEmpty { Text("Zieh ein Foto auf ein Feld. Hat es schon einen Platz, tauschen die beiden. So steht jedes Foto nur einmal im Buch.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }.padding(.horizontal, 14).padding(.vertical, 10)
             if names.isEmpty {

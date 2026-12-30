@@ -497,6 +497,7 @@ struct Workspace: View {
         design.openTour=openTour
         design.askNote={ noting=$0 }
         design.leaveField={ refocus() }
+        design.askCleanup={ askBookCleanup() }
         design.open(id) { edits[$0] }
         refocus()
     }
@@ -587,14 +588,26 @@ struct Workspace: View {
         if let (id,book)=open, (try? shelf.read(id)) != book { library.error="Das offene Fotobuch ließ sich nicht speichern. Deshalb wird nichts gelöscht."; return }
         do { cleanup=try FolderCleanup.find(URL(fileURLWithPath:path,isDirectory:true),shelf:shelf,edits:edits) } catch { library.error=error.localizedDescription }
     }
+    /// Dasselbe für die nicht platzierten Fotos des offenen Buchs. Es bleibt dabei offen.
+    func askBookCleanup() {
+        guard let id=design.id, !design.loading else { return }
+        guard !exporter.running, !reviews.running else { library.error="Warte bitte, bis Export oder Bewertung fertig ist."; return }
+        design.flush()
+        guard (try? shelf.read(id)) == design.book else { library.error="Das offene Fotobuch ließ sich nicht speichern. Deshalb wird nichts gelöscht."; return }
+        do { cleanup=try FolderCleanup.find(book:id,shelf:shelf,edits:edits) } catch { library.error=error.localizedDescription }
+    }
     func runCleanup(_ plan:FolderCleanup,_ chosen:Set<URL>) {
         cleanup=nil
+        // Neu öffnen, damit „Rückgängig“ keine gelöschten Fotos zurückbringt.
+        let book=design.id
+        design.close()
+        defer { if let book { openBook(book) } }
         do {
-            let result=try FolderCleanup.run(chosen,in:plan.folder,shelf:shelf,edits:edits)
+            let result=try FolderCleanup.run(plan,chosen,shelf:shelf)
             if result.gone>0 { notice=result.gone == 1 ? "1 Foto liegt jetzt im Papierkorb" : "\(result.gone) Fotos liegen jetzt im Papierkorb" }
             if let reason=result.failed { library.error="Nicht alle Fotos konnten in den Papierkorb gelegt werden.\n\n"+reason }
         } catch { library.error=error.localizedDescription }
-        if library.folder?.standardizedFileURL.path == plan.folder.standardizedFileURL.path { openFolder(plan.folder) }
+        if let folder=library.folder, plan.folders.contains(where:{ $0.path == folder.standardizedFileURL.path }) { openFolder(folder) }
     }
     private func relocateFolder(_ path:String,_ work:(URL) throws -> URL) -> String? {
         guard !exporter.running, !reviews.running else { return "Warte bitte, bis Export oder Bewertung fertig ist." }
