@@ -994,16 +994,26 @@ struct BookDesignView: View {
     private func spot(_ p: CGPoint, _ page: UUID) -> BookDesign.Spot? {
         slots.rects.filter { $0.key.page == page && $0.key.slot < design.book.slots(page) && $0.value.contains(p) }.map(\.key).max { $0.slot < $1.slot }
     }
-    private var status: some View {
+    private func facts(_ room: Int) -> some View {
         HStack(spacing: 14) {
             Text(design.book.pages.count == 1 ? "1 Seite" : "\(design.book.pages.count) Seiten")
-            if let hint = design.pageHint { Label(hint, systemImage: "info.circle").foregroundStyle(.secondary) }
-            if design.book.empty > 0 { Text(design.book.empty == 1 ? "1 leeres Feld" : "\(design.book.empty) leere Felder").foregroundStyle(.secondary) }
+            if let hint = design.pageHint { if room > 0 { Label(hint, systemImage: "info.circle").foregroundStyle(.secondary) } else { Image(systemName: "info.circle").foregroundStyle(.secondary).help(hint).accessibilityLabel(hint) } }
+            if room > 1, design.book.empty > 0 { Text(design.book.empty == 1 ? "1 leeres Feld" : "\(design.book.empty) leere Felder").foregroundStyle(.secondary) }
             let rest = design.unplaced.count
             if rest > 0 { Button(rest == 1 ? "1 Foto nicht platziert" : "\(rest) Fotos nicht platziert") { tab = .photos; onlyOpen = true }.buttonStyle(.link).help("Rechts unter „Fotos“ zeigen") }
-            Spacer()
-            Text(design.format.name).foregroundStyle(.secondary)
-        }.font(.callout).lineLimit(1).padding(.horizontal, 14).padding(.vertical, 7).background(.bar)
+            Spacer(minLength: 0)
+            if room > 2 { Text(design.format.name).foregroundStyle(.secondary) }
+        }.lineLimit(1)
+    }
+    private var status: some View {
+        HStack(spacing: 14) {
+            // Immer an derselben Stelle zu sehen, egal was rechts gerade gezeigt wird.
+            Button { design.addPage() } label: { Label("Doppelseite hinzufügen", systemImage: "plus").font(.body.weight(.medium)) }
+                .buttonStyle(.borderedProminent).controlSize(.large).fixedSize().layoutPriority(1)
+                .help(design.current == nil ? "Zwei leere Seiten am Ende einfügen" : "Zwei leere Seiten hinter der gewählten Doppelseite einfügen")
+            // Wird es eng, fällt zuerst das Format weg, dann die leeren Felder, zuletzt bleibt vom Hinweis das Zeichen.
+            ViewThatFits(in: .horizontal) { facts(3); facts(2); facts(1); facts(0) }
+        }.font(.callout).padding(.horizontal, 14).padding(.vertical, 7).background(.bar)
     }
 }
 
@@ -1039,7 +1049,6 @@ struct BookPanel: View {
                         PanelHead("Seite \(i + 1)"); Spacer()
                         Button { design.movePage(-1) } label: { Image(systemName: "arrow.left") }.disabled(i == 0).help("Seite nach vorn").accessibilityLabel("Seite nach vorn")
                         Button { design.movePage(1) } label: { Image(systemName: "arrow.right") }.disabled(i == design.book.pages.count - 1).help("Seite nach hinten").accessibilityLabel("Seite nach hinten")
-                        Button { design.addPage() } label: { Image(systemName: "plus") }.help("Neue Doppelseite dahinter").accessibilityLabel("Neue Doppelseite dahinter")
                         Button { design.deletePage() } label: { Image(systemName: "trash") }.help("Seite entfernen. Ihre Fotos bleiben im Fotobuch.").accessibilityLabel("Seite entfernen")
                     }
                     if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else {
