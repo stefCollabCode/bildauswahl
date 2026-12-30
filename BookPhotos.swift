@@ -49,10 +49,20 @@ struct BookPhotos: View {
     @AppStorage("bookPhotosOpen") private var open = false
     /// Ein angeklicktes Foto ohne Platz im Buch.
     @State private var picked: String?
+    /// Höhe des Bereichs mit dem großen Foto.
+    @State private var tall = 345.0
     private let cell = CGSize(width: 116, height: 84)
     var body: some View {
-        let homes = design.homes, rest = design.picks.filter { homes[$0] == nil }, names = open ? rest : design.picks
+        let homes = design.homes, rest = design.picks.filter { homes[$0] == nil }, names = open ? rest : design.picks, file = shown(homes)
+        GeometryReader { geo in
         VStack(alignment: .leading, spacing: 0) {
+            // Derselbe Bereich wie unter „Layout“. In niedrigen Fenstern rollt er, damit die Fotos darunter Platz behalten.
+            if let file {
+                ScrollView {
+                    PhotoDetails(design: design, file: file).id(file).padding(14).onGeometryChange(for: Double.self) { $0.size.height } action: { tall = $0 }
+                }.scrollBounceBehavior(.basedOnSize).frame(height: min(tall, geo.size.height*0.62))
+                Divider()
+            }
             VStack(alignment: .leading, spacing: 8) {
                 Picker("Zeigen", selection: $open) {
                     Text("Alle").tag(false); Text("Nicht platziert").tag(true)
@@ -73,21 +83,18 @@ struct BookPhotos: View {
                                        description: Text(design.picks.isEmpty ? "Fotos fügst du mit der rechten Maustaste über „Zu Fotobuch hinzufügen“ ein." : "Unter „Alle“ findest du sie weiterhin."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
+                ScrollViewReader { reader in ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell.width), spacing: 10), count: 2), spacing: 10) {
-                        ForEach(names, id: \.self) { photo($0, homes[$0], $0 == shown(homes)) }
+                        ForEach(names, id: \.self) { photo($0, homes[$0], $0 == file) }
                     }.padding(.horizontal, 14).padding(.bottom, 14)
                 }
+                // Der Bereich oben nimmt Platz weg, das angeklickte Foto soll trotzdem zu sehen bleiben.
+                .onChange(of: file) { _, now in if let now { Task { reader.scrollTo(now) } } } }
             }
-            // Dieselben Angaben wie unter „Layout“.
-            if let file = shown(homes) {
-                Divider()
-                VStack(alignment: .leading, spacing: 10) { PhotoDetails(design: design, file: file, inside: homes[file].map { $0.number > 0 } ?? false) }.id(file)
-                    .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }.frame(maxHeight: .infinity, alignment: .top).onChange(of: design.marked) { _, _ in picked = nil }
+        }.frame(maxHeight: .infinity, alignment: .top)
+        }.onChange(of: design.marked) { _, _ in picked = nil }
     }
-    /// Zu welchem Foto die Angaben unten stehen: das angeklickte ohne Platz, sonst das markierte im Buch.
+    /// Welches Foto oben groß steht: das angeklickte ohne Platz, sonst das markierte im Buch.
     private func shown(_ homes: [String: BookDesign.Home]) -> String? { picked.flatMap { homes[$0] == nil && design.picks.contains($0) ? $0 : nil } ?? design.photo?.file }
     private func photo(_ name: String, _ home: BookDesign.Home?, _ on: Bool) -> some View {
         let ratio = design.aspect(name) ?? 1.5
@@ -103,7 +110,7 @@ struct BookPhotos: View {
             .onTapGesture { if let home { picked = nil; design.show(home.spot) } else if let spot = design.gap { picked = nil; design.bring(name, to: spot) } else { picked = name } }
             .simultaneousGesture(TapGesture(count: 2).onEnded { if let home { design.inspect(home.spot) } })
             .gesture(drag(name))
-            .help(design.url(name).lastPathComponent + "\n" + (home != nil ? "Klicken zeigt die Seite, Doppelklick die Eigenschaften, Ziehen tauscht" : design.gap == nil ? "Klicken zeigt die Eigenschaften, Ziehen setzt es in ein Feld" : "Klicken setzt das Foto in das markierte leere Feld"))
+            .help(design.url(name).lastPathComponent + "\n" + (home != nil ? "Klicken zeigt das Foto und seine Seite, Doppelklick öffnet „Layout“, Ziehen tauscht" : design.gap == nil ? "Klicken zeigt das Foto oben groß, Ziehen setzt es in ein Feld" : "Klicken setzt das Foto in das markierte leere Feld"))
             .accessibilityElement().accessibilityAddTraits(.isButton)
             .accessibilityLabel(design.url(name).lastPathComponent + (home.map { ", " + $0.title } ?? ", nicht platziert"))
             .contextMenu {

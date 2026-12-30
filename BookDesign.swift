@@ -945,7 +945,6 @@ struct TemplateIcon: View {
 struct BookPanel: View {
     @ObservedObject var design: BookDesign
     @ObservedObject private var places = PlaceNames.shared
-    @State private var start: BookPhoto?
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -997,21 +996,11 @@ struct BookPanel: View {
     }
     @ViewBuilder private func crop(_ photo: BookPhoto, _ slot: Int) -> some View {
         if let frame = design.frame {
-            let ratio = frame.width/frame.height
-            let size = ratio > 1.1 ? CGSize(width: 240, height: 240/ratio) : CGSize(width: 218*ratio, height: 218)
-            let part = photo.crop(image: design.aspect(photo.file) ?? ratio, slot: ratio)
-            PhotoDetails(design: design, file: photo.file, inside: design.page != BookCover.id)
+            let ratio = frame.width/frame.height, part = photo.crop(image: design.aspect(photo.file) ?? ratio, slot: ratio)
+            PhotoDetails(design: design, file: photo.file).id(photo.file)
             Divider()
             Text("Ausschnitt").font(.headline)
-            CroppedPhoto(url: design.url(photo.file), crop: part, size: size).id(photo.file).contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 1).onChanged { value in
-                    let from = start ?? photo; if start == nil { start = photo }
-                    // Der verborgene Rest des Bildes in Punkten bestimmt, wie weit eine Mausbewegung reicht.
-                    let restX = size.width/part.width - size.width, restY = size.height/part.height - size.height
-                    design.adjust { p in if restX > 0.5 { p.x = from.x - value.translation.width/restX }; if restY > 0.5 { p.y = from.y - value.translation.height/restY } }
-                }.onEnded { _ in start = nil })
-                .frame(maxWidth: .infinity).help("Mit der Maus ziehen, um den Ausschnitt zu verschieben")
-            Text(part.width > 0.995 && part.height > 0.995 ? "Das ganze Foto ist zu sehen." : "Ziehe das Foto, um den Ausschnitt zu verschieben.").font(.caption).foregroundStyle(.secondary)
+            Text(part.width > 0.995 && part.height > 0.995 ? "Das ganze Foto ist zu sehen." : "Ziehe das Foto oben, um den Ausschnitt zu verschieben.").font(.caption).foregroundStyle(.secondary)
             HStack {
                 Image(systemName: "minus.magnifyingglass").accessibilityHidden(true)
                 Slider(value: Binding(get: { photo.zoom }, set: { z in design.adjust { $0.zoom = z } }), in: 1...3).accessibilityLabel("Foto vergrößern")
@@ -1028,25 +1017,29 @@ struct BookPanel: View {
     }
 }
 
-/// Die Eigenschaften des markierten Fotos: Name, Aufnahme, Ort und Bildunterschrift.
+/// Das angeklickte Foto groß, darunter Name, Aufnahme und Ort. Steht in „Layout“ und „Fotos“ ganz oben und sieht dort gleich aus.
 struct PhotoDetails: View {
     @ObservedObject var design: BookDesign
     let file: String
-    /// Auf dem Cover gibt es keine Ortsnamen.
-    let inside: Bool
+    @State private var start: BookPhoto?
     @ObservedObject private var places = PlaceNames.shared
     @State private var date: Date?
     @State private var ready = false
     var body: some View {
         let url = design.url(file), shown = design.book.labels(file), place = PhotoNotes.shared[url]?.place ?? places.places[url]
+        // Steht es im Buch, dann mit seinem Ausschnitt.
+        let photo = design.photo.flatMap { $0.file == file ? $0 : nil }, frame = photo == nil ? nil : design.frame
+        VStack(alignment: .leading, spacing: 10) {
         Text("Foto").font(.headline)
+        picture(url, photo, frame)
         VStack(alignment: .leading, spacing: 4) {
             Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle).help(url.path)
             if ready { Label(date?.formatted(.dateTime.day().month(.wide).year().hour().minute().locale(Locale(identifier: "de_DE"))) ?? "Kein Aufnahmedatum", systemImage: "calendar") }
             if let place { Label(place.text(country: true), systemImage: "mappin") } else if places.knows(url) { Label("Kein Ort bekannt", systemImage: "mappin.slash") }
         }.font(.callout).foregroundStyle(.secondary)
             .task(id: "\(file)|\(design.renewed)") { let found = await Task.detached { captureDate(url) }.value; if !Task.isCancelled { date = found; ready = true } }
-        if inside {
+        // Auf dem Cover gibt es keine Ortsnamen.
+        if photo != nil, design.page != BookCover.id {
             Toggle("Ortsbeschriftung zeigen", isOn: Binding(get: { shown }, set: { design.setCaption(file, $0) })).help("Den Ortsnamen zu diesem Foto schreiben. Dafür gehen seine Koordinaten an Apple.")
             if let land = design.land(file) {
                 Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(file) }, set: { design.setCountry(file, $0) })).help("Im Buch steht dann „\(land.text(country: true))“")
@@ -1054,6 +1047,22 @@ struct PhotoDetails: View {
             if design.sharesCaption(file) { Text("Alle Fotos dieser Seite sind am selben Ort. Der Name steht deshalb nur einmal da und wird für die ganze Seite ausgeschaltet.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }
         Button("Ort und Datum festlegen …") { design.note(file) }.controlSize(.small)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    static let room = CGSize(width: 240, height: 190)
+    private func picture(_ url: URL, _ photo: BookPhoto?, _ frame: CGRect?) -> some View {
+        let own = design.aspect(file) ?? 1.5, ratio = frame.map { $0.width/$0.height } ?? own
+        let size = ratio > Self.room.width/Self.room.height ? CGSize(width: Self.room.width, height: Self.room.width/ratio) : CGSize(width: Self.room.height*ratio, height: Self.room.height)
+        let part = photo?.crop(image: own, slot: ratio) ?? CGRect(x: 0, y: 0, width: 1, height: 1), whole = part.width > 0.995 && part.height > 0.995
+        return CroppedPhoto(url: url, crop: part, size: size).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 1).onChanged { value in
+                guard let photo else { return }
+                let from = start ?? photo; if start == nil { start = photo }
+                // Der verborgene Rest des Bildes in Punkten bestimmt, wie weit eine Mausbewegung reicht.
+                let restX = size.width/part.width - size.width, restY = size.height/part.height - size.height
+                design.adjust { p in if restX > 0.5 { p.x = from.x - value.translation.width/restX }; if restY > 0.5 { p.y = from.y - value.translation.height/restY } }
+            }.onEnded { _ in start = nil })
+            .frame(maxWidth: .infinity).frame(height: Self.room.height).help(whole ? url.lastPathComponent : "Mit der Maus ziehen, um den Ausschnitt zu verschieben")
     }
 }
 
