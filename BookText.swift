@@ -16,7 +16,7 @@ struct BookText: Codable, Equatable, Identifiable, Sendable {
         var title: String { self == .none ? "Ohne" : self == .shadow ? "Schatten" : "Feld" }
     }
     static let sizes: [Double] = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 60, 72, 96]
-    static let inks: [(Int, String)] = [(0x262626, "Schwarz"), (0x404040, "Anthrazit"), (0x77777C, "Grau"), (0xFFFFFF, "Weiß"), (0x9C4A33, "Rostrot"), (0x3F5E4B, "Waldgrün"), (0x27435E, "Nachtblau"), (0xB98A2F, "Ocker")]
+    static let inks = Palette.colors
     /// So weit bleiben Texte vom geschnittenen Rand weg.
     static let margin = 4.0, narrow = 15.0
 
@@ -128,8 +128,8 @@ struct BookLettering: Codable, Equatable, Sendable {
     /// Farbe unter den Fotos, nil ist Anthrazit. Im Foto bleibt die Schrift weiß mit Schatten, sonst wäre sie oft nicht zu lesen.
     var ink: Int?
     static let plain = 0x404040
-    /// Dieselben Farben wie bei den freien Texten. Weiß fehlt, weil es auf der weißen Seite nicht zu sehen wäre.
-    static let inks = BookText.inks.filter { $0.0 != 0xFFFFFF }
+    /// Dieselben Farben wie überall. Ohne Wahl ist die Schrift Anthrazit, auf dunklen Seiten fast weiß.
+    static let inks = Palette.colors
     /// Wie weit hohe und tiefe Buchstaben dieser Schrift über und unter die Zeile reichen, in Punkt.
     private static func reach(_ font: NSFont) -> (up: Double, down: Double) {
         let box = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(NSAttributedString(string: "ÅÄgjy", attributes: [.font: font])), .useGlyphPathBounds)
@@ -305,7 +305,7 @@ struct BookTexts: View {
     }
     @ViewBuilder private var captions: some View {
         let now = design.book.lettering ?? BookLettering(), own = design.book.own?.count ?? 0
-        Text("Bildunterschriften").font(.headline)
+        Text("Ortsbeschriftung").font(.headline)
         HStack {
             Button("Alle ein") { design.setCaptions(true) }.disabled(design.book.captions && own == 0).help("Bei allen Fotos den Ortsnamen zeigen. Dafür gehen die Koordinaten der Fotos an Apple.")
             Button("Alle aus") { design.setCaptions(false) }.disabled(!design.book.labelled).help("Bei keinem Foto den Ortsnamen zeigen")
@@ -313,38 +313,12 @@ struct BookTexts: View {
         if own > 0 { Text((own == 1 ? "Bei 1 Foto hast du es" : "Bei \(own) Fotos hast du es") + " einzeln anders eingestellt. „Alle ein“ und „Alle aus“ heben das auf.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         if design.book.labelled {
             FontChooser(family: now.family, face: now.face) { family, face in design.setLettering { $0.family = family; if let face { $0.face = face } } }
-            Picker("Schriftgröße", selection: Binding(get: { now.points }, set: { v in design.setLettering { $0.points = v } })) {
-                ForEach(Set(BookLettering.sizes + [now.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) }
-            }.pickerStyle(.menu)
-            InkRow(inks: BookLettering.inks, chosen: now.ink ?? BookLettering.plain) { v in design.setLettering { $0.ink = v == BookLettering.plain ? nil : v } }
-            if design.book.lettering != nil { Button("Zurücksetzen") { design.setLettering { $0 = BookLettering() } }.controlSize(.small).help("Wieder „Modern“ in 10 pt und Anthrazit") }
+            SizeRow(sizes: BookLettering.sizes, points: now.points) { v in design.setLettering { $0.points = v } }
+            ColorRows(title: "Textfarbe", chosen: now.ink, plain: BookLettering.plain, reset: { design.setLettering { $0.ink = nil } }) { v, live in design.setLettering(live ? "ink" : nil) { $0.ink = v } }
+            if design.book.lettering != nil { Button("Zurücksetzen") { design.setLettering { $0 = BookLettering() } }.controlSize(.small).help("Wieder „Modern“ in 10 pt mit automatischer Farbe") }
             Text("Die Schrift gilt für alle Ortsnamen in diesem Buch. Ein- und ausschalten kannst du sie auch einzeln: Doppelklick auf das Foto. Bei randlosen Fotos steht der Name im Foto und bleibt weiß, damit er lesbar ist.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
-            Text("Unter den Fotos steht dann, wo sie aufgenommen wurden. Für ein einzelnes Foto: Doppelklick darauf und „Bildunterschrift zeigen“ wählen.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
-/// Farben zum Anklicken, bei Bildunterschriften und freien Texten gleich.
-struct InkRow: View {
-    let inks: [(Int, String)], chosen: Int?
-    /// Zurück zur automatischen Farbe, wo es eine gibt.
-    var reset: (() -> Void)?
-    let choose: (Int) -> Void
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack { Text("Textfarbe"); Spacer(); Text(inks.first { $0.0 == chosen }?.1 ?? (chosen == nil ? "Automatisch" : "")).foregroundStyle(.secondary)
-                if let reset, chosen != nil { Button("Automatisch", action: reset).controlSize(.small).help("Die App wählt eine gut lesbare Farbe") }
-            }
-            HStack(spacing: 6) {
-                ForEach(inks, id: \.0) { value, name in
-                    Button { choose(value) } label: {
-                        Circle().fill(Color(cgColor: BookText.color(value))).frame(width: 20, height: 20)
-                            .overlay { Circle().strokeBorder(.gray.opacity(0.5), lineWidth: 1) }
-                            .padding(2).overlay { if chosen == value { Circle().strokeBorder(Color.accentColor, lineWidth: 2) } }
-                    }.buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(chosen == value ? .isSelected : [])
-                }
-            }.padding(.leading, -2)
+            Text("Unter den Fotos steht dann, wo sie aufgenommen wurden. Für ein einzelnes Foto: Doppelklick darauf und „Ortsbeschriftung zeigen“ wählen.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -370,7 +344,7 @@ struct TextPanel: View {
             .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Color.accentColor : .gray.opacity(0.4), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
             .overlay(alignment: .topLeading) { if text.text.isEmpty { Text("Hier oder auf der Seite schreiben").foregroundStyle(.secondary).padding(.leading, 6).padding(.top, 6).allowsHitTesting(false) } }
         TextStyleRow(styles: design.styles, text: text, choose: { style in set { style.assign(to: &$0) } }, ask: ask)
-        TextLook(style: Binding(get: { TextStyle(name: "", from: text) }, set: { style in set { style.apply(to: &$0) } }))
+        TextLook(style: Binding(get: { TextStyle(name: "", from: text) }, set: { style in set(style.ink == text.ink ? nil : "ink") { style.apply(to: &$0) } }))
         HStack {
             Text("Mittig"); Spacer()
             Button("Waagerecht") { center(true) }; Button("Senkrecht") { center(false) }

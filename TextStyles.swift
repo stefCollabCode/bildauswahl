@@ -86,20 +86,20 @@ struct TextStyleRow: View {
     let text: BookText
     let choose: (TextStyle) -> Void, ask: (TextStyleTask) -> Void
     var body: some View {
-        let now = styles.current(text), title = now.map { $0.style.name + ($0.changed ? " (geändert)" : "") } ?? "Ohne Stil"
-        HStack {
-            Text("Textstil"); Spacer()
-            Menu(title) {
-                Toggle("Ohne Stil", isOn: Binding(get: { now == nil }, set: { _ in choose(.none) }))
-                ForEach(styles.list) { s in Toggle(s.name, isOn: Binding(get: { s.id == now?.style.id && now?.changed == false }, set: { _ in choose(s) })) }
-                Divider()
-                Button("Als Stil sichern …") { ask(.save(text, name: "")) }
-                if now == nil || now?.changed == true, !styles.list.isEmpty {
-                    Menu("Stil ersetzen") { ForEach(styles.list) { s in Button("„\(s.name)“ …") { ask(.save(text, name: s.name)) } } }
-                }
-                Button("Stile verwalten …") { ask(.manage) }
-            }.fixedSize().accessibilityLabel("Textstil: " + title).help(now?.changed == true ? "Der Text sieht anders aus als sein Stil. Wähle den Stil noch einmal, um ihn anzugleichen." : "Aussehen aus einem gesicherten Stil übernehmen")
+        let now = styles.current(text), changed = now?.changed == true
+        PanelRow("Textstil") {
+            PopUp(name: "Textstil", entries: entries(now, changed))
+                .help(changed ? "Der Text sieht anders aus als sein Stil. Wähle den Stil noch einmal, um ihn anzugleichen." : "Aussehen aus einem gesicherten Stil übernehmen")
         }
+    }
+    private func entries(_ now: (style: TextStyle, changed: Bool)?, _ changed: Bool) -> [PopUp.Entry] {
+        var list = [PopUp.Entry]()
+        if let now, changed { list += [.init(title: now.style.name + " (geändert)", on: true), .line] }
+        list.append(.init(title: "Ohne Stil", on: now == nil) { choose(.none) })
+        list += styles.list.map { s in .init(title: s.name, on: s.id == now?.style.id && !changed) { choose(s) } }
+        list += [.line, .init(title: "Als Stil sichern …") { ask(.save(text, name: "")) }]
+        if now == nil || changed, !styles.list.isEmpty { list.append(.init(title: "Stil ersetzen", children: styles.list.map { s in .init(title: "„\(s.name)“ …") { ask(.save(text, name: s.name)) } })) }
+        return list + [.init(title: "Stile verwalten …") { ask(.manage) }]
     }
 }
 
@@ -122,14 +122,11 @@ struct TextLook: View {
     @Binding var style: TextStyle
     var body: some View {
         FontChooser(family: style.family, face: style.face) { family, face in var next = style; next.family = family; if let face { next.face = face }; style = next }
-        HStack {
-            Picker("Schriftgröße", selection: $style.points) { ForEach(Set(BookText.sizes + [style.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) } }.pickerStyle(.menu)
-            Toggle(isOn: $style.bold) { Image(systemName: "bold") }.help("Fett").accessibilityLabel("Fett")
-            Toggle(isOn: $style.italic) { Image(systemName: "italic") }.help("Kursiv, falls die Schrift das hat").accessibilityLabel("Kursiv")
-        }.toggleStyle(.button)
-        Picker("Ausrichtung", selection: $style.align) { ForEach(BookText.Align.allCases, id: \.self) { Image(systemName: $0.icon).accessibilityLabel($0.title).tag($0) } }.pickerStyle(.segmented)
-        InkRow(inks: BookText.inks, chosen: style.ink) { style.ink = $0 }
-        Picker("Hintergrund", selection: $style.back) { ForEach(BookText.Back.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.menu)
+        SizeRow(sizes: BookText.sizes, points: style.points) { style.points = $0 }
+        TraitRow(bold: $style.bold, italic: $style.italic)
+        AlignRow(align: style.align) { style.align = $0 }
+        PanelRow("Hintergrund") { PanelMenu(options: BookText.Back.allCases.map { ($0, $0.title) }, chosen: style.back, name: "Hintergrund") { style.back = $0 } }
+        ColorRows(title: "Textfarbe", chosen: style.ink) { v, _ in style.ink = v }
     }
 }
 

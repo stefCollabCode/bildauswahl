@@ -70,7 +70,6 @@ struct BookCover: Codable, Equatable, Sendable {
         case top, middle, bottom
         var title: String { self == .top ? "Oben" : self == .middle ? "Mitte" : "Unten" }
     }
-    static let colors: [(Int, String)] = [(0xFFFFFF, "Weiß"), (0xF4EEE2, "Creme"), (0xD9CBB3, "Sand"), (0xB9C4C9, "Hellgrau"), (0x9C4A33, "Rostrot"), (0x3F5E4B, "Waldgrün"), (0x27435E, "Nachtblau"), (0x2B2B2D, "Anthrazit")]
 
     var style = Style.front
     var photos: [BookPhoto?] = [nil, nil]
@@ -310,9 +309,8 @@ struct FontChooser: View {
     private var title: String { family ?? face.title }
     private var missing: Bool { family.map { BookCover.font($0, 12, .regular) == nil } ?? false }
     var body: some View {
-        HStack {
-            Text("Schriftart"); Spacer()
-            Button { open = true } label: { HStack(spacing: 5) { Text(title).lineLimit(1); Image(systemName: "chevron.up.chevron.down").font(.caption2) } }
+        PanelRow("Schriftart") {
+            Button { open = true } label: { PanelMenuLabel(title: title) }
                 .accessibilityLabel("Schriftart: " + title)
                 .popover(isPresented: $open, arrowEdge: .leading) {
                     ScrollView {
@@ -380,46 +378,25 @@ struct CoverPanel: View {
         Divider()
         CoverWords(title: "Titel", text: bind(\.title, "title"), leave: design.leaveField)
         // Bücher aus älteren Versionen können krumme Größen haben, die bleiben wählbar.
-        HStack {
-            Picker("Schriftgröße", selection: bind(\.points, "points")) {
-                ForEach(Set(BookCover.sizes + [cover.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) }
-            }.pickerStyle(.menu)
-            traits("Titel", cover.bold ?? true, cover.italic ?? false, { on in design.setCover { $0.bold = on ? nil : false } }, { on in design.setCover { $0.italic = on ? true : nil } })
-        }
+        SizeRow(sizes: BookCover.sizes, points: cover.points) { v in design.setCover { $0.points = v } }
+        TraitRow(bold: Binding(get: { cover.bold ?? true }, set: { on in design.setCover { $0.bold = on ? nil : false } }), italic: Binding(get: { cover.italic ?? false }, set: { on in design.setCover { $0.italic = on ? true : nil } }), name: "Titel")
         CoverWords(title: "Untertitel", text: bind(\.subtitle, "subtitle"), leave: design.leaveField)
-        HStack {
-            Picker("Schriftgröße", selection: bind(\.subPoints, "subPoints")) {
-                Text("Auto").tag(Double?.none)
-                ForEach(Set(BookCover.subSizes + (cover.subPoints.map { [$0] } ?? [])).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag(Double?.some($0)) }
-            }.pickerStyle(.menu).help("Auto: passend zur Größe des Titels, jetzt \(Int(cover.autoSubPoints.rounded())) pt")
-            traits("Untertitel", cover.subBold ?? false, cover.subItalic ?? false, { on in design.setCover { $0.subBold = on ? true : nil } }, { on in design.setCover { $0.subItalic = on ? true : nil } })
+        PanelRow("Schriftgröße") {
+            PanelMenu(options: [(Double?.none, "Automatisch")] + Set(BookCover.subSizes + (cover.subPoints.map { [$0] } ?? [])).sorted().map { (Double?.some($0), "\(Int($0.rounded())) pt") }, chosen: cover.subPoints, name: "Schriftgröße") { v in design.setCover { $0.subPoints = v } }
+                .help("Automatisch: passend zur Größe des Titels, jetzt \(Int(cover.autoSubPoints.rounded())) pt")
         }
+        TraitRow(bold: Binding(get: { cover.subBold ?? false }, set: { on in design.setCover { $0.subBold = on ? true : nil } }), italic: Binding(get: { cover.subItalic ?? false }, set: { on in design.setCover { $0.subItalic = on ? true : nil } }), name: "Untertitel")
         Divider()
         Toggle("Titel auf den Buchrücken", isOn: bind(\.spine, "spine"))
         FontChooser(family: cover.family, face: cover.face) { family, face in design.setCover { $0.family = family; if let face { $0.face = face } } }
-        Picker("Ausrichtung", selection: Binding(get: { cover.align ?? .center }, set: { v in design.setCover { $0.align = v == .center ? nil : v } })) {
-            ForEach(BookText.Align.allCases, id: \.self) { Image(systemName: $0.icon).accessibilityLabel($0.title).tag($0) }
-        }.pickerStyle(.segmented)
-        InkRow(inks: BookText.inks, chosen: cover.ink, reset: { design.setCover { $0.ink = nil } }) { v in design.setCover { $0.ink = v } }
+        AlignRow(align: cover.align ?? .center) { v in design.setCover { $0.align = v == .center ? nil : v } }
+        if cover.style.over { PanelRow("Lage") { Segments(name: "Lage", options: BookCover.Place.allCases.map { ($0, $0.title, nil) }, chosen: cover.place) { v in design.setCover { $0.place = v } } } }
+        ColorRows(title: "Textfarbe", chosen: cover.ink, plain: cover.style.over || BookPaper.dark(cover.color) ? 0xFFFFFF : 0x262626, reset: { design.setCover { $0.ink = nil } }) { v, live in design.setCover(live ? "ink" : nil) { $0.ink = v } }
         if cover.pale { Label("Diese Textfarbe ist auf dem Hintergrund kaum zu sehen.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-        if cover.style.over { Picker("Lage", selection: bind(\.place, "place")) { ForEach(BookCover.Place.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.segmented) }
         if cover.style != .wrap {
-            Text("Hintergrundfarbe")
-            HStack(spacing: 7) {
-                ForEach(BookCover.colors, id: \.0) { value, name in
-                    Button { design.setCover { $0.color = value } } label: {
-                        Circle().fill(Color(cgColor: BookCover(color: value).cgColor)).frame(width: 22, height: 22).overlay { Circle().strokeBorder(cover.color == value ? Color.accentColor : .gray.opacity(0.5), lineWidth: cover.color == value ? 3 : 1) }
-                    }.buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(cover.color == value ? .isSelected : [])
-                }
-            }
+            ColorRows(title: "Hintergrundfarbe", chosen: cover.color) { v, live in design.setCover(live ? "color" : nil) { $0.color = v } }
         }
         Text("Der Buchrücken ist bei \(design.book.pages.count) Seiten \(Int(shape.spine)) mm breit. Ändert sich die Seitenzahl, passt sich das Cover an.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-    }
-    private func traits(_ name: String, _ bold: Bool, _ italic: Bool, _ setBold: @escaping (Bool) -> Void, _ setItalic: @escaping (Bool) -> Void) -> some View {
-        Group {
-            Toggle(isOn: Binding(get: { bold }, set: setBold)) { Image(systemName: "bold") }.help("Fett").accessibilityLabel(name + " fett")
-            Toggle(isOn: Binding(get: { italic }, set: setItalic)) { Image(systemName: "italic") }.help("Kursiv, falls die Schrift das hat").accessibilityLabel(name + " kursiv")
-        }.toggleStyle(.button)
     }
     private func chooser(_ slot: Int, _ title: String) -> some View {
         HStack {

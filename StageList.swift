@@ -175,6 +175,8 @@ extension BookDesign {
         var list = book.pages.lazy.compactMap(\.list).first ?? StageList(tour: tour.id); list.tour = tour.id
         edit(page) { $0 = Self.trial($0, empty); $0.list = list }
     }
+    /// Zurück zu eigenen Fotos und Texten. Die Seite ist dann leer, bis ein Layout gewählt ist. Texte bleiben.
+    func dropList() { if let page, current?.list != nil { edit(page) { $0.list = nil } } }
     func setList(_ page: UUID, _ body: (inout StageList) -> Void) { edit(page) { if $0.list != nil { body(&$0.list!) } } }
 }
 
@@ -207,6 +209,36 @@ struct StageListIcon: View {
                 c.fill(Path(CGRect(x: 15, y: y + 1, width: 27, height: 1.5)), with: .color(Color(white: 0.55)))
                 c.fill(Path(CGRect(x: 48, y: y + 1, width: 14, height: 1.5)), with: .color(Color(white: 0.55)))
             }
+        }.frame(width: width, height: width*format.trim.height/format.trim.width)
+    }
+}
+
+/// „Inhalt“ einer Seite: eigene Fotos und Texte oder die Etappenliste.
+struct ContentChoice: View {
+    @ObservedObject var design: BookDesign
+    let sheet: BookSheet
+    var body: some View {
+        let on = sheet.list == nil
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Eigene").font(.callout).foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: 10) {
+                Button { design.dropList() } label: {
+                    OwnContentIcon(format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
+                }.buttonStyle(.plain).help("Eigene Fotos und Texte auf diese Seite setzen").accessibilityLabel("Eigene Fotos und Texte").accessibilityAddTraits(on ? .isSelected : [])
+                Text("Deine Fotos und Texte. Wie sie angeordnet sind, wählst du " + (on ? "unten beim Layout." : "danach beim Layout.")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        StageListChoice(design: design, sheet: sheet, tours: design.tours)
+    }
+}
+/// Kleines Bild für „Eigene“: ein Foto und zwei Textzeilen.
+struct OwnContentIcon: View {
+    let format: BookFormat, width: Double
+    var body: some View {
+        Canvas { c, size in
+            c.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
+            c.fill(Path(CGRect(x: 8, y: 8, width: size.width - 16, height: size.height - 27)), with: .color(Color(white: 0.68)))
+            for (y, w) in [(size.height - 14, 0.62), (size.height - 9, 0.4)] { c.fill(Path(CGRect(x: 8, y: y, width: size.width*w, height: 1.5)), with: .color(Color(white: 0.55))) }
         }.frame(width: width, height: width*format.trim.height/format.trim.width)
     }
 }
@@ -245,15 +277,10 @@ struct StageListPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             let known = tours.tours.filter { !$0.stages.isEmpty }
             if known.count > 1 || !known.contains(where: { $0.id == list.tour }) {
-                Picker("Tour", selection: Binding(get: { list.tour }, set: { v in design.setList(page) { $0.tour = v } })) {
-                    ForEach(known) { Text($0.name).tag($0.id) }
-                    if !known.contains(where: { $0.id == list.tour }) { Text("Fehlt").tag(list.tour) }
-                }.pickerStyle(.menu)
+                PanelRow("Tour") { PanelMenu(options: known.map { ($0.id, $0.name) } + (known.contains { $0.id == list.tour } ? [] : [(list.tour, "Fehlt")]), chosen: list.tour, name: "Tour") { v in design.setList(page) { $0.tour = v } } }
             }
             FontChooser(family: list.family, face: list.face) { family, face in design.setList(page) { $0.family = family; if let face { $0.face = face } } }
-            Picker("Schriftgröße", selection: Binding(get: { list.points }, set: { v in design.setList(page) { $0.points = v } })) {
-                ForEach(Set(StageList.sizes + [list.points]).sorted(), id: \.self) { Text("\(Int($0.rounded())) pt").tag($0) }
-            }.pickerStyle(.menu)
+            SizeRow(sizes: StageList.sizes, points: list.points) { v in design.setList(page) { $0.points = v } }
             if let table = StageTable(list, tours[list.tour], design.format) {
                 if !table.fits { note("Die Liste passt nicht ganz auf die Seite. Lange Namen sind gekürzt. Blende Spalten aus, um Platz zu schaffen.", .orange) }
                 else if table.size < list.points { note("Damit alles auf die Seite passt, ist die Schrift \(table.size.formatted(.number.locale(Locale(identifier: "de_DE")))) pt groß.", .secondary) }

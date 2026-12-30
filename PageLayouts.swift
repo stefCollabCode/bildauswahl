@@ -128,10 +128,9 @@ enum LayoutGrid {
 
 // MARK: Hintergrundfarbe
 
-/// Farben für den Hintergrund der Seiten.
+/// Hintergrund der Seiten.
 enum BookPaper {
     static let white = 0xFFFFFF
-    static let colors: [(Int, String)] = [(white, "Weiß"), (0xF7F1E5, "Creme"), (0xE8DCC8, "Sand"), (0xE5E7E9, "Hellgrau"), (0xD2DCCF, "Salbei"), (0xD5E1EA, "Himmelblau"), (0x3F5E4B, "Waldgrün"), (0x27435E, "Nachtblau"), (0x2E2E30, "Anthrazit"), (0x000000, "Schwarz")]
     /// Dunkel genug für weiße Schrift.
     static func dark(_ value: Int) -> Bool { Double(value >> 16 & 255)*0.299 + Double(value >> 8 & 255)*0.587 + Double(value & 255)*0.114 < 140 }
     static func value(_ color: Color) -> Int? {
@@ -171,16 +170,7 @@ struct PaperRow: View {
     var body: some View {
         let now = design.book.paper(sheet), pages = design.book.pages.filter { $0.map == nil }
         VStack(alignment: .leading, spacing: 8) {
-            HStack { Text("Hintergrund"); Spacer(); Text(BookPaper.colors.first { $0.0 == now }?.1 ?? "Eigene Farbe").foregroundStyle(.secondary) }
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 8), count: 5), alignment: .leading, spacing: 6) {
-                ForEach(BookPaper.colors, id: \.0) { value, name in
-                    Button { design.setPaper(value, sheet.id) } label: {
-                        Circle().fill(Color(cgColor: BookText.color(value))).frame(width: 22, height: 22).overlay { Circle().strokeBorder(.gray.opacity(0.5), lineWidth: 1) }
-                            .padding(2).overlay { if now == value { Circle().strokeBorder(Color.accentColor, lineWidth: 2) } }
-                    }.buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(now == value ? .isSelected : [])
-                }
-            }
-            ColorPicker("Eigene Farbe", selection: Binding(get: { Color(cgColor: BookText.color(now)) }, set: { if let v = BookPaper.value($0) { design.setPaper(v, sheet.id, live: true) } }), supportsOpacity: false)
+            ColorRows(title: "Hintergrundfarbe", chosen: now) { v, live in design.setPaper(v, sheet.id, live: live) }
             if pages.contains(where: { design.book.paper($0) != now }) { Button("Für alle Seiten übernehmen") { design.setPaper(now, nil) }.controlSize(.small).help("Auch neue Seiten bekommen dann diese Farbe. Karten und Cover bleiben, wie sie sind.") }
         }
     }
@@ -197,7 +187,7 @@ struct OwnLayouts: View {
     @State private var message: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Eigene").font(.callout).foregroundStyle(.secondary)
+            Text("Eigene Layouts").font(.callout).foregroundStyle(.secondary)
             if !layouts.list.isEmpty {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
                     ForEach(layouts.list) { own in

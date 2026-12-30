@@ -133,7 +133,7 @@ struct MapPanel: View {
             }
             Divider()
             if map.stage.whole == nil { StageScale(stage: map.stage, common: tours.scale(design.book, design.format) ?? map.scale, format: design.format) { s in tours.change(stage: map.stage.id) { $0.scale = s } } }
-            StylePicker(tour: tour) { s in tours.change(tour.id) { $0.style = s } }
+            PanelRow("Stil") { PanelMenu(options: MapStyle.allCases.map { ($0, $0.title) }, chosen: tour.style ?? .terrain, name: "Stil") { s in tours.change(tour.id) { $0.style = s } } }.help(StylePicker.hint)
             Text(map.stage.whole != nil ? "Die Übersichtskarte hat einen eigenen Maßstab, damit alle Etappen darauf passen. Der Stil gilt für alle Karten der Tour." : "Der Maßstab gilt nur für diese Etappe, der Stil für alle Karten der Tour.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !Tour.fits(map.stage, map.scale, design.format) { TooBig() }
             Button("Angaben ändern …") { design.openTour(tour.id) }
@@ -149,11 +149,9 @@ struct MapPanel: View {
 struct StageScale: View {
     let stage: Stage, common: Double, format: BookFormat, set: (Double?) -> Void
     var body: some View {
-        Picker("Maßstab", selection: Binding(get: { stage.scale }, set: set)) {
-            Text("Wie die Tour (\(Tour.text(common)))").tag(Double?.none)
-            Divider()
-            ForEach(Tour.choices(stage, format), id: \.self) { Text(Tour.text($0)).tag(Double?.some($0)) }
-        }.pickerStyle(.menu).help("Nur für diese Etappe. Je kleiner die Zahl hinter dem Doppelpunkt, desto größer ist die Strecke zu sehen.")
+        PanelRow("Maßstab") {
+            PanelMenu(options: [(Double?.none, "Tour (\(Tour.text(common)))")] + Tour.choices(stage, format).map { (Double?.some($0), Tour.text($0)) }, chosen: stage.scale, name: "Maßstab", choose: set)
+        }.help("Nur für diese Etappe. Je kleiner die Zahl hinter dem Doppelpunkt, desto größer ist die Strecke zu sehen.")
     }
 }
 /// Auswahl des Aussehens für alle Karten einer Tour.
@@ -161,8 +159,9 @@ struct StylePicker: View {
     let tour: Tour, set: (MapStyle) -> Void
     var body: some View {
         Picker("Stil", selection: Binding(get: { tour.style ?? .terrain }, set: set)) { ForEach(MapStyle.allCases, id: \.self) { Text($0.title).tag($0) } }
-            .pickerStyle(.menu).help("Gilt für alle Karten dieser Tour. „Gelände“ zeigt Berge und Täler, „Vereinfacht“ ist hell und ruhig.")
+            .pickerStyle(.menu).help(Self.hint)
     }
+    static let hint = "Gilt für alle Karten dieser Tour. „Gelände“ zeigt Berge und Täler, „Vereinfacht“ ist hell und ruhig."
 }
 private struct TooBig: View {
     var body: some View {
@@ -197,12 +196,11 @@ private struct FactField: View {
     @FocusState private var focused: Bool
     private var wrong: Bool { !text.isEmpty && read(text) == nil }
     var body: some View {
-        HStack {
-            Text(title).frame(width: 92, alignment: .leading)
+        PanelRow(title) { HStack {
             TextField(title, text: $text).labelsHidden().textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 84).focused($focused)
                 .overlay { if wrong { RoundedRectangle(cornerRadius: 5).strokeBorder(.orange, lineWidth: 1.5) } }
             Text(unit).foregroundStyle(.secondary)
-        }
+        } }
         .onAppear { fill() }.onChange(of: value) { _, _ in if !focused { fill() } }.onChange(of: focused) { _, now in if !now { fill() } }
         .onChange(of: text) { _, now in
             guard focused else { return }
@@ -392,18 +390,16 @@ struct TourView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 11) {
                 Text("Angaben im Infofeld").font(.headline)
-                HStack {
-                    Text("Etappe").frame(width: 92, alignment: .leading)
+                PanelRow("Etappe") {
                     Stepper(value: Binding(get: { stage.number }, set: { n in shelf.change(id) { t in if let i = t.stages.firstIndex(where: { $0.id == stage.id }) { t.stages[i].number = n; t.sort() } } }), in: 1...999) { Text("\(stage.number)").monospacedDigit() }
                 }
-                HStack {
-                    Text("Datum").frame(width: 92, alignment: .leading)
+                PanelRow("Datum") {
                     // Die Uhrzeit bleibt erhalten, sie ordnet mehrere Etappen am selben Tag.
                     if let date = stage.date { DatePicker("Datum", selection: Binding(get: { date }, set: { v in change { $0.date = v } }), displayedComponents: .date).labelsHidden().environment(\.locale, Locale(identifier: "de_DE")).accessibilityLabel("Datum der Etappe") }
                     else { Button("Eintragen") { change { $0.date = Calendar.current.startOfDay(for: tour.stages.compactMap(\.date).max() ?? Date()) } }.help("Diese Etappe hat noch kein Datum") }
                 }.help("Steht ohne Jahr auf der Karte. Danach ordnet die App die Karte im Fotobuch auch vor die Fotos dieser Etappe ein.")
-                TextField("Startort", text: Binding(get: { stage.start }, set: { v in change { $0.start = v } })).textFieldStyle(.roundedBorder)
-                TextField("Zielort", text: Binding(get: { stage.goal }, set: { v in change { $0.goal = v } })).textFieldStyle(.roundedBorder)
+                PanelRow("Startort") { TextField("Startort", text: Binding(get: { stage.start }, set: { v in change { $0.start = v } })).textFieldStyle(.roundedBorder) }
+                PanelRow("Zielort") { TextField("Zielort", text: Binding(get: { stage.goal }, set: { v in change { $0.goal = v } })).textFieldStyle(.roundedBorder) }
                 FactField(title: "Strecke", unit: "km", value: stage.facts.meters, show: FactText.show(km:), read: FactText.number, set: { v in if let v { change { $0.facts.meters = v*1000 } } }, optional: false)
                 FactField(title: "Hoch ↗\u{FE0E}", unit: "m", value: stage.facts.up, show: { StageFacts.whole($0) }, read: FactText.number, set: { v in change { $0.facts.up = v } })
                 FactField(title: "Runter ↘\u{FE0E}", unit: "m", value: stage.facts.down, show: { StageFacts.whole($0) }, read: FactText.number, set: { v in change { $0.facts.down = v } })

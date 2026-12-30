@@ -427,8 +427,8 @@ import SwiftUI
         }
     }
     /// Schrift aller Ortsnamen im Buch.
-    func setLettering(_ body: (inout BookLettering) -> Void) {
-        change { b in var next = b.lettering ?? BookLettering(); body(&next); b.lettering = next == BookLettering() ? nil : next }
+    func setLettering(_ same: String? = nil, _ body: (inout BookLettering) -> Void) {
+        change(same.map { "lettering-" + $0 }) { b in var next = b.lettering ?? BookLettering(); body(&next); b.lettering = next == BookLettering() ? nil : next }
     }
     /// Schreibt bei einem Foto zum Ort auch das Land dazu.
     func setCountry(_ file: String, _ on: Bool) { change { $0.countries = ($0.countries ?? []).filter { $0 != file } + (on ? [file] : []) } }
@@ -733,7 +733,7 @@ struct BookPageView: View {
                     Button("Tauschen") { design.swapping = nil; design.select(spot); design.swapping = spot }
                     if design.book.cover?.hasFront == true { Button("Als Titelfoto auf das Cover") { design.swap(spot, .init(page: BookCover.id, slot: 0)) } }
                     Button("Eigenschaften zeigen") { design.inspect(spot) }
-                    Toggle("Bildunterschrift zeigen", isOn: Binding(get: { design.book.labels(photo.file) }, set: { design.setCaption(photo.file, $0) }))
+                    Toggle("Ortsbeschriftung zeigen", isOn: Binding(get: { design.book.labels(photo.file) }, set: { design.setCaption(photo.file, $0) }))
                     if design.land(photo.file) != nil { Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(photo.file) }, set: { design.setCountry(photo.file, $0) })) }
                     Button("Von der Seite nehmen") { design.clear(spot) }
                     Button("Aus dem Fotobuch entfernen") { design.remove(photo.file) }
@@ -966,9 +966,11 @@ struct BookPanel: View {
                     PaperRow(design: design, sheet: sheet)
                     Divider()
                     Text("Inhalt").font(.headline)
-                    OwnLayouts(design: design, sheet: sheet)
-                    StageListChoice(design: design, sheet: sheet, tours: design.tours)
+                    ContentChoice(design: design, sheet: sheet)
+                    if sheet.list == nil {
                     Divider()
+                    Text("Layout").font(.headline)
+                    OwnLayouts(design: design, sheet: sheet)
                     ForEach(0...4, id: \.self) { n in
                         Text(n == 0 ? "Ohne Foto" : n == 1 ? "1 Foto" : "\(n) Fotos").font(.callout).foregroundStyle(.secondary)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
@@ -980,7 +982,7 @@ struct BookPanel: View {
                             }
                         }
                     }
-                    Text("Hellgrau: Die Fotos bleiben ganz. Dunkelgrau: Sie füllen das Feld und werden dafür angeschnitten.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                    Text("Hellgrau: Die Fotos bleiben ganz. Dunkelgrau: Sie füllen das Feld und werden dafür angeschnitten.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) } }
                 } else { Text("Klicke auf eine Seite, um ihre Vorlage zu ändern, oder doppelt auf ein Foto, um seine Eigenschaften zu sehen.").foregroundStyle(.secondary) }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
         // Ein Doppelklick beginnt wieder oben, dort stehen die Eigenschaften.
@@ -1045,7 +1047,7 @@ struct PhotoDetails: View {
         }.font(.callout).foregroundStyle(.secondary)
             .task(id: "\(file)|\(design.renewed)") { let found = await Task.detached { captureDate(url) }.value; if !Task.isCancelled { date = found; ready = true } }
         if inside {
-            Toggle("Bildunterschrift zeigen", isOn: Binding(get: { shown }, set: { design.setCaption(file, $0) })).help("Den Ortsnamen zu diesem Foto schreiben. Dafür gehen seine Koordinaten an Apple.")
+            Toggle("Ortsbeschriftung zeigen", isOn: Binding(get: { shown }, set: { design.setCaption(file, $0) })).help("Den Ortsnamen zu diesem Foto schreiben. Dafür gehen seine Koordinaten an Apple.")
             if let land = design.land(file) {
                 Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(file) }, set: { design.setCountry(file, $0) })).help("Im Buch steht dann „\(land.text(country: true))“")
             }

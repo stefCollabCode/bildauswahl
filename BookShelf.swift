@@ -153,11 +153,14 @@ struct NewBookPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Neues Fotobuch", systemImage: "book.closed").font(.title2.bold())
             TextField("Name, zum Beispiel „Italien 2026“", text: $name).textFieldStyle(.roundedBorder)
-            if BookFormat.all.count > 1 { Picker("Format", selection: $format) { ForEach(BookFormat.all) { Text($0.name).tag($0.id) } } }
-            else { LabeledContent("Format", value: BookFormat.all[0].name) }
-            HStack {
-                Picker("Seiten", selection: $fixed) { Text("Automatisch").tag(false); Text("Feste Anzahl").tag(true) }.fixedSize()
-                if fixed { PageCountField(count: $count, format: chosen) }
+            PanelRow("Format", width: 290) {
+                if BookFormat.all.count > 1 { PanelMenu(options: BookFormat.all.map { ($0.id, $0.name) }, chosen: format, name: "Format") { format = $0 } } else { Text(BookFormat.all[0].name) }
+            }
+            PanelRow("Seiten", width: 290) {
+                HStack {
+                    PanelMenu(options: [(false, "Automatisch"), (true, "Feste Anzahl")], chosen: fixed, name: "Seiten") { fixed = $0 }.frame(width: PanelRow<Text>.column)
+                    if fixed { PageCountField(count: $count, format: chosen) }
+                }
             }
             if fixed { Text(PageCountField.hint(fill ? request.photos.count : 0, chosen.allowed(count))).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             if request.photos.isEmpty {
