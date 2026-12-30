@@ -154,6 +154,7 @@ extension BookDesign {
             if page == nil { b.paper = value == BookPaper.white ? nil : value }
             for i in b.pages.indices where b.pages[i].map == nil && (page == nil || b.pages[i].id == page) {
                 b.pages[i].paper = page == nil || value == b.paper ?? BookPaper.white ? nil : value
+                if BookPaper.dark(value), b.pages[i].list?.ink == 0x262626 { b.pages[i].list?.ink = 0xFFFFFF } else if !BookPaper.dark(value), b.pages[i].list?.ink == 0xFFFFFF { b.pages[i].list?.ink = 0x262626 }
                 guard let photos = boxes[b.pages[i].id], var texts = b.pages[i].texts else { continue }
                 for t in texts.indices where texts[t].back == .none && !photos.contains(where: { $0.intersects(texts[t].frame(format)) }) {
                     if BookPaper.dark(value), texts[t].ink == 0x262626 { texts[t].ink = 0xFFFFFF } else if !BookPaper.dark(value), texts[t].ink == 0xFFFFFF { texts[t].ink = 0x262626 }

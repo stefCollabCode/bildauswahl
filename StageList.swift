@@ -26,6 +26,8 @@ struct StageList: Codable, Equatable, Sendable {
     /// Eine Schriftfamilie dieses Macs. Fehlt sie, gilt `face`.
     var family: String?
     var points = 11.0
+    /// Schriftfarbe wie 0x262626, nil ist automatisch. Nummern und Linien behalten ihre Farbe.
+    var ink: Int?
     var hidden = [Part]()
     func shows(_ part: Part) -> Bool { !hidden.contains(part) }
 }
@@ -35,7 +37,9 @@ struct StageTable: Equatable, Sendable {
     let list: StageList, name: String, stages: [Stage], format: BookFormat
     /// Helle Schrift für einen dunklen Hintergrund.
     let dark: Bool
-    private var tint: NSColor { dark ? .white : Self.ink }
+    private var tint: NSColor { list.ink.flatMap { NSColor(cgColor: BookText.color($0)) } ?? (dark ? .white : Self.ink) }
+    /// Spaltenüberschriften sind etwas zurückhaltender.
+    private var soft: NSColor { list.ink == nil ? dark ? NSColor(white: 0.75, alpha: 1) : Self.gray : tint.withAlphaComponent(0.75) }
     static let least = 6.0
     private static let mm = BookCover.mm, gap = 6.0
     private static let ink = NSColor(srgbRed: 0.15, green: 0.15, blue: 0.15, alpha: 1), gray = NSColor(white: 0.45, alpha: 1)
@@ -54,7 +58,7 @@ struct StageTable: Equatable, Sendable {
         let all = StageFacts(meters: stages.map(\.facts.meters).reduce(0, +), up: sum(\.up), down: sum(\.down), seconds: sum(\.seconds))
         var result = [Column]()
         if list.shows(.date), stages.contains(where: { $0.date != nil }) {
-            result.append(Column(title: "Datum", cells: stages.map { StageMap.span($0.date, nil) ?? "–" }, total: "", right: false, wide: false))
+            result.append(Column(title: "Datum", cells: stages.map { StageMap.span($0.date, nil) ?? "–" }, total: "", right: true, wide: false))
         }
         result.append(Column(title: "Strecke", cells: stages.map(\.title), total: "", right: false, wide: true))
         if list.shows(.km) { result.append(Column(title: "km", cells: stages.map { Self.km($0.facts.meters) }, total: Self.km(all.meters), right: true, wide: false)) }
@@ -132,7 +136,7 @@ struct StageTable: Equatable, Sendable {
             let f = font(p.size*1.9, .bold), dots = Self.line("…", f, tint), line = Self.line(name, f, tint)
             put(CTLineCreateTruncatedLine(line, area.width/Self.mm, .end, dots) ?? line, area.minX, y + Double(f.capHeight)*Self.mm); y += p.title
         }
-        for i in p.columns.indices { cell(i, p.columns[i].title, small, dark ? NSColor(white: 0.75, alpha: 1) : Self.gray, y + p.head - 2.2) }
+        for i in p.columns.indices { cell(i, p.columns[i].title, small, soft, y + p.head - 2.2) }
         y += p.head; rule(y, 0.35, 0.3)
         let round = badge(p.size), number = font(p.size*0.85, .bold)
         for (n, stage) in stages.enumerated() {
@@ -177,7 +181,7 @@ extension BookDesign {
     }
     /// Zurück zu eigenen Fotos und Texten. Die Seite ist dann leer, bis ein Layout gewählt ist. Texte bleiben.
     func dropList() { if let page, current?.list != nil { edit(page) { $0.list = nil } } }
-    func setList(_ page: UUID, _ body: (inout StageList) -> Void) { edit(page) { if $0.list != nil { body(&$0.list!) } } }
+    func setList(_ page: UUID, _ same: String? = nil, _ body: (inout StageList) -> Void) { edit(page, same.map { "list-" + $0 + page.uuidString }) { if $0.list != nil { body(&$0.list!) } } }
 }
 
 // MARK: Ansicht
@@ -285,6 +289,7 @@ struct StageListPanel: View {
                 if !table.fits { note("Die Liste passt nicht ganz auf die Seite. Lange Namen sind gekürzt. Blende Spalten aus, um Platz zu schaffen.", .orange) }
                 else if table.size < list.points { note("Damit alles auf die Seite passt, ist die Schrift \(table.size.formatted(.number.locale(Locale(identifier: "de_DE")))) pt groß.", .secondary) }
             }
+            ColorRows(title: "Textfarbe", chosen: list.ink, plain: design.book.pages.contains { $0.id == page && BookPaper.dark(design.book.paper($0)) } ? 0xFFFFFF : 0x262626, reset: { design.setList(page) { $0.ink = nil } }) { v, live in design.setList(page, live ? "ink" : nil) { $0.ink = v } }
             Text("Anzeigen").font(.callout).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(StageList.Part.allCases, id: \.self) { part in
