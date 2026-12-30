@@ -117,7 +117,7 @@ struct NewTextButton: View {
     }
 }
 
-/// Schriftart, Größe, Ausrichtung, Farbe und Hintergrund. Beim markierten Text und beim Bearbeiten eines Stils gleich.
+/// Schriftart, Größe, Stil, Ausrichtung, Farbe und Hintergrund. Beim markierten Text und beim Bearbeiten eines Stils gleich.
 struct TextLook: View {
     @Binding var style: TextStyle
     var body: some View {
@@ -125,8 +125,8 @@ struct TextLook: View {
         SizeRow(sizes: BookText.sizes, points: style.points) { style.points = $0 }
         TraitRow(bold: $style.bold, italic: $style.italic)
         AlignRow(align: style.align) { style.align = $0 }
-        PanelRow("Hintergrund") { PanelMenu(options: BookText.Back.allCases.map { ($0, $0.title) }, chosen: style.back, name: "Hintergrund") { style.back = $0 } }
         ColorRows(title: "Textfarbe", chosen: style.ink) { v, _ in style.ink = v }
+        PanelRow("Hintergrund") { PanelMenu(options: BookText.Back.allCases.map { ($0, $0.title) }, chosen: style.back, name: "Hintergrund") { style.back = $0 } }
     }
 }
 

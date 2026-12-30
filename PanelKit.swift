@@ -16,6 +16,28 @@ struct PanelRow<Control: View>: View {
     }
 }
 
+// Aufbau jeder Leiste: Bereiche mit Überschrift, getrennt durch einen Strich. Darin graue Zwischentitel, ganz unten Hinweise.
+// Einstellungen zur Schrift stehen immer in dieser Reihenfolge: Schriftart, Schriftgröße, Schriftstil, Ausrichtung, Lage, Textfarbe, Hintergrund.
+
+/// Überschrift eines Bereichs.
+struct PanelHead: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+    var body: some View { Text(title).font(.headline).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader) }
+}
+/// Zwischentitel in einem Bereich.
+struct PanelPart: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+    var body: some View { Text(title).font(.callout).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader) }
+}
+/// Kleiner Hinweis, als Warnung orange.
+struct PanelNote: View {
+    let text: String, warn: Bool
+    init(_ text: String, warn: Bool = false) { self.text = text; self.warn = warn }
+    var body: some View { Text(text).font(.caption).foregroundStyle(warn ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary)).fixedSize(horizontal: false, vertical: true) }
+}
+
 /// Auswahl einer Schriftgröße.
 struct SizeRow: View {
     let sizes: [Double], points: Double, choose: (Double) -> Void

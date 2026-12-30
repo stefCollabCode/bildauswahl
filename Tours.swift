@@ -124,23 +124,27 @@ struct MapPanel: View {
     var body: some View {
         if let map = tours.map(sheet, design.book, design.format), let tour = tours.tour(of: map.stage.id) {
             Text(map.stage.menuTitle).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            PanelHead("Infofeld")
             Toggle("Infofeld anzeigen", isOn: Binding(get: { !map.bare }, set: { design.showInfo(sheet.id, $0) })).help("Das weiße Feld mit Strecke, Datum und Zahlen, nur auf dieser Karte")
+            Button("Angaben ändern …") { design.openTour(tour.id) }.controlSize(.small)
             if !map.bare {
-            Text("Ziehe das Feld mit den Angaben an die gewünschte Stelle oder wähle eine Ecke:").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) {
-                corner(map, .topLeft, "arrow.up.left", "Oben links"); corner(map, .topRight, "arrow.up.right", "Oben rechts")
-                corner(map, .bottomLeft, "arrow.down.left", "Unten links"); corner(map, .bottomRight, "arrow.down.right", "Unten rechts")
-                Button("Automatisch") { design.moveInfo(sheet.id, nil) }.disabled(sheet.map?.spot == nil).help("Die Ecke, in der am wenigsten Strecke verdeckt ist")
-            }.controlSize(.small)
+                PanelPart("Lage auf der Karte")
+                HStack(spacing: 6) {
+                    corner(map, .topLeft, "arrow.up.left", "Oben links"); corner(map, .topRight, "arrow.up.right", "Oben rechts")
+                    corner(map, .bottomLeft, "arrow.down.left", "Unten links"); corner(map, .bottomRight, "arrow.down.right", "Unten rechts")
+                    Button("Automatisch") { design.moveInfo(sheet.id, nil) }.disabled(sheet.map?.spot == nil).help("Die Ecke, in der am wenigsten Strecke verdeckt ist")
+                }.controlSize(.small)
+                PanelNote("Du kannst das Feld auch auf der Karte an eine andere Stelle ziehen.")
+                InfoLettering(design: design)
             }
             Divider()
-            MapLetteringPanel(design: design, info: !map.bare)
-            Divider()
+            PanelHead("Karte")
             if map.stage.whole == nil { StageScale(stage: map.stage, common: tours.scale(design.book, design.format) ?? map.scale, format: design.format) { s in tours.change(stage: map.stage.id) { $0.scale = s } } }
             PanelRow("Stil") { PanelMenu(options: MapStyle.allCases.map { ($0, $0.title) }, chosen: tour.style ?? .terrain, name: "Stil") { s in tours.change(tour.id) { $0.style = s } } }.help(StylePicker.hint)
             Text(map.stage.whole != nil ? "Die Übersichtskarte hat einen eigenen Maßstab, damit alle Etappen darauf passen. Der Stil gilt für alle Karten der Tour." : "Der Maßstab gilt nur für diese Etappe, der Stil für alle Karten der Tour.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !Tour.fits(map.stage, map.scale, design.format) { TooBig() }
-            Button("Angaben ändern …") { design.openTour(tour.id) }
+            RouteColor(design: design)
         } else {
             Text("Die Etappe zu dieser Karte wurde unter „Karten“ gelöscht. Du kannst die Seite entfernen.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -149,23 +153,28 @@ struct MapPanel: View {
         Button { design.moveInfo(sheet.id, map.corner(c)) } label: { Image(systemName: icon) }.help(name).accessibilityLabel("Infofeld " + name.lowercased())
     }
 }
-/// Schrift im Infofeld und Farbe der Route für alle Karten im Buch.
-struct MapLetteringPanel: View {
+/// Schrift im Infofeld für alle Karten im Buch.
+struct InfoLettering: View {
     @ObservedObject var design: BookDesign
-    /// Die gewählte Karte zeigt ihr Infofeld.
-    let info: Bool
     var body: some View {
         let now = design.book.signs ?? MapLettering()
-        if info {
-            Text("Schrift im Infofeld").font(.callout).foregroundStyle(.secondary)
-            FontChooser(family: now.family, face: now.face) { family, face in design.setSigns { $0.family = family; if let face { $0.face = face } } }
-            SizeRow(sizes: MapLettering.sizes, points: now.points) { v in design.setSigns { $0.points = v } }
-            ColorRows(title: "Textfarbe", chosen: now.ink, plain: MapLettering.plainInk, reset: { design.setSigns { $0.ink = nil } }) { v, live in design.setSigns(live ? "ink" : nil) { $0.ink = v } }
-        }
+        PanelPart("Schrift")
+        FontChooser(family: now.family, face: now.face) { family, face in design.setSigns { $0.family = family; if let face { $0.face = face } } }
+        SizeRow(sizes: MapLettering.sizes, points: now.points) { v in design.setSigns { $0.points = v } }
+        ColorRows(title: "Textfarbe", chosen: now.ink, plain: MapLettering.plainInk, reset: { design.setSigns { $0.ink = nil } }) { v, live in design.setSigns(live ? "ink" : nil) { $0.ink = v } }
+        if MapLettering.faint(now.ink) { PanelNote("Diese Farbe ist auf dem weißen Infofeld kaum zu lesen.", warn: true) }
+        if now != MapLettering(route: now.route) { Button("Zurücksetzen") { design.setSigns { $0 = MapLettering(route: $0.route) } }.controlSize(.small).help("Wieder „Modern“ in 11 pt mit automatischer Farbe") }
+        PanelNote("Die Schrift gilt für alle Karten in diesem Buch. Etappe und Datum haben die Farbe der Route.")
+    }
+}
+/// Farbe der Route für alle Karten im Buch.
+struct RouteColor: View {
+    @ObservedObject var design: BookDesign
+    var body: some View {
+        let now = design.book.signs ?? MapLettering()
         ColorRows(title: "Farbe der Route", chosen: now.route, plain: MapLettering.plainRoute, reset: { design.setSigns { $0.route = nil } }) { v, live in design.setSigns(live ? "route" : nil) { $0.route = v } }
-        if now.faint { Text("Eine der Farben ist auf dem weißen Infofeld kaum zu lesen.").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-        if design.book.signs != nil { Button("Zurücksetzen") { design.setSigns { $0 = MapLettering() } }.controlSize(.small).help("Wieder „Modern“ in 11 pt mit blauer Route") }
-        Text("Gilt für alle Karten in diesem Buch. Die Farbe der Route haben auch Etappe und Datum im Infofeld und die Nummern auf der Übersichtskarte und in der Etappenliste.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if MapLettering.faint(now.route) { PanelNote("Etappe und Datum sind in dieser Farbe auf dem weißen Infofeld kaum zu lesen.", warn: true) }
+        PanelNote("Gilt für alle Karten in diesem Buch, auch für Etappe und Datum im Infofeld und die Nummern auf der Übersichtskarte und in der Etappenliste.")
     }
 }
 /// Auswahl des Maßstabs für eine einzelne Etappe.
@@ -394,7 +403,7 @@ struct TourView: View {
     }
     private func wholeDetails(_ tour: Tour) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text("Übersichtskarte").font(.headline)
+            PanelHead("Übersichtskarte")
             Text("Sie zeigt alle Etappen zusammen und entsteht von selbst. Änderst du eine Etappe oder kommt eine dazu, ändert sie sich mit.").fixedSize(horizontal: false, vertical: true)
             Text("Im Infofeld stehen der Name der Tour und die Summen aller Etappen. Fehlt bei einer Etappe ein Wert, erscheint dafür keine Summe.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             bookMenu("Diese Karte ins Fotobuch", [tour.id])
@@ -412,7 +421,7 @@ struct TourView: View {
         func change(_ edit: @escaping (inout Stage) -> Void) { shelf.change(stage: stage.id, edit) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 11) {
-                Text("Angaben im Infofeld").font(.headline)
+                PanelHead("Angaben im Infofeld")
                 PanelRow("Etappe") {
                     Stepper(value: Binding(get: { stage.number }, set: { n in shelf.change(id) { t in if let i = t.stages.firstIndex(where: { $0.id == stage.id }) { t.stages[i].number = n; t.sort() } } }), in: 1...999) { Text("\(stage.number)").monospacedDigit() }
                 }
@@ -431,7 +440,7 @@ struct TourView: View {
                 Button(stage.komoot == nil ? "Werte aus der Datei" : "Werte von komoot") { change { $0.facts = $0.measured } }.disabled(stage.facts == stage.measured).help("Eigene Korrekturen bei km, Höhenmetern und Fahrzeit zurücknehmen")
                 Text(stage.komoot == nil ? "Die Werte sind aus der GPX-Datei berechnet, die Fahrzeit ohne Pausen. komoot rechnet etwas anders. Vergleiche sie deshalb kurz und trage bei Bedarf die Zahlen von komoot ein." : "Die Werte stammen von komoot, die Fahrzeit ohne Pausen.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Divider()
-                Text("Karte").font(.headline)
+                PanelHead("Karte")
                 StageScale(stage: stage, common: tour.scale(format), format: format) { s in change { $0.scale = s } }
                 if stage.scale != nil { Text("Diese Karte hat einen eigenen Maßstab. Er steht unten links auf der Karte.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 if !Tour.fits(stage, map.scale, format) { TooBig() }

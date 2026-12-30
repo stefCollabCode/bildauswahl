@@ -28,7 +28,7 @@ struct MapLettering: Codable, Equatable, Sendable {
     static let plainInk = 0x212930, plainRoute = 0x0D5CE6
     static func luma(_ v: Int) -> Double { Double(v >> 16 & 255)*0.299 + Double(v >> 8 & 255)*0.587 + Double(v & 255)*0.114 }
     /// Auf dem weißen Infofeld kaum zu lesen.
-    var faint: Bool { [ink, route].contains { $0.map { Self.luma($0) > 185 } ?? false } }
+    static func faint(_ color: Int?) -> Bool { color.map { luma($0) > 185 } ?? false }
     static func accent(_ route: Int?) -> NSColor { route.flatMap { NSColor(cgColor: BookText.color($0)) } ?? StageMap.accent }
     /// Schrift auf der Farbe der Route: weiß, auf hellen Farben dunkel.
     static func onAccent(_ route: Int?) -> NSColor { route.map { luma($0) > 160 } ?? false ? NSColor(white: 0.13, alpha: 1) : .white }

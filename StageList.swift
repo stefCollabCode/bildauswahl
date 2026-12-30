@@ -227,7 +227,7 @@ struct ContentChoice: View {
     var body: some View {
         let on = sheet.list == nil
         VStack(alignment: .leading, spacing: 8) {
-            Text("Eigene").font(.callout).foregroundStyle(.secondary)
+            PanelPart("Eigene")
             HStack(alignment: .top, spacing: 10) {
                 Button { design.dropList() } label: {
                     OwnContentIcon(format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
@@ -250,7 +250,7 @@ struct OwnContentIcon: View {
     }
 }
 
-/// Die Etappenliste unter „Inhalt“: das Bildchen, woher die Angaben kommen, und auf ihrer Seite die Einstellungen.
+/// Die Etappenliste unter „Inhalt“: das Bildchen und woher die Angaben kommen.
 struct StageListChoice: View {
     @ObservedObject var design: BookDesign
     let sheet: BookSheet
@@ -258,14 +258,13 @@ struct StageListChoice: View {
     var body: some View {
         let on = sheet.list != nil, tour = sheet.list.map { tours[$0.tour] } ?? design.tourForList(sheet.id)
         VStack(alignment: .leading, spacing: 8) {
-            Text("Etappenliste").font(.callout).foregroundStyle(.secondary)
+            PanelPart("Etappenliste")
             HStack(alignment: .top, spacing: 10) {
                 Button { if !on { design.addList() } } label: {
                     StageListIcon(format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
                 }.buttonStyle(.plain).disabled(!on && tour == nil).opacity(on || tour != nil ? 1 : 0.4).help(tour.map { "Alle Etappen von „\($0.name)“ als Tabelle auf diese Seite setzen" } ?? "Dafür braucht es eine Tour").accessibilityLabel("Etappenliste").accessibilityAddTraits(on ? .isSelected : [])
                 Text(Self.origin(tour, on: on)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if let list = sheet.list { StageListPanel(design: design, page: sheet.id, list: list, tours: tours).padding(.top, 4) }
         }
     }
     /// Woher die Angaben der Liste kommen.
@@ -281,26 +280,31 @@ struct StageListPanel: View {
     let page: UUID, list: StageList
     @ObservedObject var tours: TourShelf
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
+            PanelHead("Etappenliste")
             let known = tours.tours.filter { !$0.stages.isEmpty }
             if known.count > 1 || !known.contains(where: { $0.id == list.tour }) {
                 PanelRow("Tour") { PanelMenu(options: known.map { ($0.id, $0.name) } + (known.contains { $0.id == list.tour } ? [] : [(list.tour, "Fehlt")]), chosen: list.tour, name: "Tour") { v in design.setList(page) { $0.tour = v } } }
             }
-            FontChooser(family: list.family, face: list.face) { family, face in design.setList(page) { $0.family = family; if let face { $0.face = face } } }
-            SizeRow(sizes: StageList.sizes, points: list.points) { v in design.setList(page) { $0.points = v } }
-            if let table = StageTable(list, tours[list.tour], design.format) {
-                if !table.fits { note("Die Liste passt nicht ganz auf die Seite. Lange Namen sind gekürzt. Blende Spalten aus, um Platz zu schaffen.", .orange) }
-                else if table.size < list.points { note("Damit alles auf die Seite passt, ist die Schrift \(table.size.formatted(.number.locale(Locale(identifier: "de_DE")))) pt groß.", .secondary) }
-            }
-            ColorRows(title: "Textfarbe", chosen: list.ink, plain: design.book.pages.contains { $0.id == page && BookPaper.dark(design.book.paper($0)) } ? 0xFFFFFF : 0x262626, reset: { design.setList(page) { $0.ink = nil } }) { v, live in design.setList(page, live ? "ink" : nil) { $0.ink = v } }
-            Text("Anzeigen").font(.callout).foregroundStyle(.secondary)
+            PanelPart("Angaben")
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(StageList.Part.allCases, id: \.self) { part in
                     Toggle(part.name, isOn: Binding(get: { list.shows(part) }, set: { on in design.setList(page) { $0.hidden = $0.hidden.filter { $0 != part } + (on ? [] : [part]) } }))
                 }
             }
-            if tours[list.tour] != nil { Button("Angaben ändern …") { design.openTour(list.tour) } }
+            if tours[list.tour] != nil { Button("Angaben ändern …") { design.openTour(list.tour) }.controlSize(.small) }
+            PanelPart("Schrift")
+            FontChooser(family: list.family, face: list.face) { family, face in design.setList(page) { $0.family = family; if let face { $0.face = face } } }
+            SizeRow(sizes: StageList.sizes, points: list.points) { v in design.setList(page) { $0.points = v } }
+            if let table = StageTable(list, tours[list.tour], design.format) {
+                if !table.fits { PanelNote("Die Liste passt nicht ganz auf die Seite. Lange Namen sind gekürzt. Blende Spalten aus, um Platz zu schaffen.", warn: true) }
+                else if table.size < list.points { PanelNote("Damit alles auf die Seite passt, ist die Schrift \(table.size.formatted(.number.locale(Locale(identifier: "de_DE")))) pt groß.") }
+            }
+            ColorRows(title: "Textfarbe", chosen: list.ink, plain: design.book.pages.contains { $0.id == page && BookPaper.dark(design.book.paper($0)) } ? 0xFFFFFF : 0x262626, reset: { design.setList(page) { $0.ink = nil } }) { v, live in design.setList(page, live ? "ink" : nil) { $0.ink = v } }
+            let plain = StageList(tour: list.tour)
+            if list.family != nil || list.face != plain.face || list.points != plain.points || list.ink != nil {
+                Button("Zurücksetzen") { design.setList(page) { $0.family = nil; $0.face = plain.face; $0.points = plain.points; $0.ink = nil } }.controlSize(.small).help("Wieder „Modern“ in 11 pt mit automatischer Farbe")
+            }
         }
     }
-    private func note(_ text: String, _ color: Color) -> some View { Text(text).font(.caption).foregroundStyle(color).fixedSize(horizontal: false, vertical: true) }
 }

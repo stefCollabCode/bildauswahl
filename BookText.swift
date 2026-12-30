@@ -312,7 +312,7 @@ struct BookTexts: View {
                 else {
                     captions
                     Divider()
-                    Text("Freie Texte").font(.headline)
+                    PanelHead("Freie Texte")
                     HStack {
                         NewTextButton(styles: design.styles, add: { design.startText($0) }, ask: { task = $0 }).disabled(!design.canStartText)
                         if design.copied { Button("Einfügen") { design.pasteText() }.disabled(!design.canAddText || design.page == nil).help("Kopierten Text auf der gewählten Seite einfügen (⌘V)") }
@@ -328,20 +328,20 @@ struct BookTexts: View {
         .onDisappear { design.placing = nil }
     }
     @ViewBuilder private var placing: some View {
-        Text("Neuer Text").font(.headline)
+        PanelHead("Neuer Text")
         Label("Klicke jetzt im Buch auf die Stelle, an der der Text stehen soll.", systemImage: "hand.tap").fixedSize(horizontal: false, vertical: true)
         Button("Abbrechen") { design.placing = nil }
     }
     @ViewBuilder private var captions: some View {
         let now = design.book.lettering ?? BookLettering(), own = design.book.own?.count ?? 0
-        Text("Ortsbeschriftung").font(.headline)
+        PanelHead("Ortsbeschriftung")
         HStack {
             Button("Alle ein") { design.setCaptions(true) }.disabled(design.book.captions && own == 0).help("Bei allen Fotos den Ortsnamen zeigen. Dafür gehen die Koordinaten der Fotos an Apple.")
             Button("Alle aus") { design.setCaptions(false) }.disabled(!design.book.labelled).help("Bei keinem Foto den Ortsnamen zeigen")
         }
         if own > 0 { Text((own == 1 ? "Bei 1 Foto hast du es" : "Bei \(own) Fotos hast du es") + " einzeln anders eingestellt. „Alle ein“ und „Alle aus“ heben das auf.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         if design.book.labelled || design.book.noted {
-            Text("Schrift unter den Fotos").font(.callout).foregroundStyle(.secondary)
+            PanelPart("Schrift unter den Fotos")
             FontChooser(family: now.family, face: now.face) { family, face in design.setLettering { $0.family = family; if let face { $0.face = face } } }
             SizeRow(sizes: BookLettering.sizes, points: now.points) { v in design.setLettering { $0.points = v } }
             ColorRows(title: "Textfarbe", chosen: now.ink, plain: BookLettering.plain, reset: { design.setLettering { $0.ink = nil } }) { v, live in design.setLettering(live ? "ink" : nil) { $0.ink = v } }
@@ -365,7 +365,7 @@ struct TextPanel: View {
     }
     var body: some View {
         HStack {
-            Text("Text").font(.headline); Spacer()
+            PanelHead("Text"); Spacer()
             Button { design.startText(nil) } label: { Image(systemName: "plus") }.help("Neuer Text. Klicke danach auf die Stelle im Buch.").accessibilityLabel("Neuer Text")
             Button { design.copyText(page, text.id) } label: { Image(systemName: "plus.square.on.square") }.help("Text duplizieren").accessibilityLabel("Text duplizieren")
             Button { design.deleteText(page, text.id) } label: { Image(systemName: "trash") }.help("Text löschen").accessibilityLabel("Text löschen")
@@ -373,13 +373,12 @@ struct TextPanel: View {
         WritingField(text: bind(\.text, "words"), focused: { focused = $0 }, escape: { design.text = nil; design.leaveField() }).frame(height: 96).padding(2)
             .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Color.accentColor : .gray.opacity(0.4), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
             .overlay(alignment: .topLeading) { if text.text.isEmpty { Text("Hier oder auf der Seite schreiben").foregroundStyle(.secondary).padding(.leading, 6).padding(.top, 6).allowsHitTesting(false) } }
+        if !text.fits(design.format) { Label("Der Text ist zu lang für die Seite, das Ende fehlt. Kürze ihn, nimm eine kleinere Schrift oder mach das Feld breiter.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+        PanelPart("Schrift")
         TextStyleRow(styles: design.styles, text: text, choose: { style in set { style.assign(to: &$0) } }, ask: ask)
         TextLook(style: Binding(get: { TextStyle(name: "", from: text) }, set: { style in set(style.ink == text.ink ? nil : "ink") { style.apply(to: &$0) } }))
-        HStack {
-            Text("Mittig"); Spacer()
-            Button("Waagerecht") { center(true) }; Button("Senkrecht") { center(false) }
-        }.controlSize(.small)
-        if !text.fits(design.format) { Label("Der Text ist zu lang für die Seite, das Ende fehlt. Kürze ihn, nimm eine kleinere Schrift oder mach das Feld breiter.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+        PanelPart("Mittig auf die Seite setzen")
+        HStack { Button("Waagerecht") { center(true) }; Button("Senkrecht") { center(false) } }.controlSize(.small)
         Text("Doppelklicke auf der Seite in den Text, um dort zu schreiben. Rot unterstrichene Wörter kennt die Rechtschreibprüfung nicht, ein Rechtsklick zeigt Vorschläge. Mit Escape bist du fertig und kannst den Text an seinen Platz ziehen. Mit den Punkten links und rechts änderst du die Breite. ⌘C kopiert ihn. Klicke danach auf eine andere Seite und füge ihn mit ⌘V ein.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
     private func center(_ across: Bool) {

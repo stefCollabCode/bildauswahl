@@ -984,13 +984,12 @@ struct BookPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if design.page == BookCover.id, let cover = design.book.cover, let shape = design.shape {
-                    if let slot = design.slot, let photo = cover.shown(slot) { crop(photo, slot); Divider() }
+                    if let slot = design.slot, let photo = cover.shown(slot) { details(photo); Divider() }
                     CoverPanel(design: design, cover: cover, shape: shape)
                 } else if let sheet = design.current, let i = design.book.pages.firstIndex(where: { $0.id == sheet.id }) {
-                    if let photo = design.photo, let slot = design.slot { crop(photo, slot); Divider() }
-                    if design.cuts(sheet) { whole(sheet); Divider() }
+                    if let photo = design.photo { details(photo); Divider() }
                     HStack {
-                        Text("Seite \(i + 1)").font(.headline); Spacer()
+                        PanelHead("Seite \(i + 1)"); Spacer()
                         Button { design.movePage(-1) } label: { Image(systemName: "arrow.left") }.disabled(i == 0).help("Seite nach vorn").accessibilityLabel("Seite nach vorn")
                         Button { design.movePage(1) } label: { Image(systemName: "arrow.right") }.disabled(i == design.book.pages.count - 1).help("Seite nach hinten").accessibilityLabel("Seite nach hinten")
                         Button { design.addPage() } label: { Image(systemName: "plus") }.help("Neue Doppelseite dahinter").accessibilityLabel("Neue Doppelseite dahinter")
@@ -999,14 +998,16 @@ struct BookPanel: View {
                     if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else {
                     PaperRow(design: design, sheet: sheet)
                     Divider()
-                    Text("Inhalt").font(.headline)
+                    PanelHead("Inhalt")
                     ContentChoice(design: design, sheet: sheet)
+                    if let list = sheet.list { Divider(); StageListPanel(design: design, page: sheet.id, list: list, tours: design.tours) }
                     if sheet.list == nil {
                     Divider()
-                    Text("Layout").font(.headline)
+                    PanelHead("Layout")
+                    if design.cuts(sheet) { whole(sheet) }
                     OwnLayouts(design: design, sheet: sheet)
                     ForEach(0...4, id: \.self) { n in
-                        Text(n == 0 ? "Ohne Foto" : n == 1 ? "1 Foto" : "\(n) Fotos").font(.callout).foregroundStyle(.secondary)
+                        PanelPart(n == 0 ? "Ohne Foto" : n == 1 ? "1 Foto" : "\(n) Fotos")
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
                             ForEach(design.options(sheet, n), id: \.template.id) { t, frames, chosen in
                                 let on = chosen && sheet.list == nil
@@ -1029,16 +1030,8 @@ struct BookPanel: View {
         if cut.count > 1 { Button("Im ganzen Buch (\(cut.count) Seiten)") { design.showWhole(cut) } }
         Text("Jedes Foto bleibt auf seiner Seite, nur die Felder passen sich an.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
-    @ViewBuilder private func crop(_ photo: BookPhoto, _ slot: Int) -> some View {
-        if design.frame != nil {
-            PhotoDetails(design: design, file: photo.file).id(photo.file)
-            Divider()
-            HStack {
-                Button(design.swapping == nil ? "Tauschen" : "Abbrechen") { design.swapping = design.swapping == nil ? design.page.map { .init(page: $0, slot: slot) } : nil }.help("Danach auf das andere Foto klicken")
-                Button("Herausnehmen") { design.clearSlot() }
-            }.controlSize(.small)
-            if design.swapping != nil { Text("Klicke jetzt auf das Foto, mit dem du tauschen willst.").font(.callout).foregroundStyle(.orange) }
-        }
+    @ViewBuilder private func details(_ photo: BookPhoto) -> some View {
+        if design.frame != nil { PhotoDetails(design: design, file: photo.file).id(photo.file) }
     }
 }
 
@@ -1080,24 +1073,26 @@ struct PhotoDetails: View {
         // Steht es im Buch, dann mit seinem Ausschnitt.
         let photo = design.photo.flatMap { $0.file == file ? $0 : nil }, frame = photo == nil ? nil : design.frame
         VStack(alignment: .leading, spacing: 10) {
-        Text("Foto").font(.headline)
+        PanelHead("Foto")
         picture(url, photo, frame)
-        if let photo, let frame { crop(photo, frame) }
+        if let photo, let frame { crop(photo, frame); moves }
+        PanelPart("Aufnahme").padding(.top, 4)
         VStack(alignment: .leading, spacing: 4) {
             Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle).help(url.path)
             if ready { Label(date?.formatted(.dateTime.day().month(.wide).year().hour().minute().locale(Locale(identifier: "de_DE"))) ?? "Kein Aufnahmedatum", systemImage: "calendar") }
             if let place { Label(place.text(country: true), systemImage: "mappin") } else if places.knows(url) { Label("Kein Ort bekannt", systemImage: "mappin.slash") }
-        }.font(.callout).foregroundStyle(.secondary)
+        }.font(.callout)
             .task(id: "\(file)|\(design.renewed)") { let found = await Task.detached { captureDate(url) }.value; if !Task.isCancelled { date = found; ready = true } }
+        Button("Ort und Datum festlegen …") { design.note(file) }.controlSize(.small)
         // Auf dem Cover gibt es keine Ortsnamen.
         if photo != nil, design.page != BookCover.id {
+            PanelPart("Unter dem Foto").padding(.top, 4)
             Toggle("Ortsbeschriftung zeigen", isOn: Binding(get: { shown }, set: { design.setCaption(file, $0) })).help("Den Ortsnamen zu diesem Foto schreiben. Dafür gehen seine Koordinaten an Apple.")
             if let land = design.land(file) {
                 Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(file) }, set: { design.setCountry(file, $0) })).help("Im Buch steht dann „\(land.text(country: true))“")
             }
             if design.oneCaption(file) { Text("Alle Fotos dieser Seite sind am selben Ort. Der Name steht deshalb nur einmal da, " + (shown ? "bei diesem Foto." : "bei einem anderen Foto. Schaltest du ihn hier ein, wandert er zu diesem.")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }
-        Button("Ort und Datum festlegen …") { design.note(file) }.controlSize(.small)
         if photo != nil, design.page != BookCover.id { NoteField(design: design, file: file) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1117,6 +1112,14 @@ struct PhotoDetails: View {
             }
             if design.coarse(photo, frame) { Label("Zu wenig Bildpunkte für diese Größe. Nimm ein kleineres Feld oder verkleinere den Zoom.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         }
+    }
+    /// Tauschen und Herausnehmen, solange das Foto im Buch steht.
+    @ViewBuilder private var moves: some View {
+        HStack {
+            Button(design.swapping == nil ? "Tauschen" : "Abbrechen") { design.swapping = design.swapping == nil ? design.page.flatMap { page in design.slot.map { .init(page: page, slot: $0) } } : nil }.help("Danach auf das andere Foto klicken")
+            Button("Herausnehmen") { design.clearSlot() }.help("Das Foto bleibt im Fotobuch und steht unter „Nicht platziert“")
+        }.controlSize(.small)
+        if design.swapping != nil { Text("Klicke jetzt auf das Foto, mit dem du tauschen willst.").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
     }
     static let room = CGSize(width: 240, height: 190)
     private func picture(_ url: URL, _ photo: BookPhoto?, _ frame: CGRect?) -> some View {

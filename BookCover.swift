@@ -346,7 +346,7 @@ private struct CoverWords: View {
     @State private var focused = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title)
+            PanelPart(title)
             WritingField(text: $text, focused: { focused = $0 }, escape: leave, name: title, tabs: true).frame(height: 44).padding(2)
                 .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Color.accentColor : .gray.opacity(0.4), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
         }
@@ -362,9 +362,14 @@ struct CoverPanel: View {
     }
     var body: some View {
         HStack {
-            Text("Cover").font(.headline); Spacer()
+            PanelHead("Cover"); Spacer()
             Button { design.removeCover() } label: { Image(systemName: "trash") }.help("Cover entfernen. Seine Fotos stehen danach unter „Nicht platziert“.").accessibilityLabel("Cover entfernen")
         }
+        if cover.style != .wrap {
+            ColorRows(title: "Hintergrundfarbe", chosen: cover.color) { v, live in design.setCover(live ? "color" : nil) { $0.color = v } }
+        }
+        Divider()
+        PanelHead("Layout")
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(114), spacing: 10), count: 2), alignment: .leading, spacing: 10) {
             ForEach(BookCover.Style.allCases, id: \.self) { style in
                 let on = cover.style == style
@@ -376,6 +381,7 @@ struct CoverPanel: View {
         if cover.hasFront { chooser(0, cover.style == .wrap ? "Foto" : "Foto vorne") }
         if cover.hasBack { chooser(1, "Foto hinten") }
         Divider()
+        PanelHead("Titel und Untertitel")
         CoverWords(title: "Titel", text: bind(\.title, "title"), leave: design.leaveField)
         // Bücher aus älteren Versionen können krumme Größen haben, die bleiben wählbar.
         SizeRow(sizes: BookCover.sizes, points: cover.points) { v in design.setCover { $0.points = v } }
@@ -386,21 +392,20 @@ struct CoverPanel: View {
                 .help("Automatisch: passend zur Größe des Titels, jetzt \(Int(cover.autoSubPoints.rounded())) pt")
         }
         TraitRow(bold: Binding(get: { cover.subBold ?? false }, set: { on in design.setCover { $0.subBold = on ? true : nil } }), italic: Binding(get: { cover.subItalic ?? false }, set: { on in design.setCover { $0.subItalic = on ? true : nil } }), name: "Untertitel")
-        Divider()
-        Toggle("Titel auf den Buchrücken", isOn: bind(\.spine, "spine"))
+        PanelPart("Für beide")
         FontChooser(family: cover.family, face: cover.face) { family, face in design.setCover { $0.family = family; if let face { $0.face = face } } }
         AlignRow(align: cover.align ?? .center) { v in design.setCover { $0.align = v == .center ? nil : v } }
         if cover.style.over { PanelRow("Lage") { Segments(name: "Lage", options: BookCover.Place.allCases.map { ($0, $0.title, nil) }, chosen: cover.place) { v in design.setCover { $0.place = v } } } }
         ColorRows(title: "Textfarbe", chosen: cover.ink, plain: cover.style.over || BookPaper.dark(cover.color) ? 0xFFFFFF : 0x262626, reset: { design.setCover { $0.ink = nil } }) { v, live in design.setCover(live ? "ink" : nil) { $0.ink = v } }
-        if cover.pale { Label("Diese Textfarbe ist auf dem Hintergrund kaum zu sehen.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-        if cover.style != .wrap {
-            ColorRows(title: "Hintergrundfarbe", chosen: cover.color) { v, live in design.setCover(live ? "color" : nil) { $0.color = v } }
-        }
-        Text("Der Buchrücken ist bei \(design.book.pages.count) Seiten \(Int(shape.spine)) mm breit. Ändert sich die Seitenzahl, passt sich das Cover an.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if cover.pale { PanelNote("Diese Textfarbe ist auf dem Hintergrund kaum zu sehen.", warn: true) }
+        Divider()
+        PanelHead("Buchrücken")
+        Toggle("Titel auf den Buchrücken", isOn: bind(\.spine, "spine"))
+        PanelNote("Der Titel steht dort in derselben Schriftart. Der Buchrücken ist bei \(design.book.pages.count) Seiten \(Int(shape.spine)) mm breit. Ändert sich die Seitenzahl, passt sich das Cover an.")
     }
     private func chooser(_ slot: Int, _ title: String) -> some View {
         HStack {
-            Text(title); Spacer()
+            Text(title).controlSize(.regular); Spacer()
             if cover.photos[slot] != nil { Button("Entfernen") { design.clear(.init(page: BookCover.id, slot: slot)) } }
             Button("Wählen …") { choosing = slot }.disabled(design.picks.isEmpty)
                 .popover(isPresented: Binding(get: { choosing == slot }, set: { if !$0 { choosing = nil } }), arrowEdge: .leading) {
