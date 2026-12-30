@@ -410,20 +410,35 @@ import SwiftUI
     /// Alle Ortsnamen ein oder aus. Einzelne Einstellungen gelten danach nicht mehr.
     func setCaptions(_ on: Bool) { change { $0.captions = on; $0.own = nil } }
     /// Fotos derselben Seite, die sich einen Ortsnamen teilen, sonst nur dieses.
-    private func sharing(_ file: String) -> [String] {
+    private func sharing(_ file: String, shown: Bool = true) -> [String] {
         guard let sheet = book.pages.first(where: { $0.photos.contains { $0?.file == file } }) else { return [file] }
         let files = sheet.photos.compactMap { $0?.file }, places = files.map { PlaceNames.shared.places[url($0)] }
-        guard files.count > 1, files.allSatisfy(book.labels), let first = places[0], places.allSatisfy({ $0 == first }) else { return [file] }
+        guard files.count > 1, !shown || files.allSatisfy(book.labels), let first = places[0], places.allSatisfy({ $0 == first }) else { return [file] }
         return files
     }
     func sharesCaption(_ file: String) -> Bool { sharing(file).count > 1 }
+    /// Alle Fotos der Seite sind am selben Ort, und genau eines trägt den Namen.
+    func oneCaption(_ file: String) -> Bool { let all = sharing(file, shown: false); return all.count > 1 && all.filter(showsCaption).count == 1 }
+    /// Ob der Ortsname bei diesem Foto wirklich steht. Teilt sich die Seite einen, gilt das nur für das eine Foto, das ihn trägt.
+    func showsCaption(_ file: String) -> Bool {
+        guard sharesCaption(file), let sheet = book.pages.first(where: { $0.photos.contains { $0?.file == file } }) else { return book.labels(file) }
+        return placed(sheet).named.keys.contains { sheet.photos[$0]?.file == file }
+    }
     /// Ein gemeinsamer Ortsname verschwindet für die ganze Seite, sonst rückte er nur zum nächsten Foto.
+    /// Schaltest du ihn bei einem anderen Foto ein, wandert er dorthin.
     func setCaption(_ file: String, _ on: Bool) {
-        let files = on ? [file] : sharing(file)
+        // `all`: alle Fotos der Seite, falls sie am selben Ort sind, auch ausgeschaltete. Dort steht der Name nur einmal.
+        let before = sharing(file), all = sharing(file, shown: false)
         change { b in
             var own = b.own ?? [:]
-            for f in files { own[f] = on == b.captions ? nil : on }
+            func set(_ f: String, _ on: Bool) { own[f] = on == b.captions ? nil : on }
+            for f in on ? [file] : before { set(f, on) }
             b.own = own.isEmpty ? nil : own
+            guard on else { return }
+            guard all.count > 1 else { return }
+            for f in all where f != file { set(f, false) }
+            b.own = own.isEmpty ? nil : own
+            if let c = b.countries, all.contains(where: c.contains), !c.contains(file) { b.countries = c + [file] }
         }
     }
     /// Schrift aller Ortsnamen im Buch.
@@ -431,10 +446,10 @@ import SwiftUI
         change(same.map { "lettering-" + $0 }) { b in var next = b.lettering ?? BookLettering(); body(&next); b.lettering = next == BookLettering() ? nil : next }
     }
     /// Schreibt bei einem Foto zum Ort auch das Land dazu.
-    func setCountry(_ file: String, _ on: Bool) { change { $0.countries = ($0.countries ?? []).filter { $0 != file } + (on ? [file] : []) } }
-    func showsCountry(_ file: String) -> Bool { book.countries?.contains(file) ?? false }
+    func setCountry(_ file: String, _ on: Bool) { let all = sharing(file); change { $0.countries = ($0.countries ?? []).filter { !all.contains($0) } + (on ? [file] : []) } }
+    func showsCountry(_ file: String) -> Bool { book.countries.map { sharing(file).contains(where: $0.contains) } ?? false }
     /// Der Ort eines Fotos, falls sein Ortsname eingeschaltet ist und sein Land bekannt ist.
-    func land(_ file: String) -> Place? { book.labels(file) ? PlaceNames.shared.places[url(file)].flatMap { $0.country.isEmpty || $0.country == $0.name ? nil : $0 } : nil }
+    func land(_ file: String) -> Place? { showsCaption(file) ? PlaceNames.shared.places[url(file)].flatMap { $0.country.isEmpty || $0.country == $0.name ? nil : $0 } : nil }
     /// Überzählige Fotos sind danach nicht mehr platziert.
     func apply(_ template: BookTemplate) {
         guard let page else { return }
@@ -733,7 +748,7 @@ struct BookPageView: View {
                     Button("Tauschen") { design.swapping = nil; design.select(spot); design.swapping = spot }
                     if design.book.cover?.hasFront == true { Button("Als Titelfoto auf das Cover") { design.swap(spot, .init(page: BookCover.id, slot: 0)) } }
                     Button("Eigenschaften zeigen") { design.inspect(spot) }
-                    Toggle("Ortsbeschriftung zeigen", isOn: Binding(get: { design.book.labels(photo.file) }, set: { design.setCaption(photo.file, $0) }))
+                    Toggle("Ortsbeschriftung zeigen", isOn: Binding(get: { design.showsCaption(photo.file) }, set: { design.setCaption(photo.file, $0) }))
                     if design.land(photo.file) != nil { Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(photo.file) }, set: { design.setCountry(photo.file, $0) })) }
                     Button("Von der Seite nehmen") { design.clear(spot) }
                     Button("Aus dem Fotobuch entfernen") { design.remove(photo.file) }
@@ -1026,7 +1041,7 @@ struct PhotoDetails: View {
     @State private var date: Date?
     @State private var ready = false
     var body: some View {
-        let url = design.url(file), shown = design.book.labels(file), place = PhotoNotes.shared[url]?.place ?? places.places[url]
+        let url = design.url(file), shown = design.showsCaption(file), place = PhotoNotes.shared[url]?.place ?? places.places[url]
         // Steht es im Buch, dann mit seinem Ausschnitt.
         let photo = design.photo.flatMap { $0.file == file ? $0 : nil }, frame = photo == nil ? nil : design.frame
         VStack(alignment: .leading, spacing: 10) {
@@ -1044,7 +1059,7 @@ struct PhotoDetails: View {
             if let land = design.land(file) {
                 Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(file) }, set: { design.setCountry(file, $0) })).help("Im Buch steht dann „\(land.text(country: true))“")
             }
-            if design.sharesCaption(file) { Text("Alle Fotos dieser Seite sind am selben Ort. Der Name steht deshalb nur einmal da und wird für die ganze Seite ausgeschaltet.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if design.oneCaption(file) { Text("Alle Fotos dieser Seite sind am selben Ort. Der Name steht deshalb nur einmal da, " + (shown ? "bei diesem Foto." : "bei einem anderen Foto. Schaltest du ihn hier ein, wandert er zu diesem.")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }
         Button("Ort und Datum festlegen …") { design.note(file) }.controlSize(.small)
         }.frame(maxWidth: .infinity, alignment: .leading)
