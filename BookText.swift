@@ -162,6 +162,14 @@ struct BookLettering: Codable, Equatable, Sendable {
         func wide(_ t: String) -> Double { t.isEmpty ? 0 : CTLineGetTypographicBounds(line(t, inside: inside).line, nil, nil, nil) }
         let (l, r) = Self.edges(slot, inside: inside, format), n = wide(note); return n <= Self.share(n, wide(place ?? ""), (r - l)/BookCover.mm).note
     }
+    /// Wo Bildunterschrift und Ortsname auf der Seite stehen, zum Anklicken.
+    func areas(_ text: String?, _ slot: CGRect, inside: Bool, _ format: BookFormat, note: String?) -> (note: CGRect?, place: CGRect?) {
+        func wide(_ t: String?) -> Double { t.flatMap { $0.isEmpty ? nil : CTLineGetTypographicBounds(line($0, inside: inside).line, nil, nil, nil) } ?? 0 }
+        let (left, right) = Self.edges(slot, inside: inside, format), n = wide(note), p = wide(text), parts = Self.share(n, p, (right - left)/BookCover.mm), tall = points*BookCover.mm*1.3
+        let top = inside ? BookPrint.corner(slot, format).y - tall*0.8 : slot.maxY
+        func box(_ width: Double, atLeft: Bool) -> CGRect { let w = width*BookCover.mm; return CGRect(x: atLeft ? left : right - w, y: top, width: w, height: inside ? tall : max(tall, BookTemplate.gap)) }
+        return (n > 0 ? box(min(n, parts.note), atLeft: p > 0) : nil, p > 0 ? box(min(p, parts.place), atLeft: false) : nil)
+    }
     /// Zeichnet einen Ortsnamen rechts unter sein Foto und die Bildunterschrift links, bei `inside` unten hinein. Ohne Ortsnamen steht die Bildunterschrift rechts. Bearbeiten, Vorschau und Druck benutzen dieselbe Funktion.
     /// `c` rechnet in Millimetern mit Ursprung unten links, `height` ist die Höhe der Seite.
     func draw(_ c: CGContext, _ text: String?, _ slot: CGRect, inside: Bool, _ format: BookFormat, height: Double, dark: Bool = false, note: String? = nil) {
@@ -257,8 +265,7 @@ struct BookTextView: View {
                         else if text.isEmpty { Rectangle().strokeBorder(.gray.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4])) }
                     }
                     .onHover { ($0 ? NSCursor.openHand : NSCursor.arrow).set() }
-                    .onTapGesture(count: 2) { design.pickText(page, text.id, typing: true) }
-                    .simultaneousGesture(TapGesture().onEnded { design.pickText(page, text.id); design.asks += 1 })
+                    .onTapGesture { design.pickText(page, text.id, typing: true); design.asks += 1 }
                     .highPriorityGesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("book")).onChanged { v in
                         design.pickText(page, text.id)
                         let next = text.moved(v.translation.width/scale, v.translation.height/scale, format); draft = next.text; middle = next.middle
@@ -269,7 +276,7 @@ struct BookTextView: View {
                         Button("Duplizieren") { design.copyText(page, text.id) }
                         Button("Text löschen") { design.deleteText(page, text.id) }
                     }
-                    .help("Doppelklick zum Schreiben, Ziehen zum Verschieben")
+                    .help("Klicken zum Schreiben, Ziehen zum Verschieben")
                     .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(text.isEmpty ? "Leerer Text" : "Text: " + text.text)
                     .background { if let frames { GeometryReader { geo in
                         let area = geo.frame(in: .named("book"))
@@ -280,7 +287,8 @@ struct BookTextView: View {
                     let mm = BookCover.mm, inner = box.insetBy(dx: now.pad, dy: now.pad)
                     PageWriting(text: now, size: CGSize(width: inner.width/mm, height: inner.height/mm), change: { words in design.setText(page, text.id, "words") { $0.text = words } },
                                 done: { if design.text == text.id, design.typing { design.typing = false; design.leaveField() } },
-                                gone: { if !(NSApp.keyWindow?.firstResponder is NSText) { design.leaveField() } })
+                                // Wurde gleich der nächste Text angeklickt, gehören ihm die Tasten.
+                                gone: { if !design.typing, design.field == nil, !(NSApp.keyWindow?.firstResponder is NSText) { design.leaveField() } })
                         .frame(width: inner.width*scale, height: inner.height*scale).offset(x: inner.minX*scale, y: inner.minY*scale)
                 }
                 if chosen { grip(true, box, format); grip(false, box, format) }
@@ -317,7 +325,7 @@ struct BookTexts: View {
                         NewTextButton(styles: design.styles, add: { design.startText($0) }, ask: { task = $0 }).disabled(!design.canStartText)
                         if design.copied { Button("Einfügen") { design.pasteText() }.disabled(!design.canAddText || design.page == nil).help("Kopierten Text auf der gewählten Seite einfügen (⌘V)") }
                     }
-                    Text(design.page == BookCover.id ? "Titel und Untertitel des Covers schreibst du unter „Layout“. Freie Texte gibt es nur auf den Seiten." : "Klicke auf „Neuer Text“ und dann auf die Stelle im Buch, an der er stehen soll. Vorhandene Texte änderst du mit einem Doppelklick direkt auf der Seite. Fotos bleiben hier fest an ihrem Platz.")
+                    Text(design.page == BookCover.id ? "Titel und Untertitel des Covers schreibst du unter „Layout“. Freie Texte gibt es nur auf den Seiten." : "Klicke auf „Neuer Text“ und dann auf die Stelle im Buch, an der er stehen soll. Vorhandene Texte änderst du direkt auf der Seite: einfach darauf klicken. Fotos bleiben hier fest an ihrem Platz.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
@@ -346,7 +354,7 @@ struct BookTexts: View {
             SizeRow(sizes: BookLettering.sizes, points: now.points) { v in design.setLettering { $0.points = v } }
             ColorRows(title: "Textfarbe", chosen: now.ink, plain: BookLettering.plain, reset: { design.setLettering { $0.ink = nil } }) { v, live in design.setLettering(live ? "ink" : nil) { $0.ink = v } }
             if design.book.lettering != nil { Button("Zurücksetzen") { design.setLettering { $0 = BookLettering() } }.controlSize(.small).help("Wieder „Modern“ in 10 pt mit automatischer Farbe") }
-            Text("Die Schrift gilt für alle Ortsnamen und Bildunterschriften in diesem Buch. Beide schaltest du auch einzeln ein und aus: Doppelklick auf das Foto. Bei randlosen Fotos stehen sie im Foto und bleiben weiß, damit sie lesbar sind.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Die Schrift gilt für alle Ortsnamen und Bildunterschriften in diesem Buch. Klicke im Buch darauf, um sie zu ändern. Einzeln schaltest du sie nach einem Doppelklick auf das Foto ein und aus, dort steht auch „Land zum Ort schreiben“. Bei randlosen Fotos stehen sie im Foto und bleiben weiß, damit sie lesbar sind.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
             Text("Unter den Fotos steht dann, wo sie aufgenommen wurden. Für ein einzelnes Foto: Doppelklick darauf und „Ortsbeschriftung zeigen“ wählen.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -379,7 +387,7 @@ struct TextPanel: View {
         TextLook(style: Binding(get: { TextStyle(name: "", from: text) }, set: { style in set(style.ink == text.ink ? nil : "ink") { style.apply(to: &$0) } }))
         PanelPart("Mittig auf die Seite setzen")
         HStack { Button("Waagerecht") { center(true) }; Button("Senkrecht") { center(false) } }.controlSize(.small)
-        Text("Doppelklicke auf der Seite in den Text, um dort zu schreiben. Rot unterstrichene Wörter kennt die Rechtschreibprüfung nicht, ein Rechtsklick zeigt Vorschläge. Mit Escape bist du fertig und kannst den Text an seinen Platz ziehen. Mit den Punkten links und rechts änderst du die Breite. ⌘C kopiert ihn. Klicke danach auf eine andere Seite und füge ihn mit ⌘V ein.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text("Klicke auf der Seite auf den Text, um dort zu schreiben. Rot unterstrichene Wörter kennt die Rechtschreibprüfung nicht, ein Rechtsklick zeigt Vorschläge. Mit Escape bist du fertig und kannst den Text an seinen Platz ziehen. Mit den Punkten links und rechts änderst du die Breite. ⌘C kopiert ihn. Klicke danach auf eine andere Seite und füge ihn mit ⌘V ein.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
     private func center(_ across: Bool) {
         let box = text.frame(design.format), trim = design.format.trim

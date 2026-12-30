@@ -184,6 +184,28 @@ struct BookCover: Codable, Equatable, Sendable {
         return (CTFramesetterSuggestFrameSizeWithConstraints(CTFramesetterCreateWithAttributedString(text), CFRange(), nil, CGSize(width: width/Self.mm, height: 10000), nil).height + 1)*Self.mm
     }
     private func textHeight(_ width: Double) -> Double { min(height(text(width, .black), width), 90) }
+    /// Oberkante und Höhe von Titel und Untertitel in der Fläche.
+    private func lie(_ words: NSAttributedString, _ area: CGRect) -> (top: Double, height: Double) {
+        let h = min(height(words, area.width), area.height)
+        switch style {
+        case .margin: return (area.maxY - min(h, 90), h)
+        case .text: return (area.midY - h/2, h)
+        default: return (place == .top ? area.minY : place == .middle ? area.midY - h/2 : area.maxY - h, h)
+        }
+    }
+    /// Wo Titel und Untertitel stehen, zum Anklicken. So breit wie die Schrift, damit das Foto daneben erreichbar bleibt.
+    func areas(_ shape: CoverShape) -> (title: CGRect?, subtitle: CGRect?) {
+        let area = shape.panel, all = text(area.width, .black)
+        guard all.length > 0 else { return (nil, nil) }
+        var one = self, two = self; one.subtitle = ""; two.title = ""
+        let (top, h) = lie(all, area), a = one.text(area.width, .black), b = two.text(area.width, .black), split = b.length == 0 ? h : a.length == 0 ? 0 : min(h, height(a, area.width))
+        func box(_ words: NSAttributedString, _ from: Double, _ to: Double) -> CGRect? {
+            guard words.length > 0, to > from else { return nil }
+            let w = min(area.width, CTFramesetterSuggestFrameSizeWithConstraints(CTFramesetterCreateWithAttributedString(words), CFRange(), nil, CGSize(width: area.width/Self.mm, height: 10000), nil).width*Self.mm)
+            return CGRect(x: align == .left ? area.minX : align == .right ? area.maxX - w : area.midX - w/2, y: top + from, width: w, height: to - from)
+        }
+        return (box(a, 0, split), box(b, split, h))
+    }
     /// Zeichnet Titel und Buchrücken. Vorschau und Druck benutzen dieselbe Funktion.
     /// `c` rechnet in Millimetern mit Ursprung unten links, so hoch wie das Cover.
     func drawText(_ c: CGContext, _ shape: CoverShape) {
@@ -199,13 +221,7 @@ struct BookCover: Codable, Equatable, Sendable {
         }
         let words = text(area.width, color)
         if words.length > 0 {
-            let h = min(height(words, area.width), area.height)
-            let top: Double
-            switch style {
-            case .margin: top = area.maxY - min(h, 90)
-            case .text: top = area.midY - h/2
-            default: top = place == .top ? area.minY : place == .middle ? area.midY - h/2 : area.maxY - h
-            }
+            let (top, h) = lie(words, area)
             c.saveGState(); shadow(points*Self.mm); c.scaleBy(x: Self.mm, y: Self.mm); c.textMatrix = .identity
             let box = CGRect(x: area.minX/Self.mm, y: (shape.size.height - top - h)/Self.mm, width: area.width/Self.mm, height: h/Self.mm)
             CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(words), CFRange(), CGPath(rect: box, transform: nil), nil), c)
@@ -261,6 +277,11 @@ struct CoverView: View {
                     cover.drawText(c, shape)
                 }
             }.allowsHitTesting(false).accessibilityHidden(true)
+            if !plain, design.swapping == nil {
+                let at = cover.areas(shape)
+                if let box = at.title { TextSpot(box: box, scale: scale, name: "Titel ändern") { design.open(.title, page: BookCover.id) } }
+                if let box = at.subtitle { TextSpot(box: box, scale: scale, name: "Untertitel ändern") { design.open(.subtitle, page: BookCover.id) } }
+            }
             // Kanten des Buchrückens, nur als Hilfe auf dem Bildschirm.
             if !plain { Path { p in for x in [shape.middle.minX, shape.middle.maxX] { p.move(to: CGPoint(x: x*scale, y: 0)); p.addLine(to: CGPoint(x: x*scale, y: shape.whole.height*scale)) } }
                 .stroke(.gray.opacity(0.7), style: StrokeStyle(lineWidth: 0.8, dash: [3])).allowsHitTesting(false) }
@@ -351,12 +372,14 @@ struct FontChooser: View {
 private struct CoverWords: View {
     let title: String
     @Binding var text: String
+    var eager = false
+    var left: () -> Void = {}
     let leave: () -> Void
     @State private var focused = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             PanelPart(title)
-            WritingField(text: $text, focused: { focused = $0 }, escape: leave, name: title, tabs: true).frame(height: 44).padding(2)
+            WritingField(text: $text, focused: { focused = $0; if !$0 { left() } }, escape: leave, name: title, tabs: true, eager: eager).frame(height: 44).padding(2)
                 .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Color.accentColor : .gray.opacity(0.4), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
         }
     }
@@ -391,11 +414,11 @@ struct CoverPanel: View {
         if cover.hasBack { chooser(1, "Foto hinten") }
         Divider()
         PanelHead("Titel und Untertitel")
-        CoverWords(title: "Titel", text: bind(\.title, "title"), leave: design.leaveField)
+        CoverWords(title: "Titel", text: bind(\.title, "title"), eager: design.field == .title, left: { design.left(.title) }, leave: design.leaveField)
         // Bücher aus älteren Versionen können krumme Größen haben, die bleiben wählbar.
         SizeRow(sizes: BookCover.sizes, points: cover.points) { v in design.setCover { $0.points = v } }
         TraitRow(bold: Binding(get: { cover.bold ?? true }, set: { on in design.setCover { $0.bold = on ? nil : false } }), italic: Binding(get: { cover.italic ?? false }, set: { on in design.setCover { $0.italic = on ? true : nil } }), name: "Titel")
-        CoverWords(title: "Untertitel", text: bind(\.subtitle, "subtitle"), leave: design.leaveField)
+        CoverWords(title: "Untertitel", text: bind(\.subtitle, "subtitle"), eager: design.field == .subtitle, left: { design.left(.subtitle) }, leave: design.leaveField)
         PanelRow("Schriftgröße") {
             PanelMenu(options: [(Double?.none, "Automatisch")] + Set(BookCover.subSizes + (cover.subPoints.map { [$0] } ?? [])).sorted().map { (Double?.some($0), "\(Int($0.rounded())) pt") }, chosen: cover.subPoints, name: "Schriftgröße") { v in design.setCover { $0.subPoints = v } }
                 .help("Automatisch: passend zur Größe des Titels, jetzt \(Int(cover.autoSubPoints.rounded())) pt")

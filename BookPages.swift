@@ -59,6 +59,14 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
     private static let one = [[0.0, 0, 1, 1]], beside = [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]], third = 1.0/3
     private static let left3 = [[0, 0, 2*third, 1], [2*third, 0, third, 0.5], [2*third, 0.5, third, 0.5]]
     private static let quad = [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]]
+    /// Zeilen mit so vielen gleich breiten Feldern, alle Zeilen gleich hoch.
+    private static func lines(_ parts: [Int]) -> [[Double]] {
+        let tall = 1/Double(parts.count)
+        return parts.enumerated().flatMap { row, n in (0..<n).map { [Double($0)/Double(n), Double(row)*tall, 1/Double(n), tall] } }
+    }
+    private static let big5 = [[0, 0, 0.5, 1], [0.5, 0, 0.25, 0.5], [0.75, 0, 0.25, 0.5], [0.5, 0.5, 0.25, 0.5], [0.75, 0.5, 0.25, 0.5]]
+    private static let big6 = [[0, 0, 2*third, 2*third], [2*third, 0, third, third], [2*third, third, third, third], [0, 2*third, third, third], [third, 2*third, third, third], [2*third, 2*third, third, third]]
+    private static let big7 = [[0, 0, 0.5, 1]] + (0..<6).map { [0.5 + Double($0 % 2)*0.25, Double($0/2)*third, 0.25, third] }
     private static func w(_ id: String, _ name: String, _ plan: Plan) -> BookTemplate {
         let parts: [Int]; switch plan { case .rows(let p), .columns(let p): parts = p }
         return .init(id: id, name: name, style: .whole, cells: Array(repeating: CGRect(x: 0, y: 0, width: 1, height: 1), count: parts.reduce(0, +)), plan: plan)
@@ -81,6 +89,21 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
         w("ganz4l", "Vier ganze, eins links", .columns([1, 3])), w("ganz4r", "Vier ganze, eins rechts", .columns([3, 1])),
         w("ganz4o", "Vier ganze, eins oben", .rows([1, 3])), w("ganz4p", "Vier ganze, eins unten", .rows([3, 1])),
         w("ganz4n", "Vier ganze nebeneinander", .rows([4])),
+        t("voll5", "Fünf randlos", .bleed, lines([2, 3])), t("rand5", "Zwei oben, drei unten", .margin, lines([2, 3])), t("rand5u", "Drei oben, zwei unten", .margin, lines([3, 2])),
+        t("rand5g", "Groß und vier kleine", .margin, big5), t("ganz5", "Fünf unbeschnitten", .whole, lines([2, 3])),
+        w("ganz5o", "Fünf ganze, zwei oben", .rows([2, 3])), w("ganz5p", "Fünf ganze, drei oben", .rows([3, 2])),
+        w("ganz5l", "Fünf ganze, eins links", .columns([1, 2, 2])), w("ganz5r", "Fünf ganze, eins rechts", .columns([2, 2, 1])),
+        w("ganz5m", "Fünf ganze, eins in der Mitte", .columns([2, 1, 2])), w("ganz5s", "Fünf ganze in zwei Spalten", .columns([2, 3])),
+        t("voll6", "Sechs randlos", .bleed, lines([3, 3])), t("rand6", "Sechs in zwei Zeilen", .margin, lines([3, 3])), t("rand6d", "Sechs in drei Zeilen", .margin, lines([2, 2, 2])),
+        t("rand6g", "Groß und fünf kleine", .margin, big6), t("ganz6", "Sechs unbeschnitten", .whole, lines([3, 3])),
+        w("ganz6z", "Sechs ganze in zwei Zeilen", .rows([3, 3])), w("ganz6d", "Sechs ganze in drei Zeilen", .rows([2, 2, 2])),
+        w("ganz6o", "Sechs ganze, zwei oben", .rows([2, 4])), w("ganz6p", "Sechs ganze, vier oben", .rows([4, 2])),
+        w("ganz6l", "Sechs ganze, eins links", .columns([1, 2, 3])), w("ganz6r", "Sechs ganze, eins rechts", .columns([3, 2, 1])),
+        t("voll7", "Sieben randlos", .bleed, lines([3, 4])), t("rand7", "Drei oben, vier unten", .margin, lines([3, 4])), t("rand7u", "Vier oben, drei unten", .margin, lines([4, 3])),
+        t("rand7g", "Groß und sechs kleine", .margin, big7), t("ganz7", "Sieben unbeschnitten", .whole, lines([3, 4])),
+        w("ganz7o", "Sieben ganze, drei oben", .rows([3, 4])), w("ganz7p", "Sieben ganze, vier oben", .rows([4, 3])),
+        w("ganz7d", "Sieben ganze in drei Zeilen", .rows([2, 3, 2])), w("ganz7m", "Sieben ganze, eins in der Mitte", .columns([3, 1, 3])),
+        w("ganz7l", "Sieben ganze, eins links", .columns([1, 3, 3])), w("ganz7r", "Sieben ganze, eins rechts", .columns([3, 3, 1])),
         t(empty, "Leere Seite", .margin, [])
     ]
     /// Kennung der Vorlage ohne Fotofeld.
@@ -318,8 +341,8 @@ struct BookLayout: Codable, Equatable, Sendable {
         if let count { while pages.count < count { pages.append(.blank()) } }
         return pages
     }
-    /// So viele Fotos passen höchstens auf eine Seite.
-    static let most = BookTemplate.all.map(\.count).max() ?? 1
+    /// So viele Fotos legt der Vorschlag höchstens auf eine Seite. Vorlagen für mehr Fotos wählst du selbst.
+    static let most = 4
     static let rhythm = [1, 2, 3, 1, 4, 2]
     /// Wie viele Fotos auf welche Seite kommen: abwechslungsreich, aber über das Buch gleichmäßig verteilt.
     static func amounts(_ photos: Int, pages: Int) -> [Int] {

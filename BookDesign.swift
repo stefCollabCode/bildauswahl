@@ -20,6 +20,9 @@ import SwiftUI
     @Published var asks = 0
     /// Zählt Doppelklicks auf Fotos. Rechts erscheinen dann ihre Eigenschaften.
     @Published private(set) var details = 0
+    /// Ein Feld in der Leiste, in dem gleich geschrieben wird, weil sein Text im Buch angeklickt wurde. `place` zeigt nur die Schalter zum Ort.
+    enum Field: Equatable { case note, place, title, subtitle }
+    @Published var field: Field?
     /// Zählt hoch, wenn Ort oder Datum eines Fotos festgelegt wurden.
     @Published private(set) var renewed = 0
     /// Ein neuer Text wartet auf den Klick an seine Stelle.
@@ -472,7 +475,8 @@ import SwiftUI
     func setCountry(_ file: String, _ on: Bool) { let all = sharing(file); change { $0.countries = ($0.countries ?? []).filter { !all.contains($0) } + (on ? [file] : []) } }
     func showsCountry(_ file: String) -> Bool { book.countries.map { sharing(file).contains(where: $0.contains) } ?? false }
     /// Der Ort eines Fotos, falls sein Ortsname eingeschaltet ist und sein Land bekannt ist.
-    func land(_ file: String) -> Place? { showsCaption(file) ? PlaceNames.shared.places[url(file)].flatMap { $0.country.isEmpty || $0.country == $0.name ? nil : $0 } : nil }
+    /// Teilen sich die Fotos einer Seite einen Namen, gilt das für jedes von ihnen, auch wenn der Name bei einem anderen steht.
+    func land(_ file: String) -> Place? { book.labels(file) ? PlaceNames.shared.places[url(file)].flatMap { $0.country.isEmpty || $0.country == $0.name ? nil : $0 } : nil }
     /// Überzählige Fotos sind danach nicht mehr platziert.
     func apply(_ template: BookTemplate) {
         guard let page else { return }
@@ -511,14 +515,23 @@ import SwiftUI
         change { b in for i in b.pages.indices where ids.contains(b.pages[i].id) { b.pages[i].use(BookTemplate.whole(b.pages[i].photos.count)) } }
     }
     func select(_ spot: Spot) {
+        field = nil
         if let from = swapping { swapping = nil; swap(from, spot); return }
         page = spot.page; slot = spot.slot; lastChange = nil
     }
     /// Doppelklick: markiert das Foto und zeigt rechts seine Eigenschaften.
     func inspect(_ spot: Spot) {
         guard placing == nil, book[spot.page, spot.slot] != nil else { return }
-        page = spot.page; slot = spot.slot; details += 1
+        field = nil; page = spot.page; slot = spot.slot; details += 1
     }
+    /// Klick auf einen Text unter einem Foto oder auf dem Cover: öffnet rechts sein Feld.
+    func open(_ field: Field, page: UUID, slot: Int? = nil) {
+        guard placing == nil else { return }
+        self.page = page; self.slot = slot; text = nil; lastChange = nil
+        self.field = field; details += 1
+    }
+    /// Das Schreiben in diesem Feld ist beendet.
+    func left(_ field: Field) { if self.field == field { self.field = nil } }
     func swap(_ a: Spot, _ b: Spot) {
         guard a != b, book.has(b.page), b.slot < book.slots(b.page) else { return }
         if (a.page == BookCover.id) != (b.page == BookCover.id) {
@@ -711,6 +724,17 @@ private struct BookCaption: View {
     }
 }
 
+/// Unsichtbare Fläche über einem gezeichneten Text. Ein Klick öffnet rechts sein Feld.
+struct TextSpot: View {
+    let box: CGRect, scale: Double, name: String, open: () -> Void
+    var body: some View {
+        Color.clear.contentShape(Rectangle()).frame(width: box.width*scale, height: box.height*scale)
+            .onHover { ($0 ? NSCursor.pointingHand : NSCursor.arrow).set() }.onTapGesture(perform: open).help(name)
+            .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(name)
+            .offset(x: box.minX*scale, y: box.minY*scale)
+    }
+}
+
 /// Eine Seite, so wie sie nach dem Beschnitt aussieht.
 struct BookPageView: View {
     @ObservedObject var design: BookDesign
@@ -736,6 +760,11 @@ struct BookPageView: View {
                     .offset(x: slot.minX*scale, y: slot.minY*scale)
                 if i < sheet.photos.count, let photo = sheet.photos[i], labelled || design.book.note(photo.file) != nil {
                     BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.inside(i, slots, format), format: format, scale: scale, lettering: design.book.lettering ?? BookLettering(), dark: BookPaper.dark(design.book.paper(sheet)), text: named[i], note: design.book.note(photo.file), ask: labelled)
+                    if !plain, design.swapping == nil {
+                        let at = (design.book.lettering ?? BookLettering()).areas(named[i], slot, inside: sheet.inside(i, slots, format), format, note: design.book.note(photo.file))
+                        if let box = at.note { TextSpot(box: box, scale: scale, name: "Bildunterschrift ändern") { design.open(.note, page: sheet.id, slot: i) } }
+                        if let box = at.place { TextSpot(box: box, scale: scale, name: "Ortsbeschriftung ändern") { design.open(.place, page: sheet.id, slot: i) } }
+                    }
                 }
             }
             ForEach(sheet.words) { BookTextView(design: design, page: sheet.id, text: $0, scale: scale, frames: frames) }
@@ -987,8 +1016,9 @@ struct TemplateIcon: View {
 struct BookPanel: View {
     @ObservedObject var design: BookDesign
     @ObservedObject private var places = PlaceNames.shared
+    static let below = "unter dem Foto"
     var body: some View {
-        ScrollView {
+        ScrollViewReader { reader in ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if design.page == BookCover.id, let cover = design.book.cover, let shape = design.shape {
                     if let slot = design.slot, let photo = cover.shown(slot) { details(photo); Divider() }
@@ -1013,7 +1043,7 @@ struct BookPanel: View {
                     PanelHead("Layout")
                     if design.cuts(sheet) { whole(sheet) }
                     OwnLayouts(design: design, sheet: sheet)
-                    ForEach(0...4, id: \.self) { n in
+                    ForEach(0...7, id: \.self) { n in
                         PanelPart(n == 0 ? "Ohne Foto" : n == 1 ? "1 Foto" : "\(n) Fotos")
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
                             ForEach(design.options(sheet, n), id: \.template.id) { t, frames, chosen in
@@ -1027,6 +1057,9 @@ struct BookPanel: View {
                     Text("Hellgrau: Die Fotos bleiben ganz. Dunkelgrau: Sie füllen das Feld und werden dafür angeschnitten.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) } }
                 } else { Text("Klicke auf eine Seite, um ihre Vorlage zu ändern, oder doppelt auf ein Foto, um seine Eigenschaften zu sehen.").foregroundStyle(.secondary) }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        // Wer auf den Text unter einem Foto klickt, sieht gleich die Einstellungen dazu.
+        .onAppear { if design.field == .note || design.field == .place { DispatchQueue.main.async { reader.scrollTo(Self.below, anchor: .top) } } }
         // Ein Doppelklick beginnt wieder oben, dort stehen die Eigenschaften.
         }.id(design.details)
     }
@@ -1051,7 +1084,7 @@ struct NoteField: View {
         let note = design.book.notes?[file] ?? BookNote(), blank = note.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         VStack(alignment: .leading, spacing: 6) {
             Toggle("Bildunterschrift zeigen", isOn: Binding(get: { note.on }, set: { on in design.setNote(file) { $0.on = on } })).help("Dein eigener Text unter diesem Foto. Steht dort auch der Ort, kommt der Text nach links, sonst nach rechts.")
-            WritingField(text: Binding(get: { note.text }, set: { write($0) }), focused: { focused = $0 }, escape: design.leaveField, name: "Bildunterschrift", tabs: true).frame(height: 44).padding(2)
+            WritingField(text: Binding(get: { note.text }, set: { write($0) }), focused: { focused = $0; if !$0 { design.left(.note) } }, escape: design.leaveField, name: "Bildunterschrift", tabs: true, eager: design.field == .note).frame(height: 44).padding(2)
                 .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Color.accentColor : .gray.opacity(0.4), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
                 .overlay(alignment: .topLeading) { if note.text.isEmpty { Text("Eigener Text").foregroundStyle(.secondary).padding(.leading, 11).padding(.top, 6).allowsHitTesting(false) } }
             if !note.on, !blank { hint("Der Text steht erst im Buch, wenn du „Bildunterschrift zeigen“ einschaltest.", .secondary) }
@@ -1093,10 +1126,15 @@ struct PhotoDetails: View {
         Button("Ort und Datum festlegen …") { design.note(file) }.controlSize(.small)
         // Auf dem Cover gibt es keine Ortsnamen.
         if photo != nil, design.page != BookCover.id {
-            PanelPart("Unter dem Foto").padding(.top, 4)
+            PanelPart("Unter dem Foto").padding(.top, 4).id(BookPanel.below)
             Toggle("Ortsbeschriftung zeigen", isOn: Binding(get: { shown }, set: { design.setCaption(file, $0) })).help("Den Ortsnamen zu diesem Foto schreiben. Dafür gehen seine Koordinaten an Apple.")
-            if let land = design.land(file) {
-                Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(file) }, set: { design.setCountry(file, $0) })).help("Im Buch steht dann „\(land.text(country: true))“")
+            // Immer zu sehen, damit der Schalter nicht gesucht werden muss. Geht er gerade nicht, steht der Grund darunter.
+            let land = design.land(file)
+            Toggle("Land zum Ort schreiben", isOn: Binding(get: { land != nil && design.showsCountry(file) }, set: { design.setCountry(file, $0) })).disabled(land == nil)
+                .help(land.map { "Im Buch steht dann „\($0.text(country: true))“" } ?? "Das Land steht hinter dem Ortsnamen")
+            if land == nil {
+                Text(!design.book.labels(file) ? "Schalte zuerst „Ortsbeschriftung zeigen“ ein." : places.knows(url) ? "Zu diesem Foto ist kein Land bekannt. Mit „Ort und Datum festlegen …“ trägst du es ein." : "Der Ort wird noch gesucht.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if design.oneCaption(file) { Text("Alle Fotos dieser Seite sind am selben Ort. Der Name steht deshalb nur einmal da, " + (shown ? "bei diesem Foto." : "bei einem anderen Foto. Schaltest du ihn hier ein, wandert er zu diesem.")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }

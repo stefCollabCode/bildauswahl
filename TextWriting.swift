@@ -54,12 +54,12 @@ final class WritingCoordinator: NSObject, NSTextViewDelegate {
 struct WritingField: NSViewRepresentable {
     @Binding var text: String
     var focused: (Bool) -> Void = { _ in }, escape: () -> Void = {}
-    var name = "Text schreiben", tabs = false
+    var name = "Text schreiben", tabs = false, eager = false
     func makeCoordinator() -> WritingCoordinator { WritingCoordinator() }
     func makeNSView(context: Context) -> NSScrollView {
         let area = NSScrollView(), view = WritingView.make()
         view.font = .preferredFont(forTextStyle: .body); view.textColor = .labelColor; view.textContainerInset = NSSize(width: 4, height: 4)
-        view.autoresizingMask = [.width]; view.delegate = context.coordinator; view.string = text
+        view.autoresizingMask = [.width]; view.delegate = context.coordinator; view.string = text; view.eager = eager
         view.setAccessibilityLabel(name); context.coordinator.tabs = tabs
         area.documentView = view; area.hasVerticalScroller = true; area.autohidesScrollers = true; area.drawsBackground = false; area.borderType = .noBorder
         return area
