@@ -137,10 +137,10 @@ struct BookLettering: Codable, Equatable, Sendable {
     }
     /// Zeichnet einen Ortsnamen unter sein Foto oder, bei `inside`, unten rechts hinein. Bearbeiten, Vorschau und Druck benutzen dieselbe Funktion.
     /// `c` rechnet in Millimetern mit Ursprung unten links, `height` ist die Höhe der Seite.
-    func draw(_ c: CGContext, _ text: String, _ slot: CGRect, inside: Bool, _ format: BookFormat, height: Double) {
+    func draw(_ c: CGContext, _ text: String, _ slot: CGRect, inside: Bool, _ format: BookFormat, height: Double, dark: Bool = false) {
         // Gerechnet wird in Punkt wie bei den freien Texten. Apples Grundschrift hat je nach Größe andere Buchstabenformen und Abstände.
         let k = 1/BookCover.mm, size = points
-        let style: [NSAttributedString.Key: Any] = [.font: BookCover.font(family, face, size, inside ? .medium : .regular), .foregroundColor: inside ? NSColor.white : ink.flatMap { NSColor(cgColor: BookText.color($0)) } ?? NSColor(white: 0.25, alpha: 1)]
+        let style: [NSAttributedString.Key: Any] = [.font: BookCover.font(family, face, size, inside ? .medium : .regular), .foregroundColor: inside ? NSColor.white : ink.flatMap { NSColor(cgColor: BookText.color($0)) } ?? NSColor(white: dark ? 0.95 : 0.25, alpha: 1)]
         var line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: style))
         let room = (slot.width - (inside ? 10 : 0))*k
         // Die Schrift bleibt immer gleich groß, ein zu langer Name wird gekürzt.

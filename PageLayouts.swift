@@ -1,0 +1,324 @@
+import SwiftUI
+
+// Eigene Layouts und die Hintergrundfarbe der Buchseiten.
+
+/// Ein selbst angelegtes Layout. Seiten merken sich ihr Layout selbst und ändern sich deshalb nicht, wenn es bearbeitet oder gelöscht wird.
+struct PageLayout: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    var name = ""
+    /// Felder in Anteilen der sichtbaren Seite. Felder am Seitenrand reichen im Druck bis über die Schnittkante.
+    var cells = [CGRect]()
+    /// Fotos ganz zeigen, statt das Feld zu füllen und sie dafür anzuschneiden.
+    var whole = true
+    static let most = 9
+
+    func frames(_ format: BookFormat, aspects: [Double?]) -> [CGRect] {
+        let trim = format.trim, page = format.page, near = 0.002
+        return cells.enumerated().map { i, c in
+            let left = c.minX < near ? page.minX : trim.minX + c.minX*trim.width, right = c.maxX > 1 - near ? page.maxX : trim.minX + c.maxX*trim.width
+            let top = c.minY < near ? page.minY : trim.minY + c.minY*trim.height, bottom = c.maxY > 1 - near ? page.maxY : trim.minY + c.maxY*trim.height
+            let box = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+            guard whole, i < aspects.count, let a = aspects[i], a > 0 else { return box }
+            let w = min(box.width, box.height*a), h = w/a
+            return CGRect(x: box.midX - w/2, y: box.midY - h/2, width: w, height: h)
+        }
+    }
+    /// Felder in Millimetern der sichtbaren Seite, so rechnet das Bearbeiten.
+    func boxes(_ size: CGSize) -> [CGRect] { cells.map { CGRect(x: $0.minX*size.width, y: $0.minY*size.height, width: $0.width*size.width, height: $0.height*size.height) } }
+    mutating func set(_ boxes: [CGRect], _ size: CGSize) { cells = boxes.map { CGRect(x: $0.minX/size.width, y: $0.minY/size.height, width: $0.width/size.width, height: $0.height/size.height) } }
+    /// Übernimmt die Felder, die eine Seite gerade hat.
+    init(id: UUID = UUID(), name: String, frames: [CGRect], format: BookFormat, whole: Bool = true) {
+        self.id = id; self.name = name; self.whole = whole
+        let trim = format.trim
+        set(frames.prefix(Self.most).map { $0.intersection(trim).offsetBy(dx: -trim.minX, dy: -trim.minY) }.filter { $0.width > 1 && $0.height > 1 }, trim.size)
+    }
+    static func clean(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+extension BookTemplate {
+    init(own: PageLayout) { self.init(id: "eigen", name: own.name, style: .own, cells: own.cells, own: own) }
+}
+extension BookSheet {
+    mutating func use(_ t: BookTemplate) { template = t.id; own = t.own }
+    /// Ob der Ortsname im Foto steht statt darunter, weil dort kein Platz ist.
+    func inside(_ i: Int, _ frames: [CGRect], _ format: BookFormat) -> Bool {
+        if layout.style == .bleed { return true }
+        guard own != nil, frames.indices.contains(i) else { return false }
+        let slot = frames[i], strip = CGRect(x: slot.minX, y: slot.maxY + 0.1, width: slot.width, height: BookTemplate.gap - 0.2)
+        return strip.maxY > format.trim.maxY - BookText.margin || frames.indices.contains { $0 != i && frames[$0].intersects(strip) }
+    }
+}
+
+/// Verschieben und Ändern der Felder in Millimetern. Kanten rasten an Seitenrand, weißem Rand, Mitte und anderen Feldern ein.
+enum LayoutGrid {
+    static let least = 15.0, snap = 2.0
+    struct Edges: Hashable { var left = false, right = false, top = false, bottom = false
+        static let all = [Edges(left: true, top: true), Edges(top: true), Edges(right: true, top: true), Edges(right: true), Edges(right: true, bottom: true), Edges(bottom: true), Edges(left: true, bottom: true), Edges(left: true)]
+    }
+    struct Result: Equatable { var box: CGRect, x: Double?, y: Double? }
+    private static func lines(_ length: Double, _ margin: Double, _ others: [(Double, Double)]) -> [Double] {
+        [0, length, margin, length - margin, length/2] + others.flatMap { [$0.0, $0.1, $0.0 - BookTemplate.gap, $0.1 + BookTemplate.gap] }.filter { $0 >= 0 && $0 <= length }
+    }
+    /// Die kleinste Verschiebung, mit der eine der Kanten auf einer Linie liegt.
+    private static func pull(_ edges: [Double], _ lines: [Double]) -> (by: Double, line: Double)? {
+        edges.flatMap { e in lines.map { (by: $0 - e, line: $0) } }.filter { abs($0.by) <= snap }.min { abs($0.by) < abs($1.by) }
+    }
+    static func move(_ box: CGRect, _ dx: Double, _ dy: Double, others: [CGRect], page: CGSize, margin: Double) -> Result {
+        var x = min(page.width - box.width, max(0, box.minX + dx)), y = min(page.height - box.height, max(0, box.minY + dy))
+        let px = pull([x, x + box.width], lines(page.width, margin, others.map { ($0.minX, $0.maxX) })) , py = pull([y, y + box.height], lines(page.height, margin, others.map { ($0.minY, $0.maxY) }))
+        let cx = pull([x + box.width/2], [page.width/2] + others.map { Double($0.midX) }), cy = pull([y + box.height/2], [page.height/2] + others.map { Double($0.midY) })
+        func best(_ a: (by: Double, line: Double)?, _ b: (by: Double, line: Double)?) -> (by: Double, line: Double)? { [a, b].compactMap { $0 }.min { abs($0.by) < abs($1.by) } }
+        var gx = best(px, cx), gy = best(py, cy)
+        if let g = gx { if x + g.by >= -0.001, x + g.by + box.width <= page.width + 0.001 { x += g.by } else { gx = nil } }
+        if let g = gy { if y + g.by >= -0.001, y + g.by + box.height <= page.height + 0.001 { y += g.by } else { gy = nil } }
+        return Result(box: CGRect(x: x, y: y, width: box.width, height: box.height), x: gx?.line, y: gy?.line)
+    }
+    static func resize(_ box: CGRect, _ e: Edges, _ dx: Double, _ dy: Double, others: [CGRect], page: CGSize, margin: Double) -> Result {
+        func side(_ value: Double, _ range: ClosedRange<Double>, _ lines: [Double]) -> (Double, Double?) {
+            let v = min(range.upperBound, max(range.lowerBound, value))
+            if let p = pull([v], lines), range.contains(p.line) { return (p.line, p.line) }
+            return (v, nil)
+        }
+        let xs = lines(page.width, margin, others.map { ($0.minX, $0.maxX) }), ys = lines(page.height, margin, others.map { ($0.minY, $0.maxY) })
+        var (l, r, t, b) = (Double(box.minX), Double(box.maxX), Double(box.minY), Double(box.maxY)), gx: Double?, gy: Double?
+        if e.left { (l, gx) = side(l + dx, 0...max(0, r - least), xs) } else if e.right { (r, gx) = side(r + dx, min(page.width, l + least)...page.width, xs) }
+        if e.top { (t, gy) = side(t + dy, 0...max(0, b - least), ys) } else if e.bottom { (b, gy) = side(b + dy, min(page.height, t + least)...page.height, ys) }
+        return Result(box: CGRect(x: l, y: t, width: r - l, height: b - t), x: gx, y: gy)
+    }
+    /// Platz für ein neues Feld: die erste freie Stelle, zuerst in groß.
+    static func room(_ boxes: [CGRect], page: CGSize, margin: Double) -> CGRect {
+        let gap = BookTemplate.gap
+        for k in [0.5, 1.0/3, 0.25] {
+            let n = Int((1/k).rounded()), w = (page.width - 2*margin - Double(n - 1)*gap)*k, h = (page.height - 2*margin - Double(n - 1)*gap)*k
+            for row in 0..<n { for column in 0..<n {
+                let box = CGRect(x: margin + Double(column)*(w + gap), y: margin + Double(row)*(h + gap), width: w, height: h)
+                if !boxes.contains(where: { $0.insetBy(dx: 0.5, dy: 0.5).intersects(box) }) { return box }
+            } }
+        }
+        return CGRect(x: page.width/2 - 35, y: page.height/2 - 25, width: 70, height: 50)
+    }
+}
+
+/// Alle eigenen Layouts, in einer Datei für alle Fotobücher.
+@MainActor final class PageLayouts: ObservableObject {
+    static let shared = PageLayouts()
+    @Published private(set) var list = [PageLayout]()
+    private let file: URL
+    private var broken = false
+    init(root: URL? = nil) {
+        file = (root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.stefcollabcode.bildauswahl")).appendingPathComponent("Layouts.json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        do { list = try JSONDecoder().decode([PageLayout].self, from: Data(contentsOf: file)) } catch { broken = true }
+    }
+    private func set(_ next: [PageLayout]) throws {
+        if broken { throw ReviewError("Die Datei mit deinen Layouts lässt sich nicht lesen. Damit nichts verloren geht, wird sie nicht überschrieben.") }
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(next).write(to: file, options: .atomic)
+        list = next
+    }
+    func save(_ layout: PageLayout) throws {
+        var next = list
+        if let i = next.firstIndex(where: { $0.id == layout.id }) { next[i] = layout } else { next.append(layout) }
+        try set(next)
+    }
+    func delete(_ id: UUID) throws { try set(list.filter { $0.id != id }) }
+    var freeName: String { var n = 1; while list.contains(where: { $0.name == "Eigenes Layout \(n)" }) { n += 1 }; return "Eigenes Layout \(n)" }
+}
+
+// MARK: Hintergrundfarbe
+
+/// Farben für den Hintergrund der Seiten.
+enum BookPaper {
+    static let white = 0xFFFFFF
+    static let colors: [(Int, String)] = [(white, "Weiß"), (0xF7F1E5, "Creme"), (0xE8DCC8, "Sand"), (0xE5E7E9, "Hellgrau"), (0xD2DCCF, "Salbei"), (0xD5E1EA, "Himmelblau"), (0x3F5E4B, "Waldgrün"), (0x27435E, "Nachtblau"), (0x2E2E30, "Anthrazit"), (0x000000, "Schwarz")]
+    /// Dunkel genug für weiße Schrift.
+    static func dark(_ value: Int) -> Bool { Double(value >> 16 & 255)*0.299 + Double(value >> 8 & 255)*0.587 + Double(value & 255)*0.114 < 140 }
+    static func value(_ color: Color) -> Int? {
+        guard let c = NSColor(color).usingColorSpace(.sRGB) else { return nil }
+        func part(_ v: CGFloat) -> Int { Int((min(1, max(0, v))*255).rounded()) }
+        return part(c.redComponent) << 16 | part(c.greenComponent) << 8 | part(c.blueComponent)
+    }
+}
+extension BookLayout {
+    /// Die Farbe einer Seite: ihre eigene, sonst die des Buchs.
+    func paper(_ sheet: BookSheet) -> Int { sheet.paper ?? paper ?? BookPaper.white }
+}
+extension BookDesign {
+    /// Färbt eine Seite oder, ohne Angabe, alle. Schwarze und weiße Schrift direkt auf dem Hintergrund wechselt mit, damit sie lesbar bleibt.
+    /// `live` beim Ziehen im Farbwähler: Alles zusammen ist dann ein Schritt beim Rückgängigmachen.
+    func setPaper(_ value: Int, _ page: UUID?, live: Bool = false) {
+        let boxes = Dictionary(uniqueKeysWithValues: book.pages.filter { $0.map == nil && $0.hasText && (page == nil || $0.id == page) }.map { p in
+            (p.id, zip(p.photos, frames(p)).filter { $0.0 != nil }.map(\.1))
+        })
+        paint(live ? "paper" + (page?.uuidString ?? "") : nil) { b in
+            if page == nil { b.paper = value == BookPaper.white ? nil : value }
+            for i in b.pages.indices where b.pages[i].map == nil && (page == nil || b.pages[i].id == page) {
+                b.pages[i].paper = page == nil || value == b.paper ?? BookPaper.white ? nil : value
+                guard let photos = boxes[b.pages[i].id], var texts = b.pages[i].texts else { continue }
+                for t in texts.indices where texts[t].back == .none && !photos.contains(where: { $0.intersects(texts[t].frame(format)) }) {
+                    if BookPaper.dark(value), texts[t].ink == 0x262626 { texts[t].ink = 0xFFFFFF } else if !BookPaper.dark(value), texts[t].ink == 0xFFFFFF { texts[t].ink = 0x262626 }
+                }
+                b.pages[i].texts = texts
+            }
+        }
+    }
+}
+
+struct PaperRow: View {
+    @ObservedObject var design: BookDesign
+    let sheet: BookSheet
+    var body: some View {
+        let now = design.book.paper(sheet), pages = design.book.pages.filter { $0.map == nil }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack { Text("Hintergrund"); Spacer(); Text(BookPaper.colors.first { $0.0 == now }?.1 ?? "Eigene Farbe").foregroundStyle(.secondary) }
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 8), count: 5), alignment: .leading, spacing: 6) {
+                ForEach(BookPaper.colors, id: \.0) { value, name in
+                    Button { design.setPaper(value, sheet.id) } label: {
+                        Circle().fill(Color(cgColor: BookText.color(value))).frame(width: 22, height: 22).overlay { Circle().strokeBorder(.gray.opacity(0.5), lineWidth: 1) }
+                            .padding(2).overlay { if now == value { Circle().strokeBorder(Color.accentColor, lineWidth: 2) } }
+                    }.buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(now == value ? .isSelected : [])
+                }
+            }
+            ColorPicker("Eigene Farbe", selection: Binding(get: { Color(cgColor: BookText.color(now)) }, set: { if let v = BookPaper.value($0) { design.setPaper(v, sheet.id, live: true) } }), supportsOpacity: false)
+            if pages.contains(where: { design.book.paper($0) != now }) { Button("Für alle Seiten übernehmen") { design.setPaper(now, nil) }.controlSize(.small).help("Auch neue Seiten bekommen dann diese Farbe. Karten und Cover bleiben, wie sie sind.") }
+        }
+    }
+}
+
+// MARK: Eigene Layouts
+
+struct OwnLayouts: View {
+    @ObservedObject var design: BookDesign
+    let sheet: BookSheet
+    @ObservedObject var layouts = PageLayouts.shared
+    @State private var editing: PageLayout?
+    @State private var doomed: PageLayout?
+    @State private var message: String?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Eigene Layouts").font(.callout).foregroundStyle(.secondary)
+            if !layouts.list.isEmpty {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
+                    ForEach(layouts.list) { own in
+                        let t = BookTemplate(own: own), on = sheet.own == own
+                        Button { design.apply(t) } label: {
+                            TemplateIcon(template: t, frames: own.frames(design.format, aspects: []), format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
+                        }.buttonStyle(.plain).help(own.name + (own.cells.count == 1 ? ", 1 Foto" : ", \(own.cells.count) Fotos")).accessibilityLabel(own.name).accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+            }
+            HStack {
+                Button { editing = PageLayout(name: layouts.freeName, frames: design.frames(sheet), format: design.format, whole: !design.cuts(sheet)) } label: { Label("Neues Layout …", systemImage: "plus") }.help("Beginnt mit den Feldern dieser Seite")
+                if !layouts.list.isEmpty {
+                    Menu("Verwalten") { ForEach(layouts.list) { own in Menu(own.name) { Button("Bearbeiten …") { editing = own }; Button("Löschen …") { doomed = own } } } }.fixedSize()
+                }
+            }.controlSize(.small)
+        }
+        .sheet(item: $editing, onDismiss: { design.leaveField() }) { own in
+            LayoutEditor(design: design, sheet: sheet, layout: own, known: layouts.list.contains { $0.id == own.id }, save: { next in
+                // Ein neues Layout gilt gleich für diese Seite. Ein bearbeitetes nur, wenn sie es schon hat.
+                let use = sheet.own?.id == own.id || !layouts.list.contains { $0.id == own.id }
+                try layouts.save(next)
+                if use { design.apply(BookTemplate(own: next)) }
+                editing = nil
+            }, close: { editing = nil })
+        }
+        .alert("„\(doomed?.name ?? "")“ löschen?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }), presenting: doomed) { own in
+            Button("Löschen", role: .destructive) { do { try layouts.delete(own.id) } catch { message = error.localizedDescription } }
+            Button("Abbrechen", role: .cancel) {}
+        } message: { _ in Text("Seiten, die dieses Layout benutzen, bleiben, wie sie sind.") }
+        .alert("Das hat nicht geklappt", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) { Button("OK") {} } message: { Text(message ?? "") }
+    }
+}
+
+/// Fenster zum Anlegen und Bearbeiten eines Layouts. Die Felder zeigen die Fotos der gewählten Seite.
+struct LayoutEditor: View {
+    @ObservedObject var design: BookDesign
+    let sheet: BookSheet, known: Bool
+    let save: (PageLayout) throws -> Void, close: () -> Void
+    @State private var layout: PageLayout
+    @State private var chosen: Int?
+    @State private var start: CGRect?
+    @State private var guide: LayoutGrid.Result?
+    @State private var message: String?
+    private let wide = 560.0
+    init(design: BookDesign, sheet: BookSheet, layout: PageLayout, known: Bool, chosen: Int? = nil, save: @escaping (PageLayout) throws -> Void, close: @escaping () -> Void) {
+        self.design = design; self.sheet = sheet; self.known = known; self.save = save; self.close = close
+        _layout = State(initialValue: layout); _chosen = State(initialValue: chosen ?? (layout.cells.isEmpty ? nil : 0))
+    }
+    private var size: CGSize { design.format.trim.size }
+    private var k: Double { wide/size.width }
+    private func change(_ i: Int, _ body: (CGRect, [CGRect]) -> LayoutGrid.Result) {
+        var boxes = layout.boxes(size); guard boxes.indices.contains(i) else { return }
+        if start == nil { start = boxes[i] }
+        let result = body(start!, boxes.indices.filter { $0 != i }.map { boxes[$0] })
+        boxes[i] = result.box; layout.set(boxes, size); guide = result
+    }
+    var body: some View {
+        let name = PageLayout.clean(layout.name)
+        VStack(alignment: .leading, spacing: 14) {
+            Text(known ? "Layout bearbeiten" : "Neues Layout").font(.title2.bold())
+            TextField("Name", text: $layout.name, prompt: Text("zum Beispiel Drei kleine rechts")).textFieldStyle(.roundedBorder)
+            page
+            HStack {
+                Button { var boxes = layout.boxes(size); boxes.append(LayoutGrid.room(boxes, page: size, margin: design.format.margin)); layout.set(boxes, size); chosen = boxes.count - 1 } label: { Label("Feld hinzufügen", systemImage: "plus") }.disabled(layout.cells.count >= PageLayout.most)
+                Button { if let i = chosen { layout.cells.remove(at: i); chosen = layout.cells.isEmpty ? nil : min(i, layout.cells.count - 1) } } label: { Label("Feld löschen", systemImage: "trash") }.disabled(chosen == nil)
+                Spacer()
+                Picker("Fotos", selection: $layout.whole) { Text("Ganz zeigen").tag(true); Text("Feld füllen").tag(false) }.pickerStyle(.segmented).fixedSize()
+                    .help("„Ganz zeigen“ schneidet nichts ab. „Feld füllen“ nutzt das ganze Feld und schneidet Fotos dafür an.")
+            }
+            Text("Ziehe ein Feld an seinen Platz und an den blauen Punkten auf die richtige Größe. Es rastet am Seitenrand, in der Mitte und an anderen Feldern ein. Felder am Seitenrand werden randlos gedruckt." + (known ? " Andere Seiten, die dieses Layout schon benutzen, bleiben, wie sie sind." : "")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let message { Label(message, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true) }
+            HStack {
+                Spacer()
+                Button("Abbrechen", action: close).keyboardShortcut(.cancelAction)
+                Button(known ? "Sichern" : "Sichern und verwenden") {
+                    var next = layout; next.name = name
+                    do { try save(next) } catch { message = error.localizedDescription }
+                }.keyboardShortcut(.defaultAction).disabled(name.isEmpty || layout.cells.isEmpty)
+            }
+        }.padding(24).frame(width: wide + 48)
+    }
+    private var page: some View {
+        let boxes = layout.boxes(size), aspects = layout.cells.indices.map { i in i < sheet.photos.count ? sheet.photos[i].flatMap { design.aspect($0.file) } : nil }, shown = layout.frames(design.format, aspects: aspects), bleed = design.format.bleed
+        return ZStack(alignment: .topLeading) {
+            Color(cgColor: BookText.color(design.book.paper(sheet))).onTapGesture { chosen = nil }
+            // Der übliche weiße Rand als Hilfe.
+            Rectangle().stroke(.gray.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3])).padding(design.format.margin*k).allowsHitTesting(false)
+            ForEach(boxes.indices, id: \.self) { i in field(i, boxes[i], shown[i].offsetBy(dx: -bleed, dy: -bleed)) }
+            if let i = chosen, boxes.indices.contains(i) { ForEach(LayoutGrid.Edges.all, id: \.self) { handle(i, $0, boxes[i]) } }
+            if start != nil, let guide {
+                if let x = guide.x { Rectangle().fill(.orange).frame(width: 1, height: size.height*k).offset(x: min(wide - 1, x*k)).allowsHitTesting(false) }
+                if let y = guide.y { Rectangle().fill(.orange).frame(width: wide, height: 1).offset(y: min(size.height*k - 1, y*k)).allowsHitTesting(false) }
+            }
+        }.frame(width: wide, height: size.height*k, alignment: .topLeading).coordinateSpace(name: "layout").overlay { Rectangle().strokeBorder(.gray.opacity(0.5)).allowsHitTesting(false) }.environment(\.colorScheme, .light)
+    }
+    private func field(_ i: Int, _ box: CGRect, _ shown: CGRect) -> some View {
+        let on = chosen == i, photo = i < sheet.photos.count ? sheet.photos[i] : nil
+        return ZStack(alignment: .topLeading) {
+            Rectangle().fill(.gray.opacity(0.22))
+            if let photo {
+                CroppedPhoto(url: design.url(photo.file), crop: photo.crop(image: design.aspect(photo.file) ?? shown.width/shown.height, slot: shown.width/shown.height), size: CGSize(width: shown.width*k, height: shown.height*k)).id(photo.file)
+                    .offset(x: (shown.minX - box.minX)*k, y: (shown.minY - box.minY)*k)
+            }
+            Text("\(i + 1)").font(.callout.bold()).foregroundStyle(.white).frame(width: 24, height: 24).background(.black.opacity(0.55), in: Circle()).padding(8)
+        }.frame(width: box.width*k, height: box.height*k, alignment: .topLeading).clipped()
+            .overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray, lineWidth: on ? 2 : 1) }
+            .contentShape(Rectangle()).offset(x: box.minX*k, y: box.minY*k)
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("layout")).onChanged { v in
+                chosen = i
+                if start == nil, hypot(v.translation.width, v.translation.height) < 3 { return }
+                change(i) { LayoutGrid.move($0, v.translation.width/k, v.translation.height/k, others: $1, page: size, margin: design.format.margin) }
+            }.onEnded { _ in start = nil; guide = nil })
+            .accessibilityElement().accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton).accessibilityLabel("Feld \(i + 1)").accessibilityAction { chosen = i }
+    }
+    private func handle(_ i: Int, _ e: LayoutGrid.Edges, _ box: CGRect) -> some View {
+        let x = (e.left ? box.minX : e.right ? box.maxX : box.midX)*k, y = (e.top ? box.minY : e.bottom ? box.maxY : box.midY)*k
+        return Circle().fill(.white).overlay { Circle().strokeBorder(Color.accentColor, lineWidth: 2) }.frame(width: 11, height: 11).frame(width: 22, height: 22).contentShape(Rectangle())
+            .offset(x: min(wide - 6, max(6, x)) - 11, y: min(size.height*k - 6, max(6, y)) - 11)
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("layout")).onChanged { v in
+                change(i) { LayoutGrid.resize($0, e, v.translation.width/k, v.translation.height/k, others: $1, page: size, margin: design.format.margin) }
+            }.onEnded { _ in start = nil; guide = nil }).accessibilityHidden(true)
+    }
+}

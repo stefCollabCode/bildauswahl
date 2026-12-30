@@ -228,6 +228,7 @@ import SwiftUI
     func edit(_ id: UUID, _ same: String? = nil, _ body: (inout BookSheet) -> Void) {
         change(same) { b in if let i = b.pages.firstIndex(where: { $0.id == id }) { body(&b.pages[i]) } }
     }
+    func paint(_ same: String?, _ edit: (inout BookLayout) -> Void) { change(same, edit) }
     func undo() {
         guard var old = past.popLast() else { return }
         old.name = book.name
@@ -274,7 +275,10 @@ import SwiftUI
         if let point { settle(point) } else { while sheet.words.contains(where: { abs($0.x - new.x) < 4 && abs($0.y - new.y) < 4 }) { new.x += 6; new.y -= 10 } }
         // Über einem Foto oder einer Karte braucht die Schrift einen ruhigen Grund. Ein gewählter Stil bestimmt das selbst.
         let box = new.frame(format), covered = sheet.map != nil || sheet.list != nil || zip(sheet.photos, frames(sheet)).contains { $0 != nil && $1.intersects(box) }
-        if style != nil {} else if covered, new.back == .none { new.back = .field } else if !covered { new.back = .none; if new.ink == 0xFFFFFF { new.ink = 0x262626 } }
+        if style != nil {} else if covered, new.back == .none { new.back = .field } else if !covered { new.back = .none; 
+            let dark = BookPaper.dark(book.paper(sheet))
+            if dark, !new.light { new.ink = 0xFFFFFF } else if !dark, new.ink == 0xFFFFFF { new.ink = 0x262626 }
+        }
         // Ein Feld hat einen Rand, der die Schrift sonst verschieben würde.
         if let point { settle(point) }
         edit(home) { $0.texts = $0.words + [new] }
@@ -440,9 +444,9 @@ import SwiftUI
     static func trial(_ sheet: BookSheet, _ template: BookTemplate) -> BookSheet {
         var p = sheet; p.list = nil
         // Die gewählte Vorlage behält auch leere Felder an ihrem Platz.
-        if template.count == p.photos.count { p.template = template.id; return p }
+        if template.count == p.photos.count { p.use(template); return p }
         let kept = p.photos.compactMap { $0 }.prefix(template.count)
-        p.template = template.id; p.photos = Array(kept) + Array(repeating: nil, count: template.count - kept.count)
+        p.use(template); p.photos = Array(kept) + Array(repeating: nil, count: template.count - kept.count)
         return p
     }
     /// Vorlagen zur Auswahl mit ihren Feldern auf dieser Seite, jede Anordnung nur einmal.
@@ -461,12 +465,12 @@ import SwiftUI
     }
     /// Ob die Form der Felder auf dieser Seite Fotos sichtbar beschneidet.
     func cuts(_ sheet: BookSheet) -> Bool {
-        sheet.layout.style != .whole && zip(sheet.photos, frames(sheet)).contains { photo, frame in photo.flatMap { aspect($0.file) }.map { BookPhoto.loss($0, frame) > BookPhoto.slight } ?? false }
+        sheet.own == nil && sheet.layout.style != .whole && zip(sheet.photos, frames(sheet)).contains { photo, frame in photo.flatMap { aspect($0.file) }.map { BookPhoto.loss($0, frame) > BookPhoto.slight } ?? false }
     }
     /// Zeigt die Fotos ganz: Jedes bleibt auf seiner Seite, nur die Felder passen sich an.
     func showWhole(_ pages: [BookSheet]) {
         let ids = Set(pages.map(\.id))
-        change { b in for i in b.pages.indices where ids.contains(b.pages[i].id) { b.pages[i].template = BookTemplate.whole(b.pages[i].photos.count).id } }
+        change { b in for i in b.pages.indices where ids.contains(b.pages[i].id) { b.pages[i].use(BookTemplate.whole(b.pages[i].photos.count)) } }
     }
     func select(_ spot: Spot) {
         if let from = swapping { swapping = nil; swap(from, spot); return }
@@ -649,7 +653,7 @@ struct CroppedPhoto: View {
 
 /// Ortsname, gezeichnet wie im Druck.
 private struct BookCaption: View {
-    let url: URL, slot: CGRect, inside: Bool, format: BookFormat, scale: Double, lettering: BookLettering
+    let url: URL, slot: CGRect, inside: Bool, format: BookFormat, scale: Double, lettering: BookLettering, dark: Bool
     /// Auch ohne sichtbaren Text fragt die Ansicht nach dem Ort, sonst ließe sich nicht erkennen, ob alle gleich sind.
     let text: String?
     @ObservedObject private var places = PlaceNames.shared
@@ -658,7 +662,7 @@ private struct BookCaption: View {
             guard let text else { return }
             context.withCGContext { c in
                 c.translateBy(x: 0, y: size.height); c.scaleBy(x: scale, y: -scale)
-                lettering.draw(c, text, slot, inside: inside, format, height: format.height)
+                lettering.draw(c, text, slot, inside: inside, format, height: format.height, dark: dark)
             }
         }.frame(width: format.width*scale, height: format.height*scale).allowsHitTesting(false).accessibilityLabel(text ?? "").accessibilityHidden(text == nil)
             .task(id: "\(places.round)|\(url.path)") { places.want(url) }.onDisappear { places.drop(url) }
@@ -676,10 +680,10 @@ struct BookPageView: View {
         let format = design.format, scale = width/format.trim.width, (slots, named) = design.placed(sheet)
         let labelled = sheet.photos.contains { $0.map { design.book.labels($0.file) } ?? false }
         ZStack(alignment: .topLeading) {
-            Color.white.contentShape(Rectangle()).onTapGesture { design.page = sheet.id; design.slot = nil; design.text = nil; design.swapping = nil }
+            Color(cgColor: BookText.color(design.book.paper(sheet))).contentShape(Rectangle()).onTapGesture { design.page = sheet.id; design.slot = nil; design.text = nil; design.swapping = nil }
                 .contextMenu { if design.copied { Button("Text einfügen") { design.pasteText(sheet.id) } } }
             if sheet.map != nil { BookMapView(design: design, sheet: sheet, scale: scale) }
-            if sheet.list != nil { StageListView(sheet: sheet, format: format, scale: scale, tours: design.tours) }
+            if sheet.list != nil { StageListView(sheet: sheet, format: format, scale: scale, tours: design.tours, dark: BookPaper.dark(design.book.paper(sheet))) }
             ForEach(Array(slots.enumerated()), id: \.offset) { i, slot in
                 let spot = BookDesign.Spot(page: sheet.id, slot: i)
                 field(spot, slot, scale, format).frame(width: slot.width*scale, height: slot.height*scale)
@@ -689,7 +693,7 @@ struct BookPageView: View {
                     } } }
                     .offset(x: slot.minX*scale, y: slot.minY*scale)
                 if labelled, i < sheet.photos.count, let photo = sheet.photos[i] {
-                    BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.layout.style == .bleed, format: format, scale: scale, lettering: design.book.lettering ?? BookLettering(), text: named[i])
+                    BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.inside(i, slots, format), format: format, scale: scale, lettering: design.book.lettering ?? BookLettering(), dark: BookPaper.dark(design.book.paper(sheet)), text: named[i])
                 }
             }
             ForEach(sheet.words) { BookTextView(design: design, page: sheet.id, text: $0, scale: scale, frames: frames) }
@@ -721,7 +725,7 @@ struct BookPageView: View {
                 Rectangle().fill(Color.gray.opacity(sheet.solo ? 0 : 0.12)).overlay { Rectangle().strokeBorder(.gray.opacity(sheet.solo ? 0.25 : 0.6), style: StrokeStyle(lineWidth: 1, dash: [5])) }
                 if !sheet.solo { Image(systemName: "plus").foregroundStyle(.gray) }
             }
-            if chosen || design.swapping == spot { Rectangle().inset(by: format.bleed*scale*(sheet.layout.style == .bleed ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3) }
+            if chosen || design.swapping == spot { Rectangle().inset(by: format.bleed*scale*(sheet.layout.style == .bleed || sheet.own != nil && !format.trim.contains(slot) ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3) }
         }.contentShape(Rectangle()).onTapGesture { design.select(spot) }.simultaneousGesture(TapGesture(count: 2).onEnded { if !plain { design.inspect(spot) } })
             .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(photo.map { "Foto " + design.url($0.file).lastPathComponent } ?? "Leeres Feld")
             .contextMenu {
@@ -932,7 +936,7 @@ struct TemplateIcon: View {
             for f in frames {
                 // Etwas kleiner zeichnen, damit schmale Trennlinien auch im Kleinen sichtbar bleiben.
                 let box = CGRect(x: (f.minX - format.bleed)*k, y: (f.minY - format.bleed)*k, width: f.width*k, height: f.height*k).insetBy(dx: 0.5, dy: 0.5)
-                c.fill(Path(box), with: .color(Color(white: template.style == .whole ? 0.68 : 0.55)))
+                c.fill(Path(box), with: .color(Color(white: template.own?.whole ?? (template.style == .whole) ? 0.68 : 0.55)))
             }
         }.frame(width: width, height: format.trim.height*k, alignment: .topLeading).clipped()
     }
@@ -960,6 +964,9 @@ struct BookPanel: View {
                     }
                     if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else {
                     if let list = sheet.list { StageListPanel(design: design, page: sheet.id, list: list, tours: design.tours); Divider() }
+                    PaperRow(design: design, sheet: sheet)
+                    Divider()
+                    OwnLayouts(design: design, sheet: sheet)
                     ForEach(0...4, id: \.self) { n in
                         Text(n == 0 ? "Ohne Foto" : n == 1 ? "1 Foto" : "\(n) Fotos").font(.callout).foregroundStyle(.secondary)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {

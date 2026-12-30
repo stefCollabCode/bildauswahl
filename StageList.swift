@@ -33,13 +33,16 @@ struct StageList: Codable, Equatable, Sendable {
 /// Die fertige Tabelle. Bearbeiten, Vorschau und Druck benutzen dieselbe Zeichnung.
 struct StageTable: Equatable, Sendable {
     let list: StageList, name: String, stages: [Stage], format: BookFormat
+    /// Helle Schrift für einen dunklen Hintergrund.
+    let dark: Bool
+    private var tint: NSColor { dark ? .white : Self.ink }
     static let least = 6.0
     private static let mm = BookCover.mm, gap = 6.0
     private static let ink = NSColor(srgbRed: 0.15, green: 0.15, blue: 0.15, alpha: 1), gray = NSColor(white: 0.45, alpha: 1)
 
-    init?(_ list: StageList, _ tour: Tour?, _ format: BookFormat) {
+    init?(_ list: StageList, _ tour: Tour?, _ format: BookFormat, dark: Bool = false) {
         guard let tour, !tour.stages.isEmpty else { return nil }
-        self.list = list; name = tour.name; stages = tour.stages; self.format = format
+        self.list = list; name = tour.name; stages = tour.stages; self.format = format; self.dark = dark
     }
 
     private struct Column { let title: String, cells: [String], total: String, right: Bool, wide: Bool }
@@ -71,11 +74,11 @@ struct StageTable: Equatable, Sendable {
     private static func line(_ text: String, _ font: NSFont, _ color: NSColor = ink) -> CTLine { CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])) }
     private static func wide(_ line: CTLine) -> Double { CTLineGetTypographicBounds(line, nil, nil, nil)*mm }
     /// Höchstens zwei Zeilen; `whole` ist falsch, wenn dafür gekürzt werden musste.
-    private static func wrap(_ text: String, _ font: NSFont, _ room: Double) -> (lines: [CTLine], whole: Bool) {
-        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink]), setter = CTTypesetterCreateWithAttributedString(string), first = CTTypesetterSuggestLineBreak(setter, 0, room/mm)
+    private static func wrap(_ text: String, _ font: NSFont, _ room: Double, _ color: NSColor) -> (lines: [CTLine], whole: Bool) {
+        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color]), setter = CTTypesetterCreateWithAttributedString(string), first = CTTypesetterSuggestLineBreak(setter, 0, room/mm)
         if first >= string.length { return ([CTTypesetterCreateLine(setter, CFRange(location: 0, length: string.length))], true) }
         let rest = CTTypesetterCreateLine(setter, CFRange(location: first, length: string.length - first)), fits = wide(rest) <= room
-        let dots = line("…", font)
+        let dots = line("…", font, color)
         return ([CTTypesetterCreateLine(setter, CFRange(location: 0, length: first)), fits ? rest : CTLineCreateTruncatedLine(rest, room/mm, .end, dots) ?? rest], fits)
     }
     private struct Plan { var size: Double, columns: [Column], left: [Double], widths: [Double], routes: [[CTLine]], row: Double, head: Double, title: Double, whole: Bool }
@@ -85,7 +88,7 @@ struct StageTable: Equatable, Sendable {
         let badge = badge(size), first = area.minX + badge.width + 4
         let route = columns.firstIndex(where: \.wide)!, room = area.maxX - first - widths.reduce(0, +) - Self.gap*Double(columns.count - 1)
         widths[route] = max(20, room)
-        let routes = columns[route].cells.map { Self.wrap($0, plain, widths[route]) }
+        let routes = columns[route].cells.map { Self.wrap($0, plain, widths[route], tint) }
         var left = [Double](), x = first
         for w in widths { left.append(x); x += w + Self.gap }
         let title = list.shows(.title) && !name.isEmpty ? size*1.9*Self.mm*1.9 : 0, head = step + 2.2
@@ -118,7 +121,7 @@ struct StageTable: Equatable, Sendable {
             c.saveGState(); c.translateBy(x: x, y: format.height - base); c.scaleBy(x: Self.mm, y: Self.mm); c.textPosition = .zero; CTLineDraw(line, c); c.restoreGState()
         }
         func rule(_ y: Double, _ width: Double, _ gray: Double) {
-            c.setStrokeColor(CGColor(gray: gray, alpha: 1)); c.setLineWidth(width); c.move(to: CGPoint(x: area.minX, y: format.height - y)); c.addLine(to: CGPoint(x: area.maxX, y: format.height - y)); c.strokePath()
+            c.setStrokeColor(CGColor(gray: dark ? 1 - gray*0.7 : gray, alpha: 1)); c.setLineWidth(width); c.move(to: CGPoint(x: area.minX, y: format.height - y)); c.addLine(to: CGPoint(x: area.maxX, y: format.height - y)); c.strokePath()
         }
         /// Grundlinie, bei der Ziffern und Großbuchstaben mittig in der Zeile stehen.
         func base(_ top: Double, _ height: Double, _ font: NSFont) -> Double { top + height/2 + Double(font.capHeight)*Self.mm/2 }
@@ -126,10 +129,10 @@ struct StageTable: Equatable, Sendable {
             let line = Self.line(text, font, color); put(line, p.columns[i].right ? p.left[i] + p.widths[i] - Self.wide(line) : p.left[i], base)
         }
         if p.title > 0 {
-            let f = font(p.size*1.9, .bold), dots = Self.line("…", f), line = Self.line(name, f)
+            let f = font(p.size*1.9, .bold), dots = Self.line("…", f, tint), line = Self.line(name, f, tint)
             put(CTLineCreateTruncatedLine(line, area.width/Self.mm, .end, dots) ?? line, area.minX, y + Double(f.capHeight)*Self.mm); y += p.title
         }
-        for i in p.columns.indices { cell(i, p.columns[i].title, small, Self.gray, y + p.head - 2.2) }
+        for i in p.columns.indices { cell(i, p.columns[i].title, small, dark ? NSColor(white: 0.75, alpha: 1) : Self.gray, y + p.head - 2.2) }
         y += p.head; rule(y, 0.35, 0.3)
         let round = badge(p.size), number = font(p.size*0.85, .bold)
         for (n, stage) in stages.enumerated() {
@@ -140,22 +143,22 @@ struct StageTable: Equatable, Sendable {
             put(text, box.midX - Self.wide(text)/2, base(y, p.row, number))
             for (i, column) in p.columns.enumerated() {
                 if column.wide { let lines = p.routes[n]; for (k, line) in lines.enumerated() { put(line, p.left[i], base(y, p.row, plain) + (Double(k) - Double(lines.count - 1)/2)*step) } }
-                else { cell(i, column.cells[n], plain, Self.ink, base(y, p.row, plain)) }
+                else { cell(i, column.cells[n], plain, tint, base(y, p.row, plain)) }
             }
             y += p.row; if n < stages.count - 1 { rule(y, 0.12, 0.8) }
         }
         rule(y, 0.35, 0.3)
         // Die Summe, nur unter den Zahlen.
-        for (i, column) in p.columns.enumerated() { cell(i, column.total, bold, Self.ink, base(y, p.row, bold)) }
+        for (i, column) in p.columns.enumerated() { cell(i, column.total, bold, tint, base(y, p.row, bold)) }
     }
 }
 
 extension TourShelf {
-    func table(_ sheet: BookSheet, _ format: BookFormat) -> StageTable? { sheet.list.flatMap { StageTable($0, self[$0.tour], format) } }
+    func table(_ sheet: BookSheet, _ format: BookFormat, dark: Bool = false) -> StageTable? { sheet.list.flatMap { StageTable($0, self[$0.tour], format, dark: dark) } }
     /// Alle Etappenlisten eines Buchs, bereit zum Drucken.
     func tables(_ book: BookLayout) -> [UUID: StageTable] {
         guard let format = BookFormat.find(book.format) else { return [:] }
-        return Dictionary(uniqueKeysWithValues: book.pages.compactMap { p in table(p, format).map { (p.id, $0) } })
+        return Dictionary(uniqueKeysWithValues: book.pages.compactMap { p in table(p, format, dark: BookPaper.dark(book.paper(p))).map { (p.id, $0) } })
     }
 }
 
@@ -180,8 +183,9 @@ extension BookDesign {
 struct StageListView: View {
     let sheet: BookSheet, format: BookFormat, scale: Double
     @ObservedObject var tours: TourShelf
+    var dark = false
     var body: some View {
-        if let table = tours.table(sheet, format) {
+        if let table = tours.table(sheet, format, dark: dark) {
             Canvas { context, size in context.withCGContext { c in c.translateBy(x: 0, y: size.height); c.scaleBy(x: scale, y: -scale); table.draw(c) } }
                 .frame(width: format.width*scale, height: format.height*scale).allowsHitTesting(false)
                 .accessibilityElement().accessibilityLabel("Etappenliste, \(table.name), \(table.stages.count) Etappen")

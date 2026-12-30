@@ -37,13 +37,15 @@ struct BookFormat: Identifiable, Equatable, Sendable {
 /// Aufteilung einer Seite in Bildfelder.
 struct BookTemplate: Identifiable, Equatable, Sendable {
     /// `whole` zeigt Bilder unbeschnitten, `margin` lässt einen weißen Rand, `bleed` geht bis über die Schnittkante.
-    enum Style: Sendable { case whole, margin, bleed }
+    /// `own` ist ein selbst angelegtes Layout, es steht dann in `own`.
+    enum Style: Sendable { case whole, margin, bleed, own }
     let id: String, name: String, style: Style
     /// Anteile der Fläche; bei `whole` mit mehreren Fotos zählt nur die Anzahl.
     let cells: [CGRect]
     /// Feste Anordnung unbeschnittener Fotos: wie viele in jeder Zeile oder Spalte stehen. Ohne sie sucht die App die größte.
     enum Plan: Equatable, Sendable { case rows([Int]), columns([Int]) }
     var plan: Plan?
+    var own: PageLayout?
     var count: Int { cells.count }
 
     static let gap = 6.0, bleedGap = 3.0
@@ -88,6 +90,7 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
     /// Die Bildfelder auf der Seite. `aspects` ist Breite durch Höhe je Bild, leere Felder zählen als 3:2.
     /// Ortsnamen ändern daran nichts: Sie stehen im Abstand unter dem Foto, beim untersten im Seitenrand.
     func frames(_ format: BookFormat, aspects: [Double?]) -> [CGRect] {
+        if let own { return own.frames(format, aspects: aspects) }
         if style == .whole {
             var room = format.inner
             if count == 1 { room = CGRect(x: room.minX + cells[0].minX*room.width, y: room.minY + cells[0].minY*room.height, width: cells[0].width*room.width, height: cells[0].height*room.height) }
@@ -185,12 +188,16 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     var texts: [BookText]?
     /// Gesetzt, wenn die Seite alle Etappen einer Tour auflistet. Ihre Vorlage ist dann die leere Seite.
     var list: StageList?
+    /// Das selbst angelegte Layout dieser Seite.
+    var own: PageLayout?
+    /// Hintergrundfarbe; nil heißt wie im übrigen Buch.
+    var paper: Int?
     static func blank() -> BookSheet { BookSheet(template: BookTemplate.whole(1).id, photos: [nil]) }
     /// Mit Absicht leer. Solche Seiten räumt die App nicht weg und füllt sie nicht mit Fotos.
     var open: Bool { map == nil && template == BookTemplate.empty }
     /// Eine übrige Seite, die noch Fotos aufnehmen kann.
     var isBlank: Bool { map == nil && !open && !hasText && photos.allSatisfy { $0 == nil } }
-    var layout: BookTemplate { BookTemplate.find(template) ?? BookTemplate.all[0] }
+    var layout: BookTemplate { own.map(BookTemplate.init(own:)) ?? BookTemplate.find(template) ?? BookTemplate.all[0] }
     /// Die Fotofelder und die Ortsnamen, die dabei stehen. `place` liefert den Ort eines Fotos.
     /// Das Land steht nur bei Fotos aus `countries`, denn in einem Reisebuch ist es fast immer dasselbe.
     /// Sind alle Fotos einer Seite am selben Ort, steht er nur einmal da, beim Foto unten rechts. Sind dort einzelne ausgeschaltet, steht er bei jedem übrigen.
@@ -230,6 +237,8 @@ struct BookLayout: Codable, Equatable, Sendable {
     var countries: [String]?
     /// Schrift der Ortsnamen; nil heißt Grundschrift in 10 Punkt.
     var lettering: BookLettering?
+    /// Hintergrundfarbe aller Seiten ohne eigene; nil heißt weiß.
+    var paper: Int?
     /// Gewünschte Seitenzahl für den Vorschlag; nil richtet sich nach der Anzahl der Fotos.
     var wanted: Int?
     /// Hängt Bilder an, die noch fehlen, und liefert deren Anzahl.
@@ -245,6 +254,8 @@ struct BookLayout: Codable, Equatable, Sendable {
     mutating func takeOut(_ page: UUID, _ slot: Int) {
         guard let i = pages.firstIndex(where: { $0.id == page }), pages[i].photos.indices.contains(slot) else { return }
         pages[i].photos[slot] = nil
+        // Ein eigenes Layout behält sein leeres Feld.
+        if pages[i].own != nil { return }
         let rest = pages[i].photos.compactMap { $0 }
         if !rest.isEmpty { pages[i].photos = rest; pages[i].template = BookTemplate.whole(rest.count).id }
     }
@@ -322,7 +333,7 @@ extension BookLayout {
         cover = try c.decodeIfPresent(BookCover.self, forKey: .cover)
         wanted = try c.decodeIfPresent(Int.self, forKey: .wanted)
         countries = try c.decodeIfPresent([String].self, forKey: .countries); own = try c.decodeIfPresent([String: Bool].self, forKey: .own)
-        lettering = try c.decodeIfPresent(BookLettering.self, forKey: .lettering)
+        lettering = try c.decodeIfPresent(BookLettering.self, forKey: .lettering); paper = try c.decodeIfPresent(Int.self, forKey: .paper)
     }
 }
 
@@ -397,7 +408,7 @@ enum BookPrint {
         guard CGImageDestinationFinalize(output) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden. Ist genug Speicherplatz frei?") }
     }
 
-    static func render(_ page: BookSheet, format: BookFormat, captions: Bool, own: [String: Bool]? = nil, countries: [String]? = nil, lettering: BookLettering = BookLettering(), edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil, table: StageTable? = nil) throws -> CGImage {
+    static func render(_ page: BookSheet, format: BookFormat, captions: Bool, own: [String: Bool]? = nil, countries: [String]? = nil, lettering: BookLettering = BookLettering(), edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil, table: StageTable? = nil, paper: Int = BookPaper.white) throws -> CGImage {
         if page.map != nil {
             guard let image = map?.map.image(map!.data, width: Int((format.width*dpi/25.4).rounded())) else { throw ReviewError("Eine Karte konnte nicht gezeichnet werden.") }
             guard page.hasText else { return image }
@@ -412,7 +423,7 @@ enum BookPrint {
             guard let size = photoSize(url, edits[url] ?? PhotoEdit()) else { throw missing(photo.file) }
             return size
         }
-        let k = dpi/25.4, c = try canvas(format.width, format.height, CGColor(gray: 1, alpha: 1)), h = c.height
+        let k = dpi/25.4, c = try canvas(format.width, format.height, BookText.color(paper)), h = c.height
         let (slots, named) = page.placed(format, aspects: sizes.map { $0.map { $0.width/$0.height } }, captions: captions, own: own, countries: countries) { labels[BookPhoto.url($0)] }
         for (i, (slot, (entry, size))) in zip(slots, zip(photos, sizes)).enumerated() {
             guard let (photo, url) = entry, let size else { continue }
@@ -421,7 +432,7 @@ enum BookPrint {
                 _ = try draw(photo, url, size, in: slot, on: c, height: h, edit: edits[url] ?? PhotoEdit())
                 guard let text = named[i] else { return }
                 c.saveGState(); c.scaleBy(x: k, y: k)
-                lettering.draw(c, text, slot, inside: page.layout.style == .bleed, format, height: Double(h)/k)
+                lettering.draw(c, text, slot, inside: page.inside(i, slots, format), format, height: Double(h)/k, dark: BookPaper.dark(paper))
                 c.restoreGState()
             }
         }
@@ -448,7 +459,7 @@ enum BookPrint {
         for (i, page) in book.pages.enumerated() where wanted.pages.contains(i) {
             try Task.checkCancellation()
             try autoreleasepool {
-                let image = try render(page, format: format, captions: book.captions, own: book.own, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id], table: tables[page.id])
+                let image = try render(page, format: format, captions: book.captions, own: book.own, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id], table: tables[page.id], paper: book.paper(page))
                 let file = stage.appendingPathComponent(String(format: "Seite %03d.jpg", i + 1))
                 try save(image, file, dates.string(from: start.addingTimeInterval(Double(i)*60)))
             }
