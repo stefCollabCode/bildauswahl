@@ -13,7 +13,7 @@ struct CoverSize: Equatable, Sendable {
     let bleed: Double
     /// Breite des Buchrückens, beginnend bei der kleinsten Seitenzahl, dann in Schritten des Formats.
     let spines: [Double]
-    /// Biegsamer Einband ohne Falz, der nicht über die Seiten hinaussteht.
+    /// Biegsamer Einband mit schmaler Rille statt Falz, der nicht über die Seiten hinaussteht.
     var soft = false
 
     /// Aus den Produktionsdaten von myposter: Digitaldruck, Hardcover, A4 quer, Papier „Standard“.
@@ -43,8 +43,9 @@ struct CoverShape: Equatable {
     var front0: CGRect { front.intersection(trim) }
     /// Neben dem Buchrücken liegt der Falz, eine Rille zum Aufklappen. So weit vom Rücken endet sie, geschätzt nach Fotos fertiger Bücher.
     static let hardHinge = 11.0
-    /// Ein Softcover hat keinen Falz.
-    var hinge: Double { size.soft ? 0 : Self.hardHinge }
+    /// Beim Softcover liegt dort nur eine schmale Rille, gemessen an einem fertigen Buch.
+    static let softHinge = 7.0
+    var hinge: Double { size.soft ? Self.softHinge : Self.hardHinge }
     /// Auf einem schmaleren Rücken wäre der Titel kaum zu lesen und könnte beim Binden auf die Vorderseite rutschen.
     var roomForTitle: Bool { spine >= 5 }
     /// Ebene Fläche neben dem Falz. Fotos und Titel sitzen in ihrer Mitte, sonst wirken sie zum Rücken hin verschoben.

@@ -139,7 +139,7 @@ struct OpenBook: View, Animatable {
     private var closes: Bool { leaves.last.map { $0.right == nil } ?? false }
     /// So weit steht der feste Einband über die Seiten hinaus.
     private var rim: Double { soft ? 0 : width*0.014 }
-    /// Ein Softcover ist so groß wie die Seiten, ohne Falz und innen weiß.
+    /// Ein Softcover ist so groß wie die Seiten, hat nur eine schmale Rille und ist innen weiß.
     private var soft: Bool { design.shape?.size.soft ?? false }
     /// So weit fächern alle Seiten zusammen am Rand auf. Immer schmaler als der Überstand des Einbands.
     private var block: Double { soft ? 0 : width*min(0.0085, 0.004 + Double(design.book.pages.count)*0.00005) }
@@ -234,7 +234,7 @@ struct OpenBook: View, Animatable {
     @ViewBuilder private func leaf(_ face: BookLeaf.Side, right: Bool, whole: Bool, dim: Double) -> some View {
         let shade = Color.black.opacity(dim)
         if isCover(face) {
-            cover(front: right, lid).overlay { if !soft { joint(right: right) } }.overlay { shade }
+            cover(front: right, lid).overlay { joint(right: right) }.overlay { shade }
                 .frame(width: width, height: height, alignment: right ? .leading : .trailing)
         } else {
             page(face).frame(width: width, height: height).overlay { curve(right: right) }.overlay { shade }.clipShape(BoundPage(right: right))
@@ -251,7 +251,10 @@ struct OpenBook: View, Animatable {
     }
     /// Falz des Einbands: eine schmale, flache Rille neben dem geraden Buchrücken. Sonst ist der Deckel eben.
     private func joint(right: Bool) -> some View {
-        let stops: [(Color, Double)] = [(.clear, 0), (.clear, 0.026), (.black.opacity(0.13), 0.0285), (.black.opacity(0.07), 0.032), (.black.opacity(0.02), 0.036), (.white.opacity(0.22), 0.038), (.clear, 0.041), (.clear, 1)]
+        // Beim Softcover ist es nur eine feine Linie.
+        let line = CoverShape.softHinge/(design.shape?.front0.width ?? 205)
+        let stops: [(Color, Double)] = soft ? [(.clear, 0), (.clear, line - 0.003), (.black.opacity(0.16), line), (.white.opacity(0.2), line + 0.002), (.clear, line + 0.004), (.clear, 1)]
+            : [(.clear, 0), (.clear, 0.026), (.black.opacity(0.13), 0.0285), (.black.opacity(0.07), 0.032), (.black.opacity(0.02), 0.036), (.white.opacity(0.22), 0.038), (.clear, 0.041), (.clear, 1)]
         return LinearGradient(stops: stops.map { .init(color: $0.0, location: $0.1) }, startPoint: right ? .leading : .trailing, endPoint: right ? .trailing : .leading)
             .overlay(alignment: right ? .leading : .trailing) { Color.black.opacity(0.14).frame(width: 0.75) }
     }
