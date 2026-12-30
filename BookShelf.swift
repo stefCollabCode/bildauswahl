@@ -185,7 +185,7 @@ struct NewPhotosPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Neue Fotos", systemImage: "photo.badge.plus").font(.title2.bold())
             TextField("Name in der App (freiwillig)", text: $name).textFieldStyle(.roundedBorder)
-            option("Ordner auf diesem Mac", "Die Fotos bleiben, wo sie sind.", "folder", .folder)
+            option("Ordner auf diesem Mac", "Einer oder mehrere. Die Fotos bleiben, wo sie sind. Bei mehreren gelten die Ordnernamen.", "folder", .folder)
             option("Aus der Fotos-App", "Album, einzelne Fotos oder Zeitraum. Den Speicherort wählst du im nächsten Schritt.", "photo.on.rectangle.angled", .photos)
             HStack { Spacer(); Button("Abbrechen", action: close).keyboardShortcut(.cancelAction) }
         }.padding(24).frame(width: 420)

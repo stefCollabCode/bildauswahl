@@ -245,8 +245,23 @@ struct Workspace: View {
     }
     func choose() {
         let p=NSOpenPanel(); p.canChooseFiles=false; p.canChooseDirectories=true
-        p.prompt="Fotoordner öffnen"
-        if p.runModal() == .OK, let u=p.url { openFolder(u); namePhotos(u) }
+        p.allowsMultipleSelection=true; p.prompt="Fotoordner öffnen"
+        p.message="Mehrere Ordner wählst du mit gedrückter ⌘-Taste."
+        if p.runModal() == .OK { addFolders(p.urls) }
+    }
+    /// Nimmt gewählte Ordner in das aufgeklappte Projekt auf und öffnet den ersten neuen. Was schon zu einem anderen Projekt gehört, bleibt dort.
+    func addFolders(_ urls:[URL]) {
+        guard urls.count > 1 else { if let u=urls.first { openFolder(u); namePhotos(u) }; return }
+        photoName=""
+        let home=homeGroup.project, fresh=urls.filter { !sources.paths.contains($0.standardizedFileURL.path) }
+        for u in fresh {
+            if let home { projects.assign(.folder(u.standardizedFileURL.path),to:home) }
+            sources.add(u); shelf.migrate(u,captions:showPlaces)
+        }
+        openFolder(fresh.first ?? urls[0])
+        let known=urls.count-fresh.count
+        notice=fresh.isEmpty ? "Alle gewählten Ordner sind schon in der Liste"
+            : (fresh.count == 1 ? "1 Fotoordner" : "\(fresh.count) Fotoordner")+" hinzugefügt"+(known > 0 ? ", \(known) schon vorhanden" : "")
     }
     /// Klicks in Seitenleiste und Menüs nehmen dem Bildbereich den Fokus; danach sollen die Tasten wieder dort wirken.
     func refocus() {
