@@ -13,10 +13,14 @@ struct CoverSize: Equatable, Sendable {
     let bleed: Double
     /// Breite des Buchrückens, beginnend bei der kleinsten Seitenzahl, dann in Schritten des Formats.
     let spines: [Double]
+    /// Biegsamer Einband ohne Falz, der nicht über die Seiten hinaussteht.
+    var soft = false
 
     /// Aus den Produktionsdaten von myposter: Digitaldruck, Hardcover, A4 quer, Papier „Standard“.
     static let myposterA4 = CoverSize(width: 281, height: 224, bleed: 7, spines: [(7.0, 7), (8, 6), (9, 12), (10, 6), (11, 6), (12, 6), (13, 6)].flatMap { Array(repeating: $0.0, count: $0.1) }
                                       + [15, 14, 15, 14, 15, 14, 16, 15, 16, 15, 16, 15, 16, 16, 18, 16, 18, 17])
+    /// Aus den Produktionsdaten von myposter: Digitaldruck, Softcover, 20 × 20 cm, Papier „Standard“.
+    static let myposterSquareSoft = CoverSize(width: 208, height: 211, bleed: 3, spines: [2.5, 1.9, 2.5, 2.3, 2.8, 2.6, 2.8, 2.8, 3.3, 3.2, 3.3, 3.5, 3.8, 3.8, 3.8, 4.1, 4.4, 4.4, 4.4, 4.7, 4.9, 5, 4.9, 5.3, 5.4, 5.6, 5.4, 5.9, 6, 6.3, 6, 6.5, 6.5, 6.8, 6.5, 7.2, 7, 7.4, 7, 7.8, 7.6, 8.1, 7.6, 8.3, 8.1, 8.7, 8.1, 9, 8.6, 9.3, 8.6, 9.6, 9.2, 9.9, 9.2, 10.2, 9.7, 10.5, 9.7, 10.8, 10.2, 11.1, 10.2, 11.5, 10.8, 11.7, 10.8], soft: true)
 }
 
 /// Lage der Teile für eine bestimmte Seitenzahl.
@@ -38,12 +42,16 @@ struct CoverShape: Equatable {
     var front: CGRect { CGRect(x: size.width + spine, y: 0, width: size.width, height: size.height) }
     var front0: CGRect { front.intersection(trim) }
     /// Neben dem Buchrücken liegt der Falz, eine Rille zum Aufklappen. So weit vom Rücken endet sie, geschätzt nach Fotos fertiger Bücher.
-    static let hinge = 11.0
+    static let hardHinge = 11.0
+    /// Ein Softcover hat keinen Falz.
+    var hinge: Double { size.soft ? 0 : Self.hardHinge }
+    /// Auf einem schmaleren Rücken wäre der Titel kaum zu lesen und könnte beim Binden auf die Vorderseite rutschen.
+    var roomForTitle: Bool { spine >= 5 }
     /// Ebene Fläche neben dem Falz. Fotos und Titel sitzen in ihrer Mitte, sonst wirken sie zum Rücken hin verschoben.
-    var frontFlat: CGRect { CGRect(x: front0.minX + Self.hinge, y: front0.minY, width: front0.width - Self.hinge, height: front0.height) }
-    var backFlat: CGRect { CGRect(x: back0.minX, y: back0.minY, width: back0.width - Self.hinge, height: back0.height) }
+    var frontFlat: CGRect { CGRect(x: front0.minX + hinge, y: front0.minY, width: front0.width - hinge, height: front0.height) }
+    var backFlat: CGRect { CGRect(x: back0.minX, y: back0.minY, width: back0.width - hinge, height: back0.height) }
     /// Platz für Foto mit Rand und Titel.
-    var panel: CGRect { frontFlat.insetBy(dx: 22 - Self.hinge/2, dy: 20) }
+    var panel: CGRect { frontFlat.insetBy(dx: 22 - hinge/2, dy: 20) }
 }
 
 struct BookCover: Codable, Equatable, Sendable {
@@ -204,7 +212,7 @@ struct BookCover: Codable, Equatable, Sendable {
         }
         // Auf dem Rücken steht alles in einer Zeile.
         let name = title.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
-        guard spine, !name.isEmpty else { return }
+        guard spine, shape.roomForTitle, !name.isEmpty else { return }
         // Schmaler als der Rücken, weil sich das Cover beim Binden etwas verschieben kann.
         let size = min(shape.spine*0.5/Self.mm, 16), room = (shape.trim.height - 24)/Self.mm
         // Auf dem Rücken liegt nur beim durchgehenden Foto ein Bild.
@@ -401,7 +409,7 @@ struct CoverPanel: View {
         Divider()
         PanelHead("Buchrücken")
         Toggle("Titel auf den Buchrücken", isOn: bind(\.spine, "spine"))
-        PanelNote("Der Titel steht dort in derselben Schriftart. Der Buchrücken ist bei \(design.book.pages.count) Seiten \(Int(shape.spine)) mm breit. Ändert sich die Seitenzahl, passt sich das Cover an.")
+        PanelNote((shape.roomForTitle ? "Der Titel steht dort in derselben Schriftart. Der" : "Der Titel steht dort erst, wenn der Buchrücken mindestens 5 mm breit ist. Vorher wäre er kaum zu lesen. Der") + " Buchrücken ist bei \(design.book.pages.count) Seiten \(shape.spine.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "de_DE")))) mm breit. Ändert sich die Seitenzahl, passt sich das Cover an.")
     }
     private func chooser(_ slot: Int, _ title: String) -> some View {
         HStack {

@@ -25,7 +25,8 @@ struct BookFormat: Identifiable, Equatable, Sendable {
     var cover: CoverSize?
 
     /// myposter hat je nach Einband andere Maße. Neue Formate deshalb immer an den Produktionsdaten prüfen.
-    static let all = [BookFormat(id: "myposter-digital-a4-quer", name: "A4 quer · myposter Digitaldruck", width: 273, height: 211, bleed: 3, pages: 24...156, step: 2, cover: .myposterA4)]
+    static let all = [BookFormat(id: "myposter-digital-a4-quer", name: "A4 quer, Hardcover · myposter", width: 273, height: 211, bleed: 3, pages: 24...156, step: 2, cover: .myposterA4),
+                      BookFormat(id: "myposter-digital-20x20-soft", name: "20 × 20 cm, Softcover · myposter", width: 208, height: 211, bleed: 3, pages: 24...156, step: 2, cover: .myposterSquareSoft)]
     static func find(_ id: String) -> BookFormat? { all.first { $0.id == id } }
 
     var page: CGRect { CGRect(x: 0, y: 0, width: width, height: height) }
@@ -52,8 +53,9 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
     private static func t(_ id: String, _ name: String, _ style: Style, _ cells: [[Double]]) -> BookTemplate {
         .init(id: id, name: name, style: style, cells: cells.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) })
     }
-    /// Bei A4 quer 12 × 8 cm, so groß wie das Foto auf der Rückseite des Covers.
+    /// In jedem Format 12 × 8 cm, so groß wie das Foto auf der Rückseite des Covers. Die Anteile gelten für A4 quer und dienen nur als Merkmal.
     private static let small = [[0.5 - 60.0/243, 0.5 - 40.0/181, 120.0/243, 80.0/181]]
+    private static let smallSize = CGSize(width: 120, height: 80)
     private static let one = [[0.0, 0, 1, 1]], beside = [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]], third = 1.0/3
     private static let left3 = [[0, 0, 2*third, 1], [2*third, 0, third, 0.5], [2*third, 0.5, third, 0.5]]
     private static let quad = [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]]
@@ -93,7 +95,7 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
         if let own { return own.frames(format, aspects: aspects) }
         if style == .whole {
             var room = format.inner
-            if count == 1 { room = CGRect(x: room.minX + cells[0].minX*room.width, y: room.minY + cells[0].minY*room.height, width: cells[0].width*room.width, height: cells[0].height*room.height) }
+            if count == 1, cells[0].width < 1 { room = CGRect(x: room.midX - Self.smallSize.width/2, y: room.midY - Self.smallSize.height/2, width: Self.smallSize.width, height: Self.smallSize.height) }
             let shapes = (0..<count).map { ($0 < aspects.count ? aspects[$0] : nil) ?? 1.5 }
             func groups(_ parts: [Int]) -> [[Double]] { var rest = shapes[...]; return parts.map { n in defer { rest = rest.dropFirst(n) }; return Array(rest.prefix(n)) } }
             let fixed: [CGRect]?

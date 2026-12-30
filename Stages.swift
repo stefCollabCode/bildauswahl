@@ -108,8 +108,18 @@ struct Tour: Codable, Equatable, Identifiable, Sendable {
         let shared = stages.filter { $0.scale == nil }, all = shared.isEmpty ? stages : shared
         return Self.scales.first { s in all.allSatisfy { Self.fits($0, s, format) } } ?? Self.scales.last!
     }
-    func scale(_ format: BookFormat) -> Double { scale ?? automatic(format) }
-    func scale(_ stage: Stage, _ format: BookFormat) -> Double { stage.scale ?? scale(format) }
+    /// Ein fest gewählter Maßstab gilt für A4 quer. Passt eine Etappe damit auf eine kleinere Seite nicht mehr, wird er dort für alle gröber.
+    func scale(_ format: BookFormat) -> Double {
+        guard let scale else { return automatic(format) }
+        return stages.contains { $0.scale == nil && Self.suited($0, scale, format) != scale } ? max(scale, automatic(format)) : scale
+    }
+    /// Der gewählte Maßstab oder, wenn die Etappe nur auf A4 quer damit passt, der nächste gröbere für dieses Format.
+    static func suited(_ stage: Stage, _ scale: Double, _ format: BookFormat) -> Double {
+        let main = BookFormat.all[0]
+        guard format.id != main.id, !fits(stage, scale, format), fits(stage, scale, main) else { return scale }
+        return scales.first { $0 > scale && fits(stage, $0, format) } ?? scale
+    }
+    func scale(_ stage: Stage, _ format: BookFormat) -> Double { stage.scale.map { Self.suited(stage, $0, format) } ?? scale(format) }
     func map(_ stage: Stage, _ format: BookFormat) -> StageMap { StageMap(stage: stage, scale: scale(stage, format), format: format, style: style ?? .terrain) }
     /// Alle Etappen zusammen auf einer Karte. Sie trägt die Kennung der Tour und hat ihren eigenen, möglichst genauen Maßstab.
     func overview(_ format: BookFormat) -> Stage? {
@@ -384,7 +394,7 @@ enum GPX {
         return ids.isEmpty ? nil : tours.filter { $0.stages.contains { ids.contains($0.id) } }.map { $0.scale(format) }.max()
     }
     func map(_ sheet: BookSheet, _ book: BookLayout, _ format: BookFormat) -> StageMap? {
-        guard let map = sheet.map, let stage = self[map.stage].map({ overview($0, format) }) ?? stage(map.stage), let scale = stage.scale ?? scale(book, format) else { return nil }
+        guard let map = sheet.map, let stage = self[map.stage].map({ overview($0, format) }) ?? stage(map.stage), let scale = stage.scale.map({ Tour.suited(stage, $0, format) }) ?? scale(book, format) else { return nil }
         return StageMap(stage: stage, scale: scale, format: format, spot: map.spot, style: tour(of: stage.id)?.style ?? .terrain, bare: map.bare ?? false, sign: book.signs ?? MapLettering())
     }
     func maps(_ book: BookLayout) -> [UUID: StageMap] {

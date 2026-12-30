@@ -138,9 +138,11 @@ struct OpenBook: View, Animatable {
     private var opens: Bool { leaves.first.map { $0.left == nil } ?? false }
     private var closes: Bool { leaves.last.map { $0.right == nil } ?? false }
     /// So weit steht der feste Einband über die Seiten hinaus.
-    private var rim: Double { width*0.014 }
+    private var rim: Double { soft ? 0 : width*0.014 }
+    /// Ein Softcover ist so groß wie die Seiten, ohne Falz und innen weiß.
+    private var soft: Bool { design.shape?.size.soft ?? false }
     /// So weit fächern alle Seiten zusammen am Rand auf. Immer schmaler als der Überstand des Einbands.
-    private var block: Double { width*min(0.0085, 0.004 + Double(design.book.pages.count)*0.00005) }
+    private var block: Double { soft ? 0 : width*min(0.0085, 0.004 + Double(design.book.pages.count)*0.00005) }
     /// Dicke des Seitenstapels auf einer Seite. Beim Blättern wandert er von rechts nach links.
     private func stack(right: Bool) -> Double {
         let first = opens ? 1.0 : 0, end = closes ? last - 1 : last
@@ -202,7 +204,7 @@ struct OpenBook: View, Animatable {
     private func board(right: Bool) -> some View {
         ZStack {
             Color(white: 0.8)
-            cover(front: !right, lid).scaleEffect(x: -1)
+            if soft { Color(white: 0.97) } else { cover(front: !right, lid).scaleEffect(x: -1) }
             LinearGradient(stops: [.init(color: .black.opacity(0.3), location: 0), .init(color: .black.opacity(0.09), location: 0.012)], startPoint: right ? .leading : .trailing, endPoint: right ? .trailing : .leading)
         }.frame(width: lid.width, height: lid.height).clipped()
     }
@@ -232,7 +234,7 @@ struct OpenBook: View, Animatable {
     @ViewBuilder private func leaf(_ face: BookLeaf.Side, right: Bool, whole: Bool, dim: Double) -> some View {
         let shade = Color.black.opacity(dim)
         if isCover(face) {
-            cover(front: right, lid).overlay { joint(right: right) }.overlay { shade }
+            cover(front: right, lid).overlay { if !soft { joint(right: right) } }.overlay { shade }
                 .frame(width: width, height: height, alignment: right ? .leading : .trailing)
         } else {
             page(face).frame(width: width, height: height).overlay { curve(right: right) }.overlay { shade }.clipShape(BoundPage(right: right))
