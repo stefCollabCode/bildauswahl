@@ -1030,22 +1030,12 @@ struct BookPanel: View {
         Text("Jedes Foto bleibt auf seiner Seite, nur die Felder passen sich an.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
     @ViewBuilder private func crop(_ photo: BookPhoto, _ slot: Int) -> some View {
-        if let frame = design.frame {
-            let ratio = frame.width/frame.height, part = photo.crop(image: design.aspect(photo.file) ?? ratio, slot: ratio)
+        if design.frame != nil {
             PhotoDetails(design: design, file: photo.file).id(photo.file)
             Divider()
-            Text("Ausschnitt").font(.headline)
-            Text(part.width > 0.995 && part.height > 0.995 ? "Das ganze Foto ist zu sehen." : "Ziehe das Foto oben, um den Ausschnitt zu verschieben.").font(.caption).foregroundStyle(.secondary)
-            HStack {
-                Image(systemName: "minus.magnifyingglass").accessibilityHidden(true)
-                Slider(value: Binding(get: { photo.zoom }, set: { z in design.adjust { $0.zoom = z } }), in: 1...3).accessibilityLabel("Foto vergrößern")
-                Image(systemName: "plus.magnifyingglass").accessibilityHidden(true)
-            }.foregroundStyle(.secondary)
-            if design.coarse(photo, frame) { Label("Zu wenig Bildpunkte für diese Größe. Nimm ein kleineres Feld oder verkleinere den Zoom.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
             HStack {
                 Button(design.swapping == nil ? "Tauschen" : "Abbrechen") { design.swapping = design.swapping == nil ? design.page.map { .init(page: $0, slot: slot) } : nil }.help("Danach auf das andere Foto klicken")
                 Button("Herausnehmen") { design.clearSlot() }
-                Button("Mitte") { design.adjust { $0.x = 0.5; $0.y = 0.5; $0.zoom = 1 } }.disabled(photo.x == 0.5 && photo.y == 0.5 && photo.zoom == 1).help("Ausschnitt zurücksetzen")
             }.controlSize(.small)
             if design.swapping != nil { Text("Klicke jetzt auf das Foto, mit dem du tauschen willst.").font(.callout).foregroundStyle(.orange) }
         }
@@ -1077,7 +1067,7 @@ struct NoteField: View {
     private func hint(_ text: String, _ color: Color) -> some View { Text(text).font(.caption).foregroundStyle(color).fixedSize(horizontal: false, vertical: true) }
 }
 
-/// Das angeklickte Foto groß, darunter Name, Aufnahme und Ort. Steht in „Layout“ und „Fotos“ ganz oben und sieht dort gleich aus.
+/// Das angeklickte Foto groß, darunter der Zoomregler, Name, Aufnahme und Ort. Steht in „Layout“ und „Fotos“ ganz oben und sieht dort gleich aus.
 struct PhotoDetails: View {
     @ObservedObject var design: BookDesign
     let file: String
@@ -1092,6 +1082,7 @@ struct PhotoDetails: View {
         VStack(alignment: .leading, spacing: 10) {
         Text("Foto").font(.headline)
         picture(url, photo, frame)
+        if let photo, let frame { crop(photo, frame) }
         VStack(alignment: .leading, spacing: 4) {
             Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle).help(url.path)
             if ready { Label(date?.formatted(.dateTime.day().month(.wide).year().hour().minute().locale(Locale(identifier: "de_DE"))) ?? "Kein Aufnahmedatum", systemImage: "calendar") }
@@ -1109,6 +1100,23 @@ struct PhotoDetails: View {
         Button("Ort und Datum festlegen …") { design.note(file) }.controlSize(.small)
         if photo != nil, design.page != BookCover.id { NoteField(design: design, file: file) }
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    /// Ausschnitt des Fotos, direkt unter dem Bild: Zoomregler, Hinweis und Zurücksetzen.
+    @ViewBuilder private func crop(_ photo: BookPhoto, _ frame: CGRect) -> some View {
+        let ratio = frame.width/frame.height, part = photo.crop(image: design.aspect(file) ?? ratio, slot: ratio), all = part.width > 0.995 && part.height > 0.995
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Image(systemName: "minus.magnifyingglass").accessibilityHidden(true)
+                Slider(value: Binding(get: { photo.zoom }, set: { z in design.adjust { $0.zoom = z } }), in: 1...3).accessibilityLabel("Foto vergrößern")
+                Image(systemName: "plus.magnifyingglass").accessibilityHidden(true)
+            }.foregroundStyle(.secondary).help("Foto im Feld vergrößern")
+            HStack(alignment: .top) {
+                Text(all ? "Das ganze Foto ist zu sehen." : "Ziehe das Foto, um den Ausschnitt zu verschieben.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 6)
+                Button("Mitte") { design.adjust { $0.x = 0.5; $0.y = 0.5; $0.zoom = 1 } }.controlSize(.small).disabled(photo.x == 0.5 && photo.y == 0.5 && photo.zoom == 1).help("Ausschnitt zurücksetzen")
+            }
+            if design.coarse(photo, frame) { Label("Zu wenig Bildpunkte für diese Größe. Nimm ein kleineres Feld oder verkleinere den Zoom.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+        }
     }
     static let room = CGSize(width: 240, height: 190)
     private func picture(_ url: URL, _ photo: BookPhoto?, _ frame: CGRect?) -> some View {
