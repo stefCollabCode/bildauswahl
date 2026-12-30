@@ -61,6 +61,11 @@ struct BookGrid: Equatable {
     }
 }
 
+/// Welcher Teil des Buchs gerade zu sehen ist, gemessen ab der linken oberen Ecke aller Seiten. Nur die Leiste am Foto hört zu.
+@MainActor final class BookWindow: ObservableObject {
+    @Published fileprivate(set) var rect = CGRect.zero
+}
+
 /// Merkt sich, welche Stelle beim Zoomen unter dem Mauszeiger stehen bleibt. Bewusst nicht beobachtet, damit nichts neu gezeichnet wird.
 @MainActor final class BookZoom {
     /// Breite einer Seite in Punkten.
@@ -81,7 +86,7 @@ struct BookGrid: Equatable {
     var ids: () -> [UUID] = { [] }
     /// Sichtbarer Bereich im Koordinatensystem „book“.
     var visible = CGRect.zero { didSet { look() } }
-    let place = BookPlace()
+    let place = BookPlace(), window = BookWindow()
     /// Wie weit die Seiten verschoben sind, und welche davon gezeichnet sind.
     private(set) var offset = CGPoint.zero
     private var drawn = 0..<0
@@ -118,6 +123,8 @@ struct BookGrid: Equatable {
         // Etwas links der Mitte: Liegen beide Seiten gleich nah, zählt die linke.
         let p = CGPoint(x: area.midX - 6, y: area.midY)
         let near = order.compactMap { id in all[id].map { (id, distance($0, p), hypot($0.midX - p.x, $0.midY - p.y)) } }.min { ($0.1, $0.2) < ($1.1, $1.2) }?.0
+        let now = CGRect(origin: offset, size: area.size)
+        if window.rect != now { window.rect = now }
         if place.seen != seen { place.seen = seen }
         if place.middle != near { place.middle = near }
     }

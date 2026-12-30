@@ -194,6 +194,10 @@ struct BookPhoto: Codable, Equatable, Sendable {
     /// Lage des Ausschnitts, 0 = links oder oben, 1 = rechts oder unten.
     var x = 0.5, y = 0.5
     var zoom = 1.0
+    /// Breite durch Höhe des Ausschnitts, wenn er beim Tauschen gleich geblieben ist. nil heißt: Das Foto füllt sein Feld.
+    var shape: Double?
+    /// Bis zu diesem Unterschied gelten zwei Formen als gleich. Mittlere Felder sind wegen der Abstände etwas schmaler als äußere.
+    static let alike = 0.08
     /// Anteil, der in einem Feld durch dessen Form wegfällt. So wenig wie `slight` fällt nicht auf.
     static func loss(_ image: Double, _ slot: CGRect) -> Double { let s = slot.width/slot.height; return 1 - min(s/image, image/s) }
     static let slight = 0.04
@@ -201,6 +205,17 @@ struct BookPhoto: Codable, Equatable, Sendable {
     func crop(image: Double, slot: Double) -> CGRect {
         let w = min(1, slot/image)/max(1, zoom), h = min(1, image/slot)/max(1, zoom)
         return CGRect(x: x*(1 - w), y: y*(1 - h), width: w, height: h)
+    }
+    static let fineZoom = 0.005
+    /// Ein Klick auf Plus oder Minus ändert den Zoom um einen halben Prozentpunkt. Krumme Werte vom Schieberegler rasten dabei auf ganze Schritte ein.
+    mutating func zoomFinely(_ steps: Double) { zoom = ((zoom/Self.fineZoom).rounded() + steps)*Self.fineZoom }
+    mutating func tidy() { x = min(1, max(0, x)); y = min(1, max(0, y)); zoom = min(3, max(1, zoom)) }
+    /// Schiebt das Foto in seinem Feld mit der Maus. `size` ist die Größe des Felds auf dem Bildschirm, `from` der Stand am Anfang.
+    mutating func pull(from: BookPhoto, by way: CGSize, size: CGSize, image: Double) {
+        let part = crop(image: image, slot: size.width/size.height)
+        // Der verborgene Rest des Fotos bestimmt, wie weit eine Mausbewegung reicht.
+        let restX = size.width/part.width - size.width, restY = size.height/part.height - size.height
+        if restX > 0.5 { x = from.x - way.width/restX }; if restY > 0.5 { y = from.y - way.height/restY }
     }
 }
 struct BookSheet: Codable, Equatable, Identifiable, Sendable {
@@ -223,6 +238,19 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     /// Eine übrige Seite, die noch Fotos aufnehmen kann.
     var isBlank: Bool { map == nil && !open && !hasText && photos.allSatisfy { $0 == nil } }
     var layout: BookTemplate { own.map(BookTemplate.init(own:)) ?? BookTemplate.find(template) ?? BookTemplate.all[0] }
+    /// Ob sich die Felder nach der Form der Fotos richten.
+    var adapts: Bool { layout.style == .whole || own?.whole == true }
+    /// Die Fotofelder. Ein Foto, das beim Tauschen seinen Ausschnitt behalten hat, liegt so groß wie möglich in der Mitte seines Felds.
+    func slots(_ format: BookFormat, aspects: [Double?]) -> [CGRect] {
+        let shapes = photos.map { $0?.shape }, shown = aspects.enumerated().map { i, a in (i < shapes.count ? shapes[i] : nil) ?? a }
+        return layout.frames(format, aspects: shown).enumerated().map { i, box in
+            guard !adapts, i < shapes.count, let s = shapes[i], s > 0 else { return box }
+            let w = min(box.width, box.height*s), h = w/s
+            return CGRect(x: box.midX - w/2, y: box.midY - h/2, width: w, height: h)
+        }
+    }
+    /// Alle Fotos füllen ihr Feld wieder.
+    mutating func fill() { for i in photos.indices { photos[i]?.shape = nil } }
     /// Die Fotofelder und die Ortsnamen, die dabei stehen. `place` liefert den Ort eines Fotos.
     /// Das Land steht nur bei Fotos aus `countries`, denn in einem Reisebuch ist es fast immer dasselbe.
     /// Sind alle Fotos einer Seite am selben Ort, steht er nur einmal da, beim Foto unten rechts. Sind dort einzelne ausgeschaltet, steht er bei jedem übrigen.
@@ -230,7 +258,7 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
         let used = photos.indices.filter { photos[$0] != nil }
         var texts = [Int: String]()
         if captions || own != nil { for i in used { if let file = photos[i]?.file, own?[file] ?? captions, let text = place(file)?.text(country: countries?.contains(file) ?? false), !text.isEmpty { texts[i] = text } } }
-        let frames = layout.frames(format, aspects: aspects)
+        let frames = slots(format, aspects: aspects)
         guard !texts.isEmpty else { return (frames, [:]) }
         // Verglichen wird ohne Land. Ist es bei einem der Fotos eingeschaltet, steht es auch beim gemeinsamen Namen.
         let same = Set(used.map { photos[$0].flatMap { place($0.file) } })

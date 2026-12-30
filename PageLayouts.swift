@@ -9,7 +9,7 @@ struct PageLayout: Codable, Equatable, Identifiable, Sendable {
     /// Felder in Anteilen der sichtbaren Seite. Felder am Seitenrand reichen im Druck bis über die Schnittkante.
     var cells = [CGRect]()
     /// Fotos ganz zeigen, statt das Feld zu füllen und sie dafür anzuschneiden.
-    var whole = true
+    var whole = false
     static let most = 9
 
     func frames(_ format: BookFormat, aspects: [Double?]) -> [CGRect] {
@@ -27,7 +27,7 @@ struct PageLayout: Codable, Equatable, Identifiable, Sendable {
     func boxes(_ size: CGSize) -> [CGRect] { cells.map { CGRect(x: $0.minX*size.width, y: $0.minY*size.height, width: $0.width*size.width, height: $0.height*size.height) } }
     mutating func set(_ boxes: [CGRect], _ size: CGSize) { cells = boxes.map { CGRect(x: $0.minX/size.width, y: $0.minY/size.height, width: $0.width/size.width, height: $0.height/size.height) } }
     /// Übernimmt die Felder, die eine Seite gerade hat.
-    init(id: UUID = UUID(), name: String, frames: [CGRect], format: BookFormat, whole: Bool = true) {
+    init(id: UUID = UUID(), name: String, frames: [CGRect], format: BookFormat, whole: Bool = false) {
         self.id = id; self.name = name; self.whole = whole
         let trim = format.trim
         set(frames.prefix(Self.most).map { $0.intersection(trim).offsetBy(dx: -trim.minX, dy: -trim.minY) }.filter { $0.width > 1 && $0.height > 1 }, trim.size)
@@ -200,18 +200,18 @@ struct OwnLayouts: View {
                 }
             }
             HStack {
-                Button { editing = PageLayout(name: layouts.freeName, frames: design.frames(sheet), format: design.format, whole: !design.cuts(sheet)) } label: { Label("Neues Layout …", systemImage: "plus") }.help("Beginnt mit den Feldern dieser Seite")
+                Button { editing = PageLayout(name: layouts.freeName, frames: design.frames(sheet), format: design.format) } label: { Label("Neues Layout …", systemImage: "plus") }.help("Beginnt mit den Feldern dieser Seite")
                 if !layouts.list.isEmpty {
                     Menu("Verwalten") { ForEach(layouts.list) { own in Menu(own.name) { Button("Bearbeiten …") { editing = own }; Button("Löschen …") { doomed = own } } } }.fixedSize()
                 }
             }.controlSize(.small)
         }
         .sheet(item: $editing, onDismiss: { design.leaveField() }) { own in
-            LayoutEditor(design: design, sheet: sheet, layout: own, known: layouts.list.contains { $0.id == own.id }, save: { next in
+            LayoutEditor(design: design, sheet: sheet, layout: own, known: layouts.list.contains { $0.id == own.id }, crops: sheet.own?.id == own.id || !layouts.list.contains { $0.id == own.id }, save: { next, crops in
                 // Ein neues Layout gilt gleich für diese Seite. Ein bearbeitetes nur, wenn sie es schon hat.
                 let use = sheet.own?.id == own.id || !layouts.list.contains { $0.id == own.id }
                 try layouts.save(next)
-                if use { design.apply(BookTemplate(own: next)) }
+                if use { design.apply(BookTemplate(own: next), crops: crops) }
                 editing = nil
             }, close: { editing = nil })
         }
@@ -227,19 +227,32 @@ struct OwnLayouts: View {
 struct LayoutEditor: View {
     @ObservedObject var design: BookDesign
     let sheet: BookSheet, known: Bool
-    let save: (PageLayout) throws -> Void, close: () -> Void
+    /// Ob sich hier auch der Ausschnitt der Fotos wählen lässt. Gehört das Layout nicht zu dieser Seite, bleiben ihre Fotos, wie sie sind.
+    let crops: Bool
+    let save: (PageLayout, [String: BookPhoto]) throws -> Void, close: () -> Void
     @State private var layout: PageLayout
     @State private var chosen: Int?
     @State private var start: CGRect?
     @State private var guide: LayoutGrid.Result?
     @State private var message: String?
+    /// Fotos, deren Ausschnitt in diesem Fenster geändert wurde.
+    @State private var cropped = [String: BookPhoto]()
+    /// Ziehen verschiebt das Foto in seinem Feld statt das Feld.
+    @State private var hand = false
+    @State private var pulled: BookPhoto?
     private let wide = 560.0
-    init(design: BookDesign, sheet: BookSheet, layout: PageLayout, known: Bool, chosen: Int? = nil, save: @escaping (PageLayout) throws -> Void, close: @escaping () -> Void) {
-        self.design = design; self.sheet = sheet; self.known = known; self.save = save; self.close = close
+    init(design: BookDesign, sheet: BookSheet, layout: PageLayout, known: Bool, crops: Bool = true, chosen: Int? = nil, save: @escaping (PageLayout, [String: BookPhoto]) throws -> Void, close: @escaping () -> Void) {
+        self.design = design; self.sheet = sheet; self.known = known; self.crops = crops; self.save = save; self.close = close
         _layout = State(initialValue: layout); _chosen = State(initialValue: chosen ?? (layout.cells.isEmpty ? nil : 0))
     }
     private var size: CGSize { design.format.trim.size }
     private var k: Double { wide/size.width }
+    /// Die Fotos, wie sie in diesem Layout auf der Seite stehen werden.
+    private var photos: [BookPhoto?] { BookDesign.trial(sheet, BookTemplate(own: layout)).photos.map { $0.map { cropped[$0.file] ?? $0 } } }
+    private func adjust(_ body: (inout BookPhoto) -> Void) {
+        guard let i = chosen, photos.indices.contains(i), var photo = photos[i] else { return }
+        body(&photo); photo.tidy(); cropped[photo.file] = photo
+    }
     private func change(_ i: Int, _ body: (CGRect, [CGRect]) -> LayoutGrid.Result) {
         var boxes = layout.boxes(size); guard boxes.indices.contains(i) else { return }
         if start == nil { start = boxes[i] }
@@ -252,12 +265,13 @@ struct LayoutEditor: View {
             Text(known ? "Layout bearbeiten" : "Neues Layout").font(.title2.bold())
             TextField("Name", text: $layout.name, prompt: Text("zum Beispiel Drei kleine rechts")).textFieldStyle(.roundedBorder)
             page
+            if crops { zooming } else { Text("Ausschnitte wählst du hier, wenn die markierte Seite dieses Layout schon benutzt.").font(.callout).foregroundStyle(.secondary) }
             HStack {
                 Button { var boxes = layout.boxes(size); boxes.append(LayoutGrid.room(boxes, page: size, margin: design.format.margin)); layout.set(boxes, size); chosen = boxes.count - 1 } label: { Label("Feld hinzufügen", systemImage: "plus") }.disabled(layout.cells.count >= PageLayout.most)
                 Button { if let i = chosen { layout.cells.remove(at: i); chosen = layout.cells.isEmpty ? nil : min(i, layout.cells.count - 1) } } label: { Label("Feld löschen", systemImage: "trash") }.disabled(chosen == nil)
                 Spacer()
-                Picker("Fotos", selection: $layout.whole) { Text("Ganz zeigen").tag(true); Text("Feld füllen").tag(false) }.pickerStyle(.segmented).fixedSize()
-                    .help("„Ganz zeigen“ schneidet nichts ab. „Feld füllen“ nutzt das ganze Feld und schneidet Fotos dafür an.")
+                Picker("Fotos", selection: $layout.whole) { Text("Feld füllen").tag(false); Text("Ganz zeigen").tag(true) }.pickerStyle(.segmented).fixedSize()
+                    .help("„Feld füllen“ nutzt das Feld genau so, wie du es ziehst. „Ganz zeigen“ schneidet nichts ab, dafür bleibt im Feld oft Rand frei.")
             }
             Text("Ziehe ein Feld an seinen Platz und an den blauen Punkten auf die richtige Größe. Es rastet am Seitenrand, in der Mitte und an anderen Feldern ein. Felder am Seitenrand werden randlos gedruckt." + (known ? " Andere Seiten, die dieses Layout schon benutzen, bleiben, wie sie sind." : "")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let message { Label(message, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true) }
@@ -266,13 +280,19 @@ struct LayoutEditor: View {
                 Button("Abbrechen", action: close).keyboardShortcut(.cancelAction)
                 Button(known ? "Sichern" : "Sichern und verwenden") {
                     var next = layout; next.name = name
-                    do { try save(next) } catch { message = error.localizedDescription }
+                    do { try save(next, cropped) } catch { message = error.localizedDescription }
                 }.keyboardShortcut(.defaultAction).disabled(name.isEmpty || layout.cells.isEmpty)
             }
-        }.padding(24).frame(width: wide + 48)
+        }.padding(24).frame(width: wide + 48).onChange(of: chosen) { _, _ in hand = false }
+    }
+    /// Dieselbe Leiste wie im Buch, hier immer an derselben Stelle, damit sie keine Punkte zum Ziehen verdeckt.
+    private var zooming: some View {
+        let photo = chosen.flatMap { photos.indices.contains($0) ? photos[$0] : nil }
+        return HStack { CropBar(photo: photo ?? BookPhoto(file: ""), hand: $hand, change: adjust).disabled(photo == nil); Spacer(minLength: 0) }
+            .help(photo == nil ? "Klicke zuerst auf ein Feld mit Foto" : "")
     }
     private var page: some View {
-        let boxes = layout.boxes(size), aspects = layout.cells.indices.map { i in i < sheet.photos.count ? sheet.photos[i].flatMap { design.aspect($0.file) } : nil }, shown = layout.frames(design.format, aspects: aspects), bleed = design.format.bleed
+        let boxes = layout.boxes(size), photos = photos, aspects = layout.cells.indices.map { i in i < photos.count ? photos[i].flatMap { design.aspect($0.file) } : nil }, shown = layout.frames(design.format, aspects: aspects), bleed = design.format.bleed
         return ZStack(alignment: .topLeading) {
             Color(cgColor: BookText.color(design.book.paper(sheet))).onTapGesture { chosen = nil }
             // Der übliche weiße Rand als Hilfe.
@@ -286,7 +306,7 @@ struct LayoutEditor: View {
         }.frame(width: wide, height: size.height*k, alignment: .topLeading).coordinateSpace(name: "layout").overlay { Rectangle().strokeBorder(.gray.opacity(0.5)).allowsHitTesting(false) }.environment(\.colorScheme, .light)
     }
     private func field(_ i: Int, _ box: CGRect, _ shown: CGRect) -> some View {
-        let on = chosen == i, photo = i < sheet.photos.count ? sheet.photos[i] : nil
+        let on = chosen == i, photo = photos.indices.contains(i) ? photos[i] : nil
         return ZStack(alignment: .topLeading) {
             Rectangle().fill(.gray.opacity(0.22))
             if let photo {
@@ -298,10 +318,16 @@ struct LayoutEditor: View {
             .overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray, lineWidth: on ? 2 : 1) }
             .contentShape(Rectangle()).offset(x: box.minX*k, y: box.minY*k)
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("layout")).onChanged { v in
+                if hand, chosen == i, let photo {
+                    if pulled == nil { pulled = photo }
+                    guard let from = pulled else { return }
+                    adjust { $0.pull(from: from, by: v.translation, size: CGSize(width: shown.width*k, height: shown.height*k), image: design.aspect(photo.file) ?? shown.width/shown.height) }
+                    return
+                }
                 chosen = i
                 if start == nil, hypot(v.translation.width, v.translation.height) < 3 { return }
                 change(i) { LayoutGrid.move($0, v.translation.width/k, v.translation.height/k, others: $1, page: size, margin: design.format.margin) }
-            }.onEnded { _ in start = nil; guide = nil })
+            }.onEnded { _ in start = nil; guide = nil; pulled = nil })
             .accessibilityElement().accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton).accessibilityLabel("Feld \(i + 1)").accessibilityAction { chosen = i }
     }
     private func handle(_ i: Int, _ e: LayoutGrid.Edges, _ box: CGRect) -> some View {
