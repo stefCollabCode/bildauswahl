@@ -673,8 +673,9 @@ struct Workspace: View {
         let command=key.modifiers.intersection([.command,.control,.option]) == .command
         if design.leaf == nil, let zoom=design.magnify, command || (key.modifiers.intersection([.command,.control,.option]).isEmpty && !(NSApp.keyWindow?.firstResponder is NSText)) {
             switch key.characters {
-            case "+": later { zoom(1.25,false) };return .handled
-            case "-": later { zoom(0.8,false) };return .handled
+            // Beim Wählen des Ausschnitts zoomen die Tasten das Foto, ganz fein.
+            case "+": later { if design.framing { design.adjust { $0.zoomFinely(1) } } else { zoom(1.25,false) } };return .handled
+            case "-": later { if design.framing { design.adjust { $0.zoomFinely(-1) } } else { zoom(0.8,false) } };return .handled
             case "0": later { zoom(nil,false) };return .handled
             default: break
             }
@@ -720,7 +721,7 @@ struct Workspace: View {
         case .space: later { design.startPreview() }
         case .leftArrow: later { design.step(-1) }
         case .rightArrow: later { design.step(1) }
-        case .escape: later { if design.swapping != nil { design.swapping=nil } else { design.slot=nil } }
+        case .escape: later { if design.swapping != nil { design.swapping=nil } else if design.framing { design.framing=false } else { design.slot=nil } }
         default: return .ignored
         }
         return .handled

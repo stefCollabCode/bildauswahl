@@ -304,12 +304,12 @@ struct CoverView: View {
                 Rectangle().fill(Color.gray.opacity(0.12)).overlay { Rectangle().strokeBorder(.gray.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5])) }
                 Image(systemName: "plus").foregroundStyle(.gray)
             }
-            if design.swapping == spot || (design.page == spot.page && design.slot == spot.slot) {
+            if design.swapping == spot || (design.page == spot.page && design.slot == spot.slot && !design.framing) {
                 Rectangle().inset(by: shape.size.bleed*scale*(cover.style.over && spot.slot == 0 ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3)
             }
-        }.contentShape(Rectangle()).onTapGesture { design.select(spot) }.simultaneousGesture(TapGesture(count: 2).onEnded { if !plain { design.inspect(spot) } })
+        }.contentShape(Rectangle()).onTapGesture { design.select(spot) }.simultaneousGesture(TapGesture(count: 2).onEnded { if !plain { design.frame(spot) } })
             .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel((spot.slot == 0 ? "Cover vorne, " : "Cover hinten, ") + (photo.map { "Foto " + design.url($0.file).lastPathComponent } ?? "leeres Feld"))
-            .contextMenu { if let photo { Button("Eigenschaften zeigen") { design.inspect(spot) }; Button("Vom Cover nehmen") { design.clear(spot) }; Divider(); Button("Ort und Datum festlegen …") { design.note(photo.file) }; PhotoMapMenu(url: design.url(photo.file)) } }
+            .contextMenu { if let photo { Button("Ausschnitt ändern") { design.inspect(spot); design.framing = true }; Button("Eigenschaften zeigen") { design.inspect(spot) }; Button("Vom Cover nehmen") { design.clear(spot) }; Divider(); Button("Ort und Datum festlegen …") { design.note(photo.file) }; PhotoMapMenu(url: design.url(photo.file)) } }
     }
 }
 

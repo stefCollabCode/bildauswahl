@@ -61,11 +61,6 @@ struct BookGrid: Equatable {
     }
 }
 
-/// Welcher Teil des Buchs gerade zu sehen ist, gemessen ab der linken oberen Ecke aller Seiten. Nur die Leiste am Foto hört zu.
-@MainActor final class BookWindow: ObservableObject {
-    @Published fileprivate(set) var rect = CGRect.zero
-}
-
 /// Merkt sich, welche Stelle beim Zoomen unter dem Mauszeiger stehen bleibt. Bewusst nicht beobachtet, damit nichts neu gezeichnet wird.
 @MainActor final class BookZoom {
     /// Breite einer Seite in Punkten.
@@ -82,13 +77,13 @@ struct BookGrid: Equatable {
     var refresh: () -> Void = {}
     /// Tasten mit ⌘ auf den Seiten. true heißt: erledigt.
     var shortcut: (String) -> Bool = { _ in false }
-    /// Spreizen über dem Foto, dessen Ausschnitt gerade gewählt wird. true heißt: Das Foto wurde gezoomt, nicht die Seiten.
-    var crop: (Double, CGPoint) -> Bool = { _, _ in false }
+    /// Gesten über dem Foto, dessen Ausschnitt gerade gewählt wird. true heißt: Das Foto hat sich bewegt, nicht die Seiten.
+    var photo: (PhotoGestures.Move, CGPoint) -> Bool = { _, _ in false }
     /// Alle Seiten in ihrer Reihenfolge und das Cover.
     var ids: () -> [UUID] = { [] }
     /// Sichtbarer Bereich im Koordinatensystem „book“.
     var visible = CGRect.zero { didSet { look() } }
-    let place = BookPlace(), window = BookWindow()
+    let place = BookPlace()
     /// Wie weit die Seiten verschoben sind, und welche davon gezeichnet sind.
     private(set) var offset = CGPoint.zero
     private var drawn = 0..<0
@@ -125,8 +120,6 @@ struct BookGrid: Equatable {
         // Etwas links der Mitte: Liegen beide Seiten gleich nah, zählt die linke.
         let p = CGPoint(x: area.midX - 6, y: area.midY)
         let near = order.compactMap { id in all[id].map { (id, distance($0, p), hypot($0.midX - p.x, $0.midY - p.y)) } }.min { ($0.1, $0.2) < ($1.1, $1.2) }?.0
-        let now = CGRect(origin: offset, size: area.size)
-        if window.rect != now { window.rect = now }
         if place.seen != seen { place.seen = seen }
         if place.middle != near { place.middle = near }
     }
@@ -274,10 +267,14 @@ struct BookGrid: Equatable {
             let p = area.convert(e.locationInWindow, from: nil)
             guard area.bounds.contains(p) else { return e }
             let at = CGPoint(x: zoom.visible.minX + p.x, y: zoom.visible.minY + (area.isFlipped ? p.y : area.bounds.height - p.y))
-            if e.type == .magnify { if zoom.crop(1 + e.magnification, at) { return nil }; zoom.scale(1 + e.magnification, at: at); if e.phase == .ended || e.phase == .cancelled { zoom.commit() }; return nil }
-            guard e.modifierFlags.contains(.command) else { zoom.release(); return e }
+            if e.type == .magnify { if zoom.photo(.zoom(1 + e.magnification), at) { return nil }; zoom.scale(1 + e.magnification, at: at); if e.phase == .ended || e.phase == .cancelled { zoom.commit() }; return nil }
+            guard e.modifierFlags.contains(.command) else {
+                let k = e.hasPreciseScrollingDeltas ? 1.0 : 10
+                if zoom.photo(.shift(CGSize(width: e.scrollingDeltaX*k, height: e.scrollingDeltaY*k)), at) { return nil }
+                zoom.release(); return e
+            }
             let factor = exp(e.scrollingDeltaY*(e.hasPreciseScrollingDeltas ? 1 : 10)*0.005)
-            if !zoom.crop(factor, at) { zoom.scale(factor, at: at) }
+            if !zoom.photo(.zoom(factor), at) { zoom.scale(factor, at: at) }
             return nil
         }
         /// Verschiebt die Seiten. (0, 0) ist ganz oben links.

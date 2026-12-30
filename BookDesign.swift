@@ -532,6 +532,12 @@ import SwiftUI
         guard placing == nil, book[spot.page, spot.slot] != nil else { return }
         field = nil; page = spot.page; slot = spot.slot; details += 1
     }
+    /// Doppelklick im Buch: Der Ausschnitt lässt sich am Foto wählen. Noch einer beendet das.
+    func frame(_ spot: Spot) {
+        guard placing == nil, book[spot.page, spot.slot] != nil else { return }
+        let next = !(framing && marked == spot)
+        inspect(spot); swapping = nil; framing = next
+    }
     /// Klick auf einen Text unter einem Foto oder auf dem Cover: öffnet rechts sein Feld.
     func open(_ field: Field, page: UUID, slot: Int? = nil) {
         guard placing == nil else { return }
@@ -835,13 +841,14 @@ struct BookPageView: View {
                 Rectangle().fill(Color.gray.opacity(sheet.solo ? 0 : 0.12)).overlay { Rectangle().strokeBorder(.gray.opacity(sheet.solo ? 0.25 : 0.6), style: StrokeStyle(lineWidth: 1, dash: [5])) }
                 if !sheet.solo { Image(systemName: "plus").foregroundStyle(.gray) }
             }
-            if chosen || design.swapping == spot { Rectangle().inset(by: format.bleed*scale*(sheet.layout.style == .bleed || sheet.own != nil && !format.trim.contains(slot) ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3) }
-        }.contentShape(Rectangle()).onTapGesture { design.select(spot) }.simultaneousGesture(TapGesture(count: 2).onEnded { if !plain { design.inspect(spot) } })
+            if chosen && !design.framing || design.swapping == spot { Rectangle().inset(by: format.bleed*scale*(sheet.layout.style == .bleed || sheet.own != nil && !format.trim.contains(slot) ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3) }
+        }.contentShape(Rectangle()).onTapGesture { design.select(spot) }.simultaneousGesture(TapGesture(count: 2).onEnded { if !plain { design.frame(spot) } })
             .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(photo.map { "Foto " + design.url($0.file).lastPathComponent } ?? "Leeres Feld")
             .contextMenu {
                 if let photo {
                     Button("Tauschen") { design.swapping = nil; design.select(spot); design.swapping = spot }
                     if design.book.cover?.hasFront == true { Button("Als Titelfoto auf das Cover") { design.swap(spot, .init(page: BookCover.id, slot: 0)) } }
+                    Button("Ausschnitt ändern") { design.inspect(spot); design.framing = true }
                     Button("Eigenschaften zeigen") { design.inspect(spot) }
                     Toggle("Ortsbeschriftung zeigen", isOn: Binding(get: { design.showsCaption(photo.file) }, set: { design.setCaption(photo.file, $0) }))
                     if design.land(photo.file) != nil { Toggle("Land zum Ort schreiben", isOn: Binding(get: { design.showsCountry(photo.file) }, set: { design.setCountry(photo.file, $0) })) }
@@ -939,7 +946,7 @@ struct BookDesignView: View {
                             }
                         }.offset(x: at.x, y: at.y)
                     }
-                    if let at = chosen(grid) { PageCropBar(design: design, window: zoom.window, box: at.box, below: at.below) }
+                    if let at = framed(grid) { HiddenPart(url: design.url(at.photo.file), part: at.photo.crop(image: design.aspect(at.photo.file) ?? at.slot.width/at.slot.height, slot: at.slot.width/at.slot.height), slot: at.slot, seen: at.seen) }
                 }.frame(width: grid.size.width, height: grid.size.height, alignment: .topLeading)
             }.scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .background { GeometryReader { geo in
@@ -947,7 +954,7 @@ struct BookDesignView: View {
                 Color.clear.onAppear { slots.visible = area; zoom.visible = area }.onChange(of: area) { _, now in slots.visible = now; zoom.visible = now }
             } }
             .onAppear {
-                zoom.resize = resize; zoom.refresh = { turned += 1 }; zoom.ids = { design.book.pages.map(\.id) }; zoom.shortcut = { design.shortcut($0) }; zoom.crop = { crop($0, at: $1) }
+                zoom.resize = resize; zoom.refresh = { turned += 1 }; zoom.ids = { design.book.pages.map(\.id) }; zoom.shortcut = { design.shortcut($0) }; zoom.photo = { gesture($0, at: $1) }
                 design.magnify = { magnify($0, live: $1) }; design.zoom = zoom
                 if design.opened { design.opened = false; zoom.fresh = true; zoom.first = design.page == design.book.pages.first?.id ? nil : design.page; DispatchQueue.main.async { zoom.fill() } }
                 else if let id = design.page, id != design.book.pages.first?.id { DispatchQueue.main.async { zoom.reveal(id) } } else { zoom.middle() }
@@ -999,19 +1006,23 @@ struct BookDesignView: View {
                 dragged = nil; pulled = nil
             }
     }
-    /// Ist „Ausschnitt“ eingeschaltet, zoomt Spreizen über dem markierten Foto nur dieses.
-    private func crop(_ factor: Double, at p: CGPoint) -> Bool {
+    /// Gesten über dem Foto, dessen Ausschnitt gerade gewählt wird. Überall sonst gelten sie den Seiten.
+    private func gesture(_ move: PhotoGestures.Move, at p: CGPoint) -> Bool {
         guard design.framing, let photo = design.photo, let spot = design.marked, let r = slots.rects[spot], r.contains(p), r.width > 0, r.height > 0 else { return false }
-        design.adjust { $0.zoom(by: factor, at: CGPoint(x: (p.x - r.minX)/r.width, y: (p.y - r.minY)/r.height), image: design.aspect(photo.file) ?? r.width/r.height, slot: r.width/r.height) }
+        let image = design.aspect(photo.file) ?? r.width/r.height
+        design.adjust { q in
+            switch move {
+            case .zoom(let factor): q.zoom(by: factor, at: CGPoint(x: (p.x - r.minX)/r.width, y: (p.y - r.minY)/r.height), image: image, slot: r.width/r.height)
+            case .shift(let way): q.pull(from: q, by: way, size: r.size, image: image)
+            }
+        }
         return true
     }
-    /// Wo das markierte Foto zwischen allen Seiten liegt, und der untere Rand seiner Seite.
-    private func chosen(_ grid: BookGrid) -> (box: CGRect, below: Double)? {
-        guard design.swapping == nil, design.placing == nil, dragged == nil, design.photo != nil, let page = design.page, let r = zoom.frame(page, in: grid), let f = design.frame else { return nil }
-        let onCover = page == BookCover.id
-        guard let trim = onCover ? design.shape?.trim : design.format.trim else { return nil }
-        let k = r.width/trim.width, box = CGRect(x: r.minX + (f.minX - trim.minX)*k, y: r.minY + (f.minY - trim.minY)*k, width: f.width*k, height: f.height*k).intersection(r)
-        return box.isNull ? nil : (box, r.maxY)
+    /// Wo das Foto, dessen Ausschnitt gewählt wird, zwischen allen Seiten liegt, und welcher Teil des Felds auf der Seite zu sehen ist.
+    private func framed(_ grid: BookGrid) -> (photo: BookPhoto, slot: CGRect, seen: CGRect)? {
+        guard design.framing, let photo = design.photo, let page = design.page, let r = zoom.frame(page, in: grid), let f = design.frame, let trim = page == BookCover.id ? design.shape?.trim : design.format.trim else { return nil }
+        let k = r.width/trim.width, slot = CGRect(x: r.minX + (f.minX - trim.minX)*k, y: r.minY + (f.minY - trim.minY)*k, width: f.width*k, height: f.height*k), seen = slot.intersection(r)
+        return seen.isNull || slot.height <= 0 ? nil : (photo, slot, seen)
     }
     @ViewBuilder private func cover(_ shape: CoverShape) -> some View {
         let wide = width*2 + 1
@@ -1160,52 +1171,19 @@ struct BookPanel: View {
     }
 }
 
-/// Zoom und Ausschnitt eines Fotos auf den Seiten und auf dem Cover. Im Layoutfenster geht das direkt am Foto, siehe `PhotoGestures`.
-struct CropBar: View {
-    let photo: BookPhoto
-    /// Ziehen am Foto verschiebt den Ausschnitt.
-    @Binding var hand: Bool
-    let change: ((inout BookPhoto) -> Void) -> Void
+/// Der verborgene Teil eines Fotos, blass rund um sein Feld, solange sein Ausschnitt gewählt wird. Im Buch und im Layoutfenster gleich.
+struct HiddenPart: View {
+    let url: URL, part: CGRect
+    /// Das Feld in Punkten und was davon auf der Seite zu sehen ist.
+    let slot: CGRect, seen: CGRect
     var body: some View {
-        HStack(spacing: 8) {
-            Toggle(isOn: $hand) { Label("Ausschnitt", systemImage: "hand.draw").labelStyle(.titleAndIcon) }.toggleStyle(.button)
-                .help("Eingeschaltet verschiebst du beim Ziehen das Foto in seinem Feld und zoomst es mit zwei Fingern")
-            fine(-1, "minus", "Etwas kleiner").disabled(photo.zoom <= 1)
-            Slider(value: Binding(get: { photo.zoom }, set: { z in zoom { $0.zoom = z } }), in: 1...3).frame(width: 110).accessibilityLabel("Foto vergrößern").help("Foto im Feld vergrößern")
-            fine(1, "plus", "Etwas größer").disabled(photo.zoom >= 3)
-            Text((photo.zoom*100).formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "de_DE"))) + " %").font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(width: 48, alignment: .trailing)
-            Button("Mitte") { change { $0.x = 0.5; $0.y = 0.5; $0.zoom = 1 } }.disabled(photo.x == 0.5 && photo.y == 0.5 && photo.zoom == 1).help("Ausschnitt zurücksetzen")
-            if photo.shape != nil { Button("Feld füllen") { change { $0.shape = nil } }.help("Das Foto füllt sein Feld wieder ganz und wird dafür angeschnitten") }
-        }.controlSize(.small).fixedSize()
-    }
-    /// Wer zoomt, möchte danach meist den Ausschnitt verschieben.
-    private func zoom(_ body: (inout BookPhoto) -> Void) { change(body); if !hand { hand = true } }
-    /// Ein kleiner Zoomschritt. Gedrückt halten wiederholt ihn.
-    private func fine(_ steps: Double, _ icon: String, _ name: String) -> some View {
-        Button { zoom { $0.zoomFinely(steps) } } label: { Image(systemName: icon).frame(width: 14, height: 14) }.buttonRepeatBehavior(.enabled).help(name + ", gedrückt halten für mehr").accessibilityLabel(name)
-    }
-}
-
-/// Die Leiste zum markierten Foto. Sie steht unter der Seite, damit sie kein Foto verdeckt, und bleibt im Fenster, auch wenn die Seite größer ist als der sichtbare Teil.
-struct PageCropBar: View {
-    @ObservedObject var design: BookDesign
-    @ObservedObject var window: BookWindow
-    let box: CGRect, below: Double
-    @State private var size = CGSize(width: 400, height: 36)
-    static func place(_ size: CGSize, _ box: CGRect, below: Double, _ window: CGRect) -> CGPoint? {
-        let seen = box.intersection(window)
-        guard !seen.isNull, seen.width > 1, seen.height > 1 else { return nil }
-        let x = max(window.minX + 8, min(window.maxX - 8 - size.width, seen.midX - size.width/2))
-        return CGPoint(x: x, y: max(window.minY + 4, min(window.maxY - size.height - 6, below + 5)))
-    }
-    var body: some View {
-        if let photo = design.photo, let at = Self.place(size, box, below: below, window.rect) {
-            CropBar(photo: photo, hand: $design.framing) { design.adjust($0) }
-                .padding(.horizontal, 10).padding(.vertical, 6).background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 9)).overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.gray.opacity(0.35)).allowsHitTesting(false) }
-                .contentShape(Rectangle()).onTapGesture {}
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                .offset(x: at.x, y: at.y)
-        }
+        let full = CGSize(width: slot.width/part.width, height: slot.height/part.height), from = CGPoint(x: part.minX*full.width, y: part.minY*full.height)
+        // Nur was auf der Seite liegt, bleibt frei. Der Beschnitt darum gehört schon zum verborgenen Teil.
+        let hole = CGRect(x: from.x + seen.minX - slot.minX, y: from.y + seen.minY - slot.minY, width: seen.width, height: seen.height)
+        CroppedPhoto(url: url, crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: full).id(url).opacity(0.35)
+            .mask { Path { p in p.addRect(CGRect(origin: .zero, size: full)); p.addRect(hole) }.fill(style: FillStyle(eoFill: true)) }
+            .overlay(alignment: .topLeading) { Rectangle().strokeBorder(.orange, lineWidth: 3).frame(width: hole.width, height: hole.height).offset(x: hole.minX, y: hole.minY) }
+            .offset(x: slot.minX - from.x, y: slot.minY - from.y).allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -1234,7 +1212,7 @@ struct NoteField: View {
     private func hint(_ text: String, _ color: Color) -> some View { Text(text).font(.caption).foregroundStyle(color).fixedSize(horizontal: false, vertical: true) }
 }
 
-/// Das angeklickte Foto groß, darunter Name, Aufnahme und Ort. Den Ausschnitt wählt man am Foto selbst, siehe `CropBar`. Steht in „Layout“ und „Fotos“ ganz oben und sieht dort gleich aus.
+/// Das angeklickte Foto groß, darunter Name, Aufnahme und Ort. Den Ausschnitt wählt man am Foto selbst, siehe `HiddenPart` und `PhotoGestures`. Steht in „Layout“ und „Fotos“ ganz oben und sieht dort gleich aus.
 struct PhotoDetails: View {
     @ObservedObject var design: BookDesign
     let file: String
@@ -1284,6 +1262,15 @@ struct PhotoDetails: View {
             Button(design.swapping == nil ? "Tauschen" : "Abbrechen") { design.swapping = design.swapping == nil ? design.page.flatMap { page in design.slot.map { .init(page: page, slot: $0) } } : nil }.help("Danach auf das andere Foto klicken")
             Button("Herausnehmen") { design.clearSlot() }.help("Das Foto bleibt im Fotobuch und steht unter „Nicht platziert“")
         }.controlSize(.small)
+        // Dasselbe wie der Doppelklick im Buch, für alle, die ihn nicht kennen.
+        HStack {
+            Button(design.framing ? "Ausschnitt fertig" : "Ausschnitt ändern") { design.swapping = nil; design.framing.toggle() }.help("Oder doppelt auf das Foto klicken")
+            if let photo = design.photo {
+                if photo.shape != nil { Button("Feld füllen") { design.adjust { $0.shape = nil } }.help("Das Foto füllt sein Feld wieder ganz und wird dafür angeschnitten") }
+                else if photo.x != 0.5 || photo.y != 0.5 || photo.zoom != 1 { Button("Zurücksetzen") { design.adjust { $0.x = 0.5; $0.y = 0.5; $0.zoom = 1 } }.help("Ausschnitt zurücksetzen") }
+            }
+        }.controlSize(.small)
+        if design.framing { Text("Auf dem Foto zwei Finger spreizen zum Zoomen und mit zwei Fingern schieben. Mit der Maus: ⌘ und Mausrad zum Zoomen, ziehen zum Verschieben. Ganz fein zoomst du mit den Tasten + und −. Ein Doppelklick oder Escape beendet das.").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         // Das Cover hat feste Felder, dort füllen Fotos sie immer.
         if design.page != BookCover.id { Toggle("Beim Tauschen Felder ausfüllen", isOn: $fills).font(.callout).help("Aus: Jedes Foto behält beim Tauschen seinen Ausschnitt. Hat das neue Feld eine andere Form, bleibt daneben etwas Rand frei. Ein: Die Fotos füllen das neue Feld ganz und werden dafür anders angeschnitten.") }
         if design.swapping != nil { Text("Klicke jetzt auf das Foto, mit dem du tauschen willst.").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }

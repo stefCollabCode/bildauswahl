@@ -349,7 +349,7 @@ struct LayoutEditor: View {
             // Der übliche weiße Rand als Hilfe.
             Rectangle().stroke(.gray.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3])).padding(design.format.margin*k).allowsHitTesting(false)
             ForEach(boxes.indices, id: \.self) { i in field(i, boxes[i], shown[i]) }
-            if hand, let i = chosen, boxes.indices.contains(i), let photo = photos.indices.contains(i) ? photos[i] : nil { rest(photo, boxes[i], shown[i]) }
+            if hand, let i = chosen, boxes.indices.contains(i), let photo = photos.indices.contains(i) ? photos[i] : nil { rest(photo, shown[i]) }
             if !hand, let i = chosen, boxes.indices.contains(i) { ForEach(LayoutGrid.Edges.all, id: \.self) { handle(i, $0, boxes[i]) } }
             if start != nil, let guide {
                 if let x = guide.x { Rectangle().fill(.orange).frame(width: 1, height: size.height*k).offset(x: min(wide - 1, x*k)).allowsHitTesting(false) }
@@ -391,13 +391,9 @@ struct LayoutEditor: View {
             .accessibilityElement().accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton).accessibilityLabel("Feld \(i + 1)").accessibilityValue(photo.map { "Foto \(Int(($0.zoom*100).rounded())) Prozent" } ?? "leer").accessibilityAction { chosen = i }
             .accessibilityAdjustableAction { way in if crops { adjust(i) { $0.zoom *= way == .increment ? 1.1 : 1/1.1 } } }
     }
-    /// Der verborgene Teil des Fotos, blass rund um sein Feld, solange der Ausschnitt verschoben wird.
-    private func rest(_ photo: BookPhoto, _ box: CGRect, _ shown: CGRect) -> some View {
-        let part = photo.crop(image: design.aspect(photo.file) ?? shown.width/shown.height, slot: shown.width/shown.height), full = CGSize(width: shown.width*k/part.width, height: shown.height*k/part.height), hole = CGRect(x: part.minX*full.width, y: part.minY*full.height, width: shown.width*k, height: shown.height*k)
-        return CroppedPhoto(url: design.url(photo.file), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: full).id(photo.file).opacity(0.35)
-            .mask { Path { p in p.addRect(CGRect(origin: .zero, size: full)); p.addRect(hole) }.fill(style: FillStyle(eoFill: true)) }
-            .overlay(alignment: .topLeading) { Rectangle().strokeBorder(.orange, lineWidth: 3).frame(width: hole.width, height: hole.height).offset(x: hole.minX, y: hole.minY) }
-            .offset(x: shown.minX*k - hole.minX, y: shown.minY*k - hole.minY).allowsHitTesting(false).accessibilityHidden(true)
+    private func rest(_ photo: BookPhoto, _ shown: CGRect) -> some View {
+        let slot = CGRect(x: shown.minX*k, y: shown.minY*k, width: shown.width*k, height: shown.height*k)
+        return HiddenPart(url: design.url(photo.file), part: photo.crop(image: design.aspect(photo.file) ?? shown.width/shown.height, slot: shown.width/shown.height), slot: slot, seen: slot.intersection(CGRect(x: 0, y: 0, width: wide, height: size.height*k)))
     }
     private func handle(_ i: Int, _ e: LayoutGrid.Edges, _ box: CGRect) -> some View {
         let x = (e.left ? box.minX : e.right ? box.maxX : box.midX)*k, y = (e.top ? box.minY : e.bottom ? box.maxY : box.midY)*k
