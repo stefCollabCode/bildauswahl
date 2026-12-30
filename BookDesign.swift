@@ -1050,7 +1050,7 @@ struct NoteField: View {
     var body: some View {
         let note = design.book.notes?[file] ?? BookNote(), blank = note.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         VStack(alignment: .leading, spacing: 6) {
-            Toggle("Bildunterschrift zeigen", isOn: Binding(get: { note.on }, set: { on in design.setNote(file) { $0.on = on } })).help("Dein eigener Text links unter diesem Foto. Der Ort steht rechts.")
+            Toggle("Bildunterschrift zeigen", isOn: Binding(get: { note.on }, set: { on in design.setNote(file) { $0.on = on } })).help("Dein eigener Text unter diesem Foto. Steht dort auch der Ort, kommt der Text nach links, sonst nach rechts.")
             WritingField(text: Binding(get: { note.text }, set: { write($0) }), focused: { focused = $0 }, escape: design.leaveField, name: "Bildunterschrift", tabs: true).frame(height: 44).padding(2)
                 .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Color.accentColor : .gray.opacity(0.4), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
                 .overlay(alignment: .topLeading) { if note.text.isEmpty { Text("Eigener Text").foregroundStyle(.secondary).padding(.leading, 11).padding(.top, 6).allowsHitTesting(false) } }

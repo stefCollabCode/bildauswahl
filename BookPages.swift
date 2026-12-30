@@ -229,7 +229,7 @@ struct BookLayout: Codable, Equatable, Sendable {
     /// Ob irgendein Foto einen Ortsnamen zeigen soll.
     var labelled: Bool { captions || own?.values.contains(true) == true }
     func labels(_ file: String) -> Bool { own?[file] ?? captions }
-    /// Eigene Bildunterschriften, links unter den Fotos.
+    /// Eigene Bildunterschriften unter den Fotos, links neben dem Ortsnamen, ohne ihn rechts.
     var notes: [String: BookNote]?
     var noted: Bool { notes?.values.contains { $0.on && !$0.text.isEmpty } == true }
     /// Die Bildunterschrift eines Fotos, falls sie eingeschaltet ist.

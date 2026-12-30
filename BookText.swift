@@ -162,7 +162,7 @@ struct BookLettering: Codable, Equatable, Sendable {
         func wide(_ t: String) -> Double { t.isEmpty ? 0 : CTLineGetTypographicBounds(line(t, inside: inside).line, nil, nil, nil) }
         let (l, r) = Self.edges(slot, inside: inside, format), n = wide(note); return n <= Self.share(n, wide(place ?? ""), (r - l)/BookCover.mm).note
     }
-    /// Zeichnet einen Ortsnamen rechts unter sein Foto und die Bildunterschrift links, bei `inside` unten hinein. Bearbeiten, Vorschau und Druck benutzen dieselbe Funktion.
+    /// Zeichnet einen Ortsnamen rechts unter sein Foto und die Bildunterschrift links, bei `inside` unten hinein. Ohne Ortsnamen steht die Bildunterschrift rechts. Bearbeiten, Vorschau und Druck benutzen dieselbe Funktion.
     /// `c` rechnet in Millimetern mit Ursprung unten links, `height` ist die Höhe der Seite.
     func draw(_ c: CGContext, _ text: String?, _ slot: CGRect, inside: Bool, _ format: BookFormat, height: Double, dark: Bool = false, note: String? = nil) {
         // Gerechnet wird in Punkt wie bei den freien Texten. Apples Grundschrift hat je nach Größe andere Buchstabenformen und Abstände.
@@ -190,7 +190,7 @@ struct BookLettering: Codable, Equatable, Sendable {
             let base = max(min(1.5, (gap - tall*0.95)/2) + tall*0.75, reach.up/k + min(0.4, (gap - (reach.up + reach.down)/k)/2))
             y = slot.maxY + base
         }
-        for (i, l) in lines.enumerated() { if let l { c.textPosition = CGPoint(x: i == 0 ? left*k : right*k - wide(l), y: (height - y)*k); CTLineDraw(l, c) } }
+        for (i, l) in lines.enumerated() { if let l { c.textPosition = CGPoint(x: i == 0 && lines[1] != nil ? left*k : right*k - wide(l), y: (height - y)*k); CTLineDraw(l, c) } }
         c.restoreGState()
     }
 }
