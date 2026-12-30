@@ -329,7 +329,7 @@ struct TourView: View {
             Menu {
                 Button("Aus komoot laden …", action: komoot)
                 Button("GPX-Dateien …") { choose() }
-            } label: { Label("Hinzufügen", systemImage: "plus") }.fixedSize().disabled(reading).help("Etappen aus einer komoot-Collection oder als GPX-Dateien hinzufügen")
+            } label: { Label("Hinzufügen", systemImage: "plus") }.fixedSize().disabled(reading).help("Etappen aus komoot oder als GPX-Dateien hinzufügen")
             if reading || shelf.naming.contains(id) { ProgressView().controlSize(.small); Text(reading ? "Dateien werden gelesen …" : "Orte werden gesucht …").foregroundStyle(.secondary) }
             else if tour.stages.contains(where: { $0.start.isEmpty || $0.goal.isEmpty }) { Button("Orte suchen") { Task { await shelf.findNames(id) } }.help("Fehlende Start- und Zielorte bei Apple nachschlagen. Dafür gehen gerundete Koordinaten an Apple.") }
             if tour.astray { Button("Nach Datum ordnen") { shelf.change(id) { $0.orderByDate() } }.help("Die Etappen nach ihrem Aufnahmedatum ordnen und neu von 1 an nummerieren") }
@@ -350,7 +350,7 @@ struct TourView: View {
             Label("Noch keine Etappen", systemImage: "map")
         } description: {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Lade alle Etappen einer komoot-Collection auf einmal. Du meldest dich dafür bei komoot an und wählst sie aus der Liste.")
+                Text("Lade alle Etappen einer komoot-Collection auf einmal oder wähle einzelne geplante und gefahrene Touren. Du meldest dich dafür bei komoot an.")
                 Text("Hast du die Strecken schon als GPX-Dateien, kannst du sie auch hinzufügen oder in dieses Fenster ziehen.").padding(.top, 6)
             }.multilineTextAlignment(.leading).frame(maxWidth: 420, alignment: .leading)
         } actions: {
