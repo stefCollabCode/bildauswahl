@@ -782,13 +782,13 @@ struct Workspace: View {
         }
         gap
         ToolbarItem(placement:.primaryAction) {
-            Button { design.startPreview(); refocus() } label:{ Label("Vorschau",systemImage:"book").labelStyle(.titleAndIcon) }
-                .disabled(design.loading || design.book.pages.isEmpty).help("Das fertige Buch durchblättern (Leertaste)")
+            Button { design.startPreview(); refocus() } label:{ Label("Vorschau",systemImage:"book").labelStyle(.iconOnly) }
+                .disabled(design.loading || design.book.pages.isEmpty).help("Vorschau: das fertige Buch durchblättern (Leertaste)")
         }
         gap
         ToolbarItem(placement:.primaryAction) {
-            Button { asksExport=true } label: { Label("Seiten exportieren",systemImage:"square.and.arrow.up").labelStyle(.titleAndIcon) }
-                .disabled(design.loading || design.book.pages.isEmpty || exporter.running).help("Alle oder einzelne Seiten als JPG-Dateien in Druckgröße speichern")
+            Button { asksExport=true } label: { Label("Seiten exportieren",systemImage:"square.and.arrow.up").labelStyle(.iconOnly) }
+                .disabled(design.loading || design.book.pages.isEmpty || exporter.running).help("Seiten exportieren: alle oder einzelne als JPG-Dateien in Druckgröße speichern")
                 .popover(isPresented:$asksExport,arrowEdge:.bottom) {
                     PageExportPanel(design:design) { pages in
                         asksExport=false
