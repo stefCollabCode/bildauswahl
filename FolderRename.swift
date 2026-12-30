@@ -82,6 +82,7 @@ import SwiftUI
 struct RenamePanel: View {
     /// Nur bei Fotoordnern, dann gibt es den Schalter für den Finder.
     let folder: URL?
+    var heading: String?
     @State var name: String
     /// Liefert eine Fehlermeldung oder nil.
     let save: (String, Bool) -> String?
@@ -92,7 +93,7 @@ struct RenamePanel: View {
     var body: some View {
         let obstacle = folder.flatMap(FolderRename.obstacle)
         VStack(alignment: .leading, spacing: 14) {
-            Text(folder == nil ? "Fotobuch umbenennen" : "Fotos umbenennen").font(.title2.bold())
+            Text(heading ?? (folder == nil ? "Fotobuch umbenennen" : "Fotos umbenennen")).font(.title2.bold())
             TextField("Name", text: $name).textFieldStyle(.roundedBorder)
             if let folder {
                 Toggle("Ordner im Finder auch so nennen", isOn: Binding(get: { inFinder && obstacle == nil }, set: { inFinder = $0 })).toggleStyle(.switch).disabled(obstacle != nil)

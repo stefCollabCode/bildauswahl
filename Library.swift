@@ -109,7 +109,7 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
         var goal:String
     }
     @Published var books=[Book]()
-    @Published var bookID=""
+    @Published var bookID="original"
     var book:Book? { books.first { $0.id == bookID } }
     func saveBook(id:String, name:String, goal:String) {
         guard let folder else { return }
@@ -188,6 +188,12 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
     func toggle(_ url: URL) {
         if picks.contains(url) { picks.removeAll { $0 == url }; if best == url { best=nil } } else { picks.append(url) }
         save()
+    }
+    /// Kein Ordner mehr geöffnet. Alles Gemerkte zu ihm bleibt gespeichert.
+    func close() {
+        worker?.cancel(); worker=nil
+        folder=nil; files=[]; picks=[]; best=nil; rejected=[]; scores=[:]; pastPicks=[]; protectedNames=[]; exportFolder=nil
+        busy=false; visionProcessed=0; visionTotal=0; useVision=false; status="Öffne einen Fotoordner."
     }
     func open(_ url: URL, vision: Bool? = nil) {
         worker?.cancel()

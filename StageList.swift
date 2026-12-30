@@ -269,8 +269,8 @@ struct StageListChoice: View {
     }
     /// Woher die Angaben der Liste kommen.
     static func origin(_ tour: Tour?, on: Bool) -> String {
-        if let tour { return "Kommt aus der Tour „\(tour.name)“, links unter „Karten“. Änderst du dort etwas, ändert sich die Liste mit." }
-        return on ? "Die Tour zu dieser Liste gibt es nicht mehr. Wähle eine andere." : "Zeigt alle Etappen einer Tour als Tabelle. Lege dafür zuerst links unter „Karten“ eine Tour mit Etappen an."
+        if let tour { return "Kommt aus der Tour „\(tour.name)“, links in der Seitenleiste. Änderst du dort etwas, ändert sich die Liste mit." }
+        return on ? "Die Tour zu dieser Liste gibt es nicht mehr. Wähle eine andere." : "Zeigt alle Etappen einer Tour als Tabelle. Lege dafür zuerst links im Projekt über „Hinzufügen …“ eine Tour mit Etappen an."
     }
 }
 

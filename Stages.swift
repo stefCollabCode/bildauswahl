@@ -278,7 +278,7 @@ enum GPX {
             if let tour = try? JSONDecoder().decode(Tour.self, from: Data(contentsOf: self.root.appendingPathComponent(name))) { tours.append(tour) } else { broken += 1 }
         }
         tours.sort { ($0.created, $0.id.uuidString) < ($1.created, $1.id.uuidString) }
-        if broken > 0 { error = (broken == 1 ? "Eine Tour ist" : "\(broken) Touren sind") + " nicht lesbar und fehlen deshalb unter „Karten“. Die Dateien bleiben unverändert erhalten." }
+        if broken > 0 { error = (broken == 1 ? "Eine Tour ist" : "\(broken) Touren sind") + " nicht lesbar und fehlen deshalb in der Seitenleiste. Die Dateien bleiben unverändert erhalten." }
     }
     private func file(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString + ".json") }
     private func write(_ tour: Tour) -> Bool {

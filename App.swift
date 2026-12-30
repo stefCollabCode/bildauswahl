@@ -93,6 +93,13 @@ struct Workspace: View {
     @ObservedObject private var edits = EditStore.shared
     @State private var datePanel = false
     @StateObject private var sources = Sources()
+    @ObservedObject private var projects = Projects.shared
+    /// Das aufgeklappte Projekt, siehe `ProjectGroup.key`.
+    @AppStorage("openProject") private var openGroup = ProjectGroup.loose.key
+    @State private var newProject = false
+    @State private var sortingProjects = false
+    @State private var removingProject: Project?
+    @State private var knownItems: Set<ProjectItem>?
     @AppStorage("tileWidth") private var tileWidth = 205.0
     /// Gilt für die Anzeige und für den Export, damit die Kopien aussehen wie die Bilder in der App.
     @AppStorage(ExportOptions.key) private var showPlaces = false
@@ -116,7 +123,7 @@ struct Workspace: View {
     @State private var pending: Provider?
     @State private var scope="Auswahl"
     @State private var requested = [URL]()
-    private var confirming: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || cleanup != nil || deleting != nil || variantPanel || photosPanel || datePanel || editor.active || design.active || tour != nil || newTour || komoot != nil }
+    private var confirming: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || cleanup != nil || deleting != nil || variantPanel || photosPanel || datePanel || editor.active || design.active || tour != nil || newTour || komoot != nil || newProject || sortingProjects }
     @State private var variants=[URL]()
     @State private var variantPanel=false
     @State private var photosPanel=false
@@ -124,8 +131,8 @@ struct Workspace: View {
     @ObservedObject private var shelf = BookShelf.shared
     @StateObject private var design = BookDesign(shelf:.shared)
     private enum Renaming: Identifiable {
-        case folder(String), book(UUID), tour(UUID)
-        var id: String { switch self { case .folder(let path): return path; case .book(let id), .tour(let id): return id.uuidString } }
+        case folder(String), book(UUID), tour(UUID), project(UUID)
+        var id: String { switch self { case .folder(let path): return path; case .book(let id), .tour(let id), .project(let id): return id.uuidString } }
     }
     @State private var renaming: Renaming?
     @State private var cleanup: FolderCleanup?
@@ -203,12 +210,27 @@ struct Workspace: View {
         }.map(\.element)
     }
     func score(_ u: URL) -> Int? { order == .ai ? reviews.values[u]?.score : library.scores[u.lastPathComponent] }
-    func open(_ url: URL) {
-        design.close(); tour=nil
+    /// Setzt die Ansicht zurück, bevor ein anderer Ordner oder keiner mehr zu sehen ist.
+    private func resetView() {
+        design.close(); tour=nil; online=false
         search.text=""; variants=[]; comparing=false; reviews.load([]); ordered=[]; cursor=nil; detail=nil; hovered=nil; section = .all; rotations=[:]; order = .local; keepOrder=false
+    }
+    func closeFolder() {
+        resetView(); library.close(); order = .name
+        UserDefaults.standard.removeObject(forKey:"lastImageFolder")
+        refocus()
+    }
+    func open(_ url: URL) {
+        let path=url.standardizedFileURL.path
+        if !sources.paths.contains(path), let home=homeGroup.project { projects.assign(.folder(path),to:home) }
+        resetView()
         do { try edits.load(url) } catch { library.error="Die gespeicherten Bearbeitungen dieses Ordners sind nicht lesbar. Neue Bearbeitungen werden deshalb nicht gespeichert.\n\n"+error.localizedDescription }
-        online=false; library.open(url); order=library.useVision ? .local : .name
+        library.open(url); order=library.useVision ? .local : .name
         sources.add(url)
+        let group=projects.group(of:.folder(path)).key
+        openGroup=group
+        var last=UserDefaults.standard.dictionary(forKey:"projectFolders") as? [String:String] ?? [:]
+        last[group]=path; UserDefaults.standard.set(last,forKey:"projectFolders")
         shelf.migrate(url,captions:showPlaces)
         refocus()
     }
@@ -488,6 +510,7 @@ struct Workspace: View {
     func bookPaths(_ photos:[URL]) -> [String] { photos.map { $0.standardizedFileURL.path } }
     func openBook(_ id:UUID) {
         guard design.id != id, !editor.active else { return }
+        reveal(.book(id))
         if detail != nil { inspect(nil) }
         design.close(); tour=nil
         // Bearbeitungen auch für Bilder aus Ordnern laden, die gerade nicht offen sind.
@@ -517,7 +540,7 @@ struct Workspace: View {
     /// Untermenü wie „Zu Album hinzufügen“ in der Fotos-App.
     func bookMenu(_ title:String,_ photos:[URL]) -> some View {
         Menu(title) {
-            ForEach(shelf.books) { book in Button(book.name) { addToBook(photos,book.id) } }
+            ForEach(nearBooks) { book in Button(book.name) { addToBook(photos,book.id) } }
             if !shelf.books.isEmpty { Divider() }
             Button("Neues Fotobuch …") { newBook=NewBook(photos:bookPaths(photos),open:false) }
         }
@@ -525,6 +548,7 @@ struct Workspace: View {
     // MARK: Karten
     func openTour(_ id:UUID) {
         guard tour != id, !editor.active else { return }
+        reveal(.tour(id))
         if detail != nil { inspect(nil) }
         design.close(); tour=id
     }
@@ -544,7 +568,7 @@ struct Workspace: View {
     var mapMenu: some View {
         Menu {
             let used=Set(design.book.pages.compactMap { $0.map?.stage })
-            ForEach(tours.tours.filter { !$0.stages.isEmpty }) { t in
+            ForEach(nearTours.filter { !$0.stages.isEmpty }) { t in
                 Section(t.name) {
                     if t.stages.count > 1 { Button((used.contains(t.id) ? "✓ " : "")+"Übersichtskarte") { design.addMaps([t.id]) { notice=$0 } } }
                     ForEach(t.stages) { s in Button((used.contains(s.id) ? "✓ " : "")+s.menuTitle) { design.addMaps([s.id]) { notice=$0 } } }
@@ -553,7 +577,7 @@ struct Workspace: View {
                 }
             }
             if !used.isEmpty { Divider(); Button("Karten vor ihre Etappen einordnen") { design.sortMaps { notice=$0 } } }
-            if tours.tours.allSatisfy({ $0.stages.isEmpty }) { Text("Lege zuerst links unter „Karten“ eine Tour an.") }
+            if tours.tours.allSatisfy({ $0.stages.isEmpty }) { Text("Lege zuerst links im Projekt über „Hinzufügen …“ eine Tour an.") }
         } label:{ Label("Karte",systemImage:"map").labelStyle(.titleAndIcon) }
             .disabled(design.loading || design.sorting).help("Karte einer Etappe als ganze Seite links vor den Fotos dieser Etappe einfügen")
     }
@@ -616,6 +640,7 @@ struct Workspace: View {
         design.close()
         do {
             let target=try work(URL(fileURLWithPath:path,isDirectory:true))
+            projects.relocate(path,target.path)
             if let current, let next=FolderRename.moved(current,path,target.path) { openFolder(URL(fileURLWithPath:next,isDirectory:true)) }
             return nil
         } catch { return error.localizedDescription }
@@ -804,69 +829,138 @@ struct Workspace: View {
                 .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
         }.buttonStyle(.plain).selectionDisabled().accessibilityAddTraits(current ? .isSelected : [])
     }
+    // MARK: Projekte
+    struct GroupContent { var folders=[String](), tours=[Tour](), books=[BookShelf.Info](); var isEmpty: Bool { folders.isEmpty && tours.isEmpty && books.isEmpty } }
+    func content(_ g:ProjectGroup) -> GroupContent {
+        GroupContent(folders:sources.paths.filter { projects.group(of:.folder($0)) == g },tours:tours.tours.filter { projects.group(of:.tour($0.id)) == g },books:shelf.books.filter { projects.group(of:.book($0.id)) == g })
+    }
+    var currentPath: String? { library.folder?.standardizedFileURL.path }
+    /// Wohin Neues kommt: in das aufgeklappte Projekt, sonst in das des geöffneten Ordners.
+    var homeGroup: ProjectGroup {
+        let open=ProjectGroup(key:openGroup) ?? currentPath.map { projects.group(of:.folder($0)) } ?? .loose
+        return open.project.map { projects[$0] == nil } == true ? .loose : open
+    }
+    /// Bücher und Touren des eigenen Projekts zuerst.
+    var nearBooks: [BookShelf.Info] { let g=homeGroup; return shelf.books.filter { projects.group(of:.book($0.id)) == g }+shelf.books.filter { projects.group(of:.book($0.id)) != g } }
+    var nearTours: [Tour] { let g=homeGroup; return tours.tours.filter { projects.group(of:.tour($0.id)) == g }+tours.tours.filter { projects.group(of:.tour($0.id)) != g } }
+    /// Klappt ein Projekt auf und öffnet seinen zuletzt benutzten Ordner. Ohne Ordner sind auch keine Fotos zu sehen.
+    func enter(_ g:ProjectGroup) {
+        guard !editor.active else { return }
+        openGroup=g.key
+        let folders=content(g).folders
+        if let currentPath, folders.contains(currentPath) { return }
+        let last=(UserDefaults.standard.dictionary(forKey:"projectFolders") as? [String:String])?[g.key]
+        func there(_ path:String) -> Bool { FileManager.default.fileExists(atPath:path) }
+        if let next=folders.first(where:{ $0 == last && there($0) }) ?? folders.first(where:there) { openFolder(URL(fileURLWithPath:next,isDirectory:true)) } else { closeFolder() }
+    }
+    /// Neue Touren und Bücher kommen in das Projekt, in dem sie angelegt wurden.
+    func adopt() {
+        let now=Set(tours.tours.map { ProjectItem.tour($0.id) }+shelf.books.map { .book($0.id) })
+        if let knownItems, let home=homeGroup.project { for item in now.subtracting(knownItems) where projects.group(of:item) == .loose { projects.assign(item,to:home) } }
+        if knownItems != now { knownItems=now }
+    }
+    /// Vor dem Öffnen eines Buchs oder einer Tour, auch wenn es aus der Suche oder einem anderen Fenster kommt.
+    func reveal(_ item:ProjectItem) {
+        adopt()
+        let g=projects.group(of:item)
+        if openGroup != g.key { enter(g) }
+    }
+    /// Nimmt den Ordner aus der Liste. Ist er offen, verschwinden auch seine Fotos aus der Ansicht. Dateien bleiben unberührt.
+    func removeFolder(_ path:String) {
+        if currentPath == path { closeFolder() }
+        if UserDefaults.standard.string(forKey:"lastImageFolder").map({ URL(fileURLWithPath:$0).standardizedFileURL.path }) == path { UserDefaults.standard.removeObject(forKey:"lastImageFolder") }
+        sources.remove(path); projects.assign(.folder(path),to:nil)
+    }
+    @ViewBuilder func folderMenu(_ path:String) -> some View {
+        let url=URL(fileURLWithPath:path,isDirectory:true)
+        Button("Umbenennen …") { renaming = .folder(path) }
+        Button("Ordner verschieben …") { RunLoop.main.perform { MainActor.assumeIsolated { moveFolder(path) } } }.disabled(FolderRename.obstacle(url) != nil)
+        Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        Divider()
+        Button("Nicht verwendete Fotos löschen …") { askCleanup(path) }
+        Button("Aus der Liste entfernen") { removeFolder(path) }
+    }
+    @ViewBuilder func projectMenu(_ id:UUID,folder:String?) -> some View {
+        Button("Projekt umbenennen …") { renaming = .project(id) }
+        Button("Projekt entfernen …") { removingProject=projects[id] }
+        if let folder { Section("Fotoordner „\(sources.name(folder))“") { folderMenu(folder) } }
+    }
+    @ViewBuilder func projectRows(_ g:ProjectGroup) -> some View {
+        let open=openGroup == g.key, inside=content(g), id=g.project
+        // Hat ein Projekt nur einen Ordner, stehen dessen Fotos direkt darunter.
+        let single=id != nil && inside.folders.count == 1 && inside.folders[0] == currentPath
+        HStack(spacing:4) {
+            sidebarButton(id.flatMap { projects[$0]?.name } ?? "Ohne Projekt",open ? "chevron.down" : "chevron.right",current:open) { if open { openGroup="" } else { enter(g) } }
+                .accessibilityValue(open ? "aufgeklappt" : "zugeklappt")
+            if open, let id {
+                Menu { projectMenu(id,folder:single ? inside.folders[0] : nil) } label:{ Image(systemName:"ellipsis.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Projekt und Fotoordner verwalten").accessibilityLabel("Projekt verwalten")
+            }
+        }.contextMenu { if let id { projectMenu(id,folder:single ? inside.folders[0] : nil) } }
+        if open {
+            ForEach(inside.folders,id:\.self) { path in
+                let current=path == currentPath
+                if !single {
+                    sidebarButton(sources.name(path),current ? "folder.fill" : "folder",current:current) { if current { show(.all) } else { openFolder(URL(fileURLWithPath:path,isDirectory:true)) } }
+                        .help(path).contextMenu { folderMenu(path) }.padding(.leading,14)
+                }
+                if current { photoRows.padding(.leading,single ? 14 : 28) }
+            }
+            ForEach(inside.tours) { t in
+                Label(t.name,systemImage:"map").badge(t.stages.count).padding(.leading,14).tag(SidebarItem.tour(t.id))
+                    .contextMenu {
+                        Button("Umbenennen …") { renaming = .tour(t.id) }
+                        Divider()
+                        Button("Löschen …") { deletingTour=t }
+                    }
+            }
+            ForEach(inside.books) { book in
+                Label(book.name,systemImage:"book.closed").badge(book.count).padding(.leading,14).tag(SidebarItem.book(book.id))
+                    .contextMenu {
+                        Button(library.picks.count == 1 ? "Ausgewähltes Foto hinzufügen" : "\(library.picks.count) ausgewählte Fotos hinzufügen") { addToBook(pickSequence,book.id) }.disabled(library.picks.isEmpty)
+                        Divider()
+                        Button("Umbenennen …") { renaming = .book(book.id) }
+                        Button("Duplizieren") { design.flush(); shelf.duplicate(book.id) }
+                        Divider()
+                        Button("Löschen …") { deleting=book }
+                    }
+            }
+            Menu {
+                Button("Fotos …") { photoSource=nil; sourcePanel=true }
+                Button("Karten aus komoot laden …") { komoot=KomootRun() }
+                Button("Neue Tour mit Karten …") { newTour=true }
+                Button("Neues Fotobuch …") { newBook=NewBook(photos:bookPaths(pickSequence),open:true) }
+            } label:{ Label("Hinzufügen …",systemImage:"plus") }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).selectionDisabled().padding(.leading,14).help("Fotos, Karten oder ein Fotobuch hinzufügen")
+        }
+    }
+    /// Alle, ausgewählte und aussortierte Fotos des geöffneten Ordners.
+    var photoRows: some View {
+        ForEach(PhotoSection.allCases) { s in
+            Label(s.title,systemImage:s.icon).badge(count(s)).tag(SidebarItem.section(s))
+                .contextMenu {
+                    if s == .picks {
+                        bookMenu("Zu Fotobuch hinzufügen",library.picks).disabled(library.picks.isEmpty)
+                        Divider()
+                        Button("Vorherige Auswahl wiederherstellen") { run(.pickUndo) }.disabled(!enabled(.pickUndo))
+                        pastMenu
+                    }
+                }
+        }
+    }
     var sidebar: some View {
         List(selection:Binding<SidebarItem?>(get:{ design.id.map { .book($0) } ?? tour.map { .tour($0) } ?? .section(section) },set:{ next in
             // Erst nach dem Klick umschalten, sonst ändert sich die Liste mitten in ihrer eigenen Auswahl.
             guard let next else { return }
             DispatchQueue.main.async { switch next { case .section(let s): show(s); case .book(let id): openBook(id); case .tour(let id): openTour(id) } }
         })) {
-            Section("Fotos") {
-                ForEach(sources.paths,id:\.self) { path in
-                    let url=URL(fileURLWithPath:path,isDirectory:true)
-                    let current=library.folder?.standardizedFileURL.path == path
-                    sidebarButton(sources.name(path),current ? "folder.fill" : "folder",current:current) { if current { show(.all) } else { openFolder(url) } }
-                        .help(path)
-                        .contextMenu {
-                            Button("Umbenennen …") { renaming = .folder(path) }
-                            Button("Ordner verschieben …") { RunLoop.main.perform { MainActor.assumeIsolated { moveFolder(path) } } }.disabled(FolderRename.obstacle(url) != nil)
-                            Button("Im Finder zeigen") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                            Divider()
-                            Button("Nicht verwendete Fotos löschen …") { askCleanup(path) }
-                            Button("Aus der Liste entfernen") { sources.remove(path) }
-                        }
+            Section("Projekte") {
+                ForEach(projects.all) { projectRows(.project($0.id)) }
+                if !content(.loose).isEmpty { projectRows(.loose) }
+                sidebarButton("Neues Projekt …","plus") { newProject=true }.help("Fotos, Karten und Fotobücher einer Reise zusammenfassen")
+                if !sources.paths.isEmpty || !tours.tours.isEmpty || !shelf.books.isEmpty {
+                    sidebarButton("Projekten zuordnen …","arrow.left.arrow.right") { sortingProjects=true }.help("Festlegen, zu welchem Projekt vorhandene Fotos, Karten und Fotobücher gehören")
                 }
-                sidebarButton("Neu …","plus") { photoSource=nil; sourcePanel=true }.help("Ordner öffnen oder Fotos aus der Fotos-App holen")
-            }
-            if library.folder != nil {
-                Section("Auswahl") {
-                    ForEach(PhotoSection.allCases) { s in
-                        Label(s.title,systemImage:s.icon).badge(count(s)).tag(SidebarItem.section(s))
-                            .contextMenu {
-                                if s == .picks {
-                                    bookMenu("Zu Fotobuch hinzufügen",library.picks).disabled(library.picks.isEmpty)
-                                    Divider()
-                                    Button("Vorherige Auswahl wiederherstellen") { run(.pickUndo) }.disabled(!enabled(.pickUndo))
-                                    pastMenu
-                                }
-                            }
-                    }
-                }
-            }
-            Section("Karten") {
-                ForEach(tours.tours) { t in
-                    Label(t.name,systemImage:"map").badge(t.stages.count).tag(SidebarItem.tour(t.id))
-                        .contextMenu {
-                            Button("Umbenennen …") { renaming = .tour(t.id) }
-                            Divider()
-                            Button("Löschen …") { deletingTour=t }
-                        }
-                }
-                sidebarButton("Aus komoot laden …","arrow.down.circle") { komoot=KomootRun() }.help("Alle Etappen einer komoot-Collection als Karten laden")
-                sidebarButton("Neu …","plus") { newTour=true }.help("Neue Tour mit Etappenkarten anlegen")
-            }
-            Section("Fotobücher") {
-                ForEach(shelf.books) { book in
-                    Label(book.name,systemImage:"book.closed").badge(book.count).tag(SidebarItem.book(book.id))
-                        .contextMenu {
-                            Button(library.picks.count == 1 ? "Ausgewähltes Foto hinzufügen" : "\(library.picks.count) ausgewählte Fotos hinzufügen") { addToBook(pickSequence,book.id) }.disabled(library.picks.isEmpty)
-                            Divider()
-                            Button("Umbenennen …") { renaming = .book(book.id) }
-                            Button("Duplizieren") { design.flush(); shelf.duplicate(book.id) }
-                            Divider()
-                            Button("Löschen …") { deleting=book }
-                        }
-                }
-                sidebarButton("Neu …","plus") { newBook=NewBook(photos:bookPaths(pickSequence),open:true) }.help("Neues Fotobuch anlegen")
             }
         }.listStyle(.sidebar).navigationSplitViewColumnWidth(min:180,ideal:215,max:320)
     }
@@ -980,7 +1074,7 @@ struct Workspace: View {
         ToolbarItem(placement:.primaryAction) {
             Menu {
                 Section(library.picks.isEmpty ? "Noch keine Fotos ausgewählt" : library.picks.count == 1 ? "1 ausgewähltes Foto hinzufügen zu" : "\(library.picks.count) ausgewählte Fotos hinzufügen zu") {
-                    ForEach(shelf.books) { book in Button(book.name) { addToBook(pickSequence,book.id) }.disabled(library.picks.isEmpty) }
+                    ForEach(nearBooks) { book in Button(book.name) { addToBook(pickSequence,book.id) }.disabled(library.picks.isEmpty) }
                 }
                 Divider()
                 Button("Neues Fotobuch …") { run(.book) }
@@ -1283,7 +1377,7 @@ struct Workspace: View {
                 if design.active, design.leaf == nil { BookDesignView(design:design,width:bookPageWidth,resize:{ bookPageWidth=$0 }).background(Color(nsColor:.windowBackgroundColor)) }
                 if design.leaf != nil { BookPreview(design:design).background(Color(nsColor:.windowBackgroundColor)) }
                 if let tour {
-                    TourView(shelf:tours,id:tour,books:shelf.books,insert:addMaps,komoot:{ komoot=KomootRun(into:tour) }).id(tour).background(Color(nsColor:.windowBackgroundColor))
+                    TourView(shelf:tours,id:tour,books:nearBooks,insert:addMaps,komoot:{ komoot=KomootRun(into:tour) }).id(tour).background(Color(nsColor:.windowBackgroundColor))
                 }
             }.overlay(alignment:.bottom) {
                 if exporter.running { ExportCard(job:exporter).padding(20) }
@@ -1327,6 +1421,8 @@ struct Workspace: View {
         .onChange(of:reviews.values.count) { _,n in if order == .ai { sortFiles() } }
         .onChange(of:design.leaf != nil) { _,on in withAnimation { sidebarShown=on ? .detailOnly : .automatic } }
         .onChange(of:library.bookID) { _,_ in design.close();variants=[];detail=nil;pinCursor(nil);reviews.load([]);online=false;section = .all;order=library.useVision ? .local : .name }
+        .onChange(of:tours.tours.map(\.id)) { _,_ in adopt() }
+        .onChange(of:shelf.books.map(\.id)) { _,_ in adopt() }
         .onChange(of:library.rejected) { _,_ in variants=library.allowed(variants) }
         .onChange(of:library.protectedNames) { _,_ in variants=library.allowed(variants) }
     }
@@ -1357,13 +1453,15 @@ struct Workspace: View {
             switch target {
             case .folder(let path):
                 RenamePanel(folder:URL(fileURLWithPath:path,isDirectory:true),name:sources.name(path),save:{ renameFolder(path,$0,inFinder:$1) },close:{ renaming=nil })
+            case .project(let id):
+                RenamePanel(folder:nil,heading:"Projekt umbenennen",name:projects[id]?.name ?? "",save:{ name,_ in projects.rename(id,name); return nil },close:{ renaming=nil })
             case .book(let id):
                 RenamePanel(folder:nil,name:shelf.books.first { $0.id == id }?.name ?? "",save:{ name,_ in
                     if design.id == id { design.rename(name) } else { shelf.rename(id,name) }
                     return nil
                 },close:{ renaming=nil })
             case .tour(let id):
-                RenamePanel(folder:nil,name:tours[id]?.name ?? "",save:{ name,_ in tours.change(id) { $0.name=name }; return nil },close:{ renaming=nil })
+                RenamePanel(folder:nil,heading:"Tour umbenennen",name:tours[id]?.name ?? "",save:{ name,_ in tours.change(id) { $0.name=name }; return nil },close:{ renaming=nil })
             }
         }
         .confirmationDialog("Fotobuch „\(deleting?.name ?? "")“ löschen?",isPresented:Binding(get:{ deleting != nil },set:{ if !$0 { deleting=nil } }),presenting:deleting) { book in
@@ -1375,6 +1473,21 @@ struct Workspace: View {
                 PlaceNames.shared.renew(u); dates.renew(u); design.renewDate(u); search.renew()
             },close:{ noting=nil })
         }
+        .sheet(isPresented:$newProject,onDismiss:{focused=true}) {
+            NewProjectPanel(create:{ name in newProject=false; if let id=projects.create(name) { enter(.project(id)) } },close:{ newProject=false })
+        }
+        .sheet(isPresented:$sortingProjects,onDismiss:{
+            // Der offene Ordner bleibt offen, also klappt das Projekt auf, zu dem er jetzt gehört.
+            if let currentPath { openGroup=projects.group(of:.folder(currentPath)).key }
+            focused=true
+        }) {
+            ProjectSortPanel(projects:projects,folders:sources.paths.map { .init(item:.folder($0),name:sources.name($0),help:$0) },tours:tours.tours.map { .init(item:.tour($0.id),name:$0.name,help:"") },books:shelf.books.map { .init(item:.book($0.id),name:$0.name,help:"") },close:{ sortingProjects=false })
+        }
+        .confirmationDialog("Projekt „\(removingProject?.name ?? "")“ entfernen?",isPresented:Binding(get:{ removingProject != nil },set:{ if !$0 { removingProject=nil } }),presenting:removingProject) { p in
+            Button("Entfernen") { projects.remove(p.id); if openGroup == p.id.uuidString { openGroup=ProjectGroup.loose.key }; refocus() }
+            Button("Abbrechen",role:.cancel) {}
+        } message:{ _ in Text("Es wird nichts gelöscht. Fotos, Karten und Fotobücher stehen danach unter „Ohne Projekt“.") }
+        .alert("Projekte",isPresented:Binding(get:{ projects.error != nil },set:{ if !$0 { projects.error=nil } })) { Button("OK") {} } message:{ Text(projects.error ?? "") }
         .sheet(isPresented:$newTour,onDismiss:{focused=true}) {
             NewTourPanel(create:{ name in newTour=false; if let id=tours.create(name) { openTour(id) } },close:{ newTour=false })
         }
@@ -1436,6 +1549,7 @@ struct Workspace: View {
         .onAppear {
             focused=true
             for path in sources.paths { shelf.migrate(URL(fileURLWithPath:path,isDirectory:true),captions:showPlaces) }
+            adopt()
             let args=CommandLine.arguments
             if let i=args.firstIndex(of:"--folder"),args.indices.contains(i+1) { open(URL(fileURLWithPath:args[i+1])) }
             else if let path=UserDefaults.standard.string(forKey:"lastImageFolder"), FileManager.default.fileExists(atPath:path) { open(URL(fileURLWithPath:path)) }

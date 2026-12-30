@@ -146,7 +146,7 @@ struct MapPanel: View {
             if !Tour.fits(map.stage, map.scale, design.format) { TooBig() }
             RouteColor(design: design)
         } else {
-            Text("Die Etappe zu dieser Karte wurde unter „Karten“ gelöscht. Du kannst die Seite entfernen.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Die Etappe zu dieser Karte wurde gelöscht. Du kannst die Seite entfernen.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
     private func corner(_ map: StageMap, _ c: StageMap.Corner, _ icon: String, _ name: String) -> some View {

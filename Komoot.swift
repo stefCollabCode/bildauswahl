@@ -212,13 +212,13 @@ enum Komoot {
             } catch let e as Missing {
                 missing.append(card.name.isEmpty ? "Etappe \(card.position)" : card.name); row += 1
                 // Klappt es mehrmals hintereinander nicht, liegt es nicht an der einzelnen Etappe.
-                if row == 3 || missing.count == open.count { throw ReviewError(e.reason + (fresh > 0 ? "\n\n\(fresh == 1 ? "Eine Etappe ist" : "\(fresh) Etappen sind") schon unter „Karten“." : "")) }
+                if row == 3 || missing.count == open.count { throw ReviewError(e.reason + (fresh > 0 ? "\n\n\(fresh == 1 ? "Eine Etappe ist" : "\(fresh) Etappen sind") schon in der Tour." : "")) }
             }
         }
         if let tour { await shelf.findNames(tour) }
         try Task.checkCancellation()
         let old = cards.count - open.count
-        var text = fresh == 0 && missing.isEmpty ? "Alle \(cards.count) Etappen waren schon da." : fresh == 1 ? "1 Etappe ist jetzt unter „Karten“." : "\(fresh) Etappen sind jetzt unter „Karten“."
+        var text = fresh == 0 && missing.isEmpty ? "Alle \(cards.count) Etappen waren schon da." : fresh == 1 ? "1 Etappe ist jetzt in der Tour." : "\(fresh) Etappen sind jetzt in der Tour."
         if old > 0, fresh > 0 { text += old == 1 ? " 1 war schon da." : " \(old) waren schon da." }
         if !missing.isEmpty { text += "\n\nOhne Strecke geblieben: " + missing.joined(separator: ", ") + ". Lade die Collection später noch einmal, dann versucht die App nur diese." }
         phase = .finished(text)
