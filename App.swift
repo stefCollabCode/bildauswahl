@@ -84,6 +84,14 @@ struct PencilCircle: Shape {
 }
 enum Order: String, CaseIterable { case local = "Komposition", ai = "KI-Bewertung", name = "Dateiname", date = "Aufnahmedatum" }
 
+/// Blendet den Titel des Fensters aus, wenn die Ansicht ihn selbst in ihre Leiste schreibt. Das Fenster behält seinen Namen.
+struct OwnTitle: ViewModifier {
+    let on: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 26,*) { content.toolbar(removing:on ? .title : nil) } else { content }
+    }
+}
+
 struct Workspace: View {
     @StateObject private var library = Library()
     @StateObject private var reviews = Reviews()
@@ -150,7 +158,6 @@ struct Workspace: View {
     @State private var deletingTour: Tour?
     @State private var asksPropose = false
     @State private var noting: PhotoNoteRequest?
-    @State private var asksPages = false
     @State private var asksExport = false
     @State private var notice: String?
     @State private var sourcePanel = false
@@ -734,30 +741,51 @@ struct Workspace: View {
             } catch { library.error=error.localizedDescription }
         }
     }
-    @ToolbarContentBuilder var designItems: some ToolbarContent {
+    private var bookCount:String { design.picks.count == 1 ? "1 Foto" : "\(design.picks.count) Fotos" }
+    private var bookName: some View {
+        VStack(alignment:.leading,spacing:0) {
+            Text(design.book.name).font(.headline).lineLimit(1).truncationMode(.tail)
+            Text(bookCount).font(.caption).foregroundStyle(.secondary)
+        }.frame(maxWidth:180,alignment:.leading).fixedSize().padding(.horizontal,4).help(design.book.name).accessibilityElement(children:.combine)
+    }
+    /// Trennt Knöpfe, die nicht zusammengehören. Ältere Systeme zeichnen sie ohnehin einzeln.
+    @ToolbarContentBuilder private var gap: some ToolbarContent {
+        if #available(macOS 26,*) { ToolbarSpacer(.fixed,placement:.primaryAction) }
+    }
+    @ToolbarContentBuilder var designItems: some ToolbarContent { bookLeft; bookRight }
+    @ToolbarContentBuilder private var bookLeft: some ToolbarContent {
         ToolbarItem(placement:.navigation) {
             Button { show(.picks) } label:{ Label("Fotobuch schließen",systemImage:"chevron.left") }.help("Zurück zu den Fotos. Das Buch ist gespeichert.")
         }
+        // Links vom Rest steht, was Inhalt ins Buch bringt. Der Name steht davor, deshalb als eigener Text: Den Titel des Fensters setzt das System immer hinter die Knöpfe.
+        if #available(macOS 26,*) { ToolbarItem(placement:.navigation) { bookName }.sharedBackgroundVisibility(.hidden) }
+        // Die Karte steht dazwischen: Neben einem Menü zeichnet das System die anderen Knöpfe einzeln.
+        ToolbarItemGroup(placement:.navigation) {
+            Toggle(isOn:Binding(get:{ design.book.captions },set:{ design.setCaptions($0) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
+                .disabled(design.loading).help("Ortsnamen zu allen Fotos schreiben. Einzelne schaltest du nach einem Doppelklick auf das Foto rechts um. Für die Namen gehen die Koordinaten der Fotos an Apple.")
+            mapMenu
+        }
+        ToolbarItem(placement:.navigation) {
+            Button { if design.book.pages.isEmpty { design.propose() } else { asksPropose=true } } label:{ Label("Fotos neu verteilen",systemImage:"wand.and.stars").labelStyle(.titleAndIcon) }
+                .disabled(design.loading || design.picks.isEmpty).help("Alle Fotos dieses Buchs neu auf die Seiten verteilen. Mit Rückgängig kommst du zurück.")
+        }
+    }
+    @ToolbarContentBuilder private var bookRight: some ToolbarContent {
+        if #available(macOS 26,*) { ToolbarSpacer(.flexible,placement:.primaryAction) }
         ToolbarItemGroup(placement:.primaryAction) {
             BookZoomButtons(design:design).disabled(design.loading || design.book.pages.isEmpty)
         }
+        gap
         ToolbarItemGroup(placement:.primaryAction) {
             Button { design.undo() } label:{ Label("Rückgängig",systemImage:"arrow.uturn.backward") }.disabled(design.past.isEmpty).help("Letzte Änderung am Buch zurücknehmen (⌘Z)")
             Button { design.redo() } label:{ Label("Wiederholen",systemImage:"arrow.uturn.forward") }.disabled(design.future.isEmpty).help("Zurückgenommene Änderung wiederholen (⇧⌘Z)")
         }
-        ToolbarItemGroup(placement:.primaryAction) {
-            Button { asksPages=true } label:{ Label(design.book.pages.isEmpty ? "Seitenzahl" : design.book.pages.count == 1 ? "1 Seite" : "\(design.book.pages.count) Seiten",systemImage:"book.pages").labelStyle(.titleAndIcon) }
-                .disabled(design.loading).help("Anzahl der Seiten festlegen")
-                .popover(isPresented:$asksPages,arrowEdge:.bottom) { PageCountPanel(design:design,close:{ asksPages=false; refocus() }) }
-            Button { if design.book.pages.isEmpty { design.propose() } else { asksPropose=true } } label:{ Label("Neuer Vorschlag",systemImage:"wand.and.stars") }.disabled(design.loading || design.picks.isEmpty).help("Alle Fotos dieses Buchs neu verteilen. Mit Rückgängig kommst du zurück.")
-            mapMenu
-            Toggle(isOn:Binding(get:{ design.book.captions },set:{ design.setCaptions($0) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
-                .disabled(design.loading).help("Ortsnamen zu allen Fotos schreiben. Einzelne schaltest du nach einem Doppelklick auf das Foto rechts um. Für die Namen gehen die Koordinaten der Fotos an Apple.")
-        }
+        gap
         ToolbarItem(placement:.primaryAction) {
             Button { design.startPreview(); refocus() } label:{ Label("Vorschau",systemImage:"book").labelStyle(.titleAndIcon) }
                 .disabled(design.loading || design.book.pages.isEmpty).help("Das fertige Buch durchblättern (Leertaste)")
         }
+        gap
         ToolbarItem(placement:.primaryAction) {
             Button { asksExport=true } label: { Label("Seiten exportieren",systemImage:"square.and.arrow.up").labelStyle(.titleAndIcon) }
                 .disabled(design.loading || design.book.pages.isEmpty || exporter.running).help("Alle oder einzelne Seiten als JPG-Dateien in Druckgröße speichern")
@@ -1446,8 +1474,9 @@ struct Workspace: View {
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in editor.showOriginal=false }
         .onCommand(#selector(NSResponder.selectAll(_:))) { if !confirming, !help { run(.pickAll) } }
         .navigationTitle(design.active ? design.book.name : tour != nil ? tours[tour!]?.name ?? "Karten" : library.folder == nil ? "Bildauswahl" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
-        .navigationSubtitle(design.active ? (design.picks.count == 1 ? "1 Foto" : "\(design.picks.count) Fotos") : tour != nil ? "Karten" : library.folder.map { sources.name($0.standardizedFileURL.path)+" · "+(items.count==1 ? "1 Foto" : "\(items.count) Fotos") } ?? "")
+        .navigationSubtitle(design.active ? bookCount : tour != nil ? "Karten" : library.folder.map { sources.name($0.standardizedFileURL.path)+" · "+(items.count==1 ? "1 Foto" : "\(items.count) Fotos") } ?? "")
         .toolbar { toolbarItems }
+        .modifier(OwnTitle(on:design.active && design.leaf == nil && !editor.active))
         .inspector(isPresented:Binding(get:{ showInfo && library.folder != nil && !editor.active && !design.active && tour == nil },set:{ if library.folder != nil, !editor.active, !design.active, tour == nil { showInfo=$0 } })) {
             infoPanel.inspectorColumnWidth(min:220,ideal:250,max:360)
         }

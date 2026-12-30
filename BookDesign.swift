@@ -587,6 +587,8 @@ import SwiftUI
             b.pages.insert(contentsOf: new, at: min(b.pages.count, i % 2 == 1 ? i + 2 : i + 1))
         }
         page = new[0].id; slot = 0
+        // Auch bei großer Ansicht soll man die neuen Seiten gleich sehen.
+        DispatchQueue.main.async { [weak self] in self?.zoom?.reveal(new[0].id) }
     }
     // MARK: Karten
     /// Etappen im Buch, deren Datum bekannt ist.
@@ -649,7 +651,7 @@ import SwiftUI
                 if let card = maps.first(where: { $0.map?.stage == stage }) ?? maps.first { page = card.id; slot = nil }
                 let late = maps.count - legs.count - fronts.count, whole = stage.map { fronts.values.contains($0) } ?? false
                 let dates = book.pages.flatMap { $0.photos.compactMap { $0 } }.map { taken[$0.file] }
-                done(sorted == nil ? (BookLayout.meets(dates, legs) ? "Die Fotos im Buch sind nicht nach Datum geordnet, deshalb stehen die Karten am Ende. Klicke oben auf „Neuer Vorschlag“ und dann auf „Nach Aufnahmedatum“."
+                done(sorted == nil ? (BookLayout.meets(dates, legs) ? "Die Fotos im Buch sind nicht nach Datum geordnet, deshalb stehen die Karten am Ende. Klicke oben auf „Fotos neu verteilen“ und dann auf „Nach Aufnahmedatum“."
                         : "Die Karten stehen am Ende. Zu den Etappen gibt es im Buch keine Fotos mit passendem Aufnahmedatum.")
                     : whole && maps.count > 1 ? "Die Übersichtskarte steht jetzt vor der ersten Etappe" : (maps.count == 1 ? "Die Karte steht" : "Die Karten stehen") + " jetzt links vor den Fotos der Etappe" + (late > 0 ? ", \(late) ohne Datum nicht" : ""))
             }
@@ -852,14 +854,13 @@ struct BookDesignView: View {
     @State private var point = CGPoint.zero
     @State private var target: BookDesign.Spot?
     @AppStorage("bookTab") private var tab = BookSide.Tab.layout
-    @AppStorage("bookPhotosOpen") private var onlyOpen = false
     @GestureState private var dragging = false
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 if design.loading { ProgressView("Fotobuch wird geöffnet …").frame(maxWidth: .infinity, maxHeight: .infinity) }
                 else if design.book.pages.isEmpty { empty.frame(maxWidth: .infinity, maxHeight: .infinity) } else { pages }
-                if !design.loading, !design.book.pages.isEmpty { Divider(); status }
+                if !design.loading { Divider(); status }
             }
             Divider()
             BookSide(design: design) { name in AnyGesture(drag(name) { design.bring(name, to: $0) }) }.frame(width: 270)
@@ -994,26 +995,41 @@ struct BookDesignView: View {
     private func spot(_ p: CGPoint, _ page: UUID) -> BookDesign.Spot? {
         slots.rects.filter { $0.key.page == page && $0.key.slot < design.book.slots(page) && $0.value.contains(p) }.map(\.key).max { $0.slot < $1.slot }
     }
-    private func facts(_ room: Int) -> some View {
-        HStack(spacing: 14) {
-            Text(design.book.pages.count == 1 ? "1 Seite" : "\(design.book.pages.count) Seiten")
-            if let hint = design.pageHint { if room > 0 { Label(hint, systemImage: "info.circle").foregroundStyle(.secondary) } else { Image(systemName: "info.circle").foregroundStyle(.secondary).help(hint).accessibilityLabel(hint) } }
-            if room > 1, design.book.empty > 0 { Text(design.book.empty == 1 ? "1 leeres Feld" : "\(design.book.empty) leere Felder").foregroundStyle(.secondary) }
-            let rest = design.unplaced.count
-            if rest > 0 { Button(rest == 1 ? "1 Foto nicht platziert" : "\(rest) Fotos nicht platziert") { tab = .photos; onlyOpen = true }.buttonStyle(.link).help("Rechts unter „Fotos“ zeigen") }
-            Spacer(minLength: 0)
-            if room > 2 { Text(design.format.name).foregroundStyle(.secondary) }
-        }.lineLimit(1)
-    }
     private var status: some View {
-        HStack(spacing: 14) {
-            // Immer an derselben Stelle zu sehen, egal was rechts gerade gezeigt wird.
-            Button { design.addPage() } label: { Label("Doppelseite hinzufügen", systemImage: "plus").font(.body.weight(.medium)) }
-                .buttonStyle(.borderedProminent).controlSize(.large).fixedSize().layoutPriority(1)
-                .help(design.current == nil ? "Zwei leere Seiten am Ende einfügen" : "Zwei leere Seiten hinter der gewählten Doppelseite einfügen")
-            // Wird es eng, fällt zuerst das Format weg, dann die leeren Felder, zuletzt bleibt vom Hinweis das Zeichen.
-            ViewThatFits(in: .horizontal) { facts(3); facts(2); facts(1); facts(0) }
+        let none = design.book.pages.isEmpty
+        // Links und rechts gleich viel Platz, so bleibt die Seite in der Mitte.
+        return HStack(spacing: 12) {
+            HStack {
+                // Immer an derselben Stelle zu sehen, egal was rechts gerade gezeigt wird.
+                if !none {
+                    Button { design.addPage() } label: { Label("Doppelseite hinzufügen", systemImage: "plus").font(.body.weight(.medium)) }
+                        .buttonStyle(.borderedProminent).controlSize(.large).fixedSize()
+                        .help(design.current == nil ? "Zwei leere Seiten am Ende einfügen" : "Zwei leere Seiten hinter der gewählten Doppelseite einfügen")
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            BookPlaceButton(design: design, place: zoom.place)
+            // Wird es eng, fällt das Format weg.
+            ViewThatFits(in: .horizontal) { Text(design.format.name).foregroundStyle(.secondary).lineLimit(1); Color.clear.frame(width: 0, height: 1) }
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }.font(.callout).padding(.horizontal, 14).padding(.vertical, 7).background(.bar)
+    }
+}
+
+/// Zeigt, auf welcher Seite man gerade ist, und öffnet das Fenster für die Seitenzahl.
+struct BookPlaceButton: View {
+    @ObservedObject var design: BookDesign
+    @ObservedObject var place: BookPlace
+    @State private var asks = false
+    var body: some View {
+        let hint = design.book.pages.isEmpty ? nil : design.pageHint
+        Button { asks = true } label: {
+            Label { Text(place.title(design)).monospacedDigit() } icon: {
+                if hint == nil { Image(systemName: "book.pages") } else { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+            }.font(.body.weight(.medium))
+        }
+        .controlSize(.large).fixedSize().help((hint.map { $0 + " " } ?? "") + "Klicke, um die Anzahl der Seiten zu ändern.")
+        .accessibilityHint(hint ?? "")
+        .popover(isPresented: $asks, arrowEdge: .top) { PageCountPanel(design: design) { asks = false; design.leaveField() } }
     }
 }
 

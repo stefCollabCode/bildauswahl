@@ -45,6 +45,22 @@ struct BookGrid: Equatable {
     func keep(_ p: CGPoint) -> CGPoint { CGPoint(x: max(0, min(size.width - room.width, p.x)), y: max(0, min(size.height - room.height, p.y))) }
 }
 
+/// Auf welcher Seite man gerade ist. Meldet sich nur, wenn sich das ändert, damit beim Scrollen nicht alles neu gezeichnet wird.
+@MainActor final class BookPlace: ObservableObject {
+    /// Die Seite in der Mitte des Fensters.
+    @Published fileprivate(set) var middle: UUID?
+    /// Seiten, die zum guten Teil zu sehen sind.
+    @Published fileprivate(set) var seen = Set<UUID>()
+    /// Die gewählte Seite, solange sie zu sehen ist, sonst die in der Mitte.
+    func page(_ design: BookDesign) -> UUID? { design.page.flatMap { seen.contains($0) ? $0 : nil } ?? middle ?? design.page }
+    func title(_ design: BookDesign) -> String {
+        let n = design.book.pages.count, all = n == 1 ? "1 Seite" : "\(n) Seiten", page = page(design)
+        if n == 0 { return "Seitenzahl" }
+        if page == BookCover.id { return "Cover, " + all }
+        return design.book.pages.firstIndex { $0.id == page }.map { "Seite \($0 + 1) von \(n)" } ?? all
+    }
+}
+
 /// Merkt sich, welche Stelle beim Zoomen unter dem Mauszeiger stehen bleibt. Bewusst nicht beobachtet, damit nichts neu gezeichnet wird.
 @MainActor final class BookZoom {
     /// Breite einer Seite in Punkten.
@@ -64,7 +80,8 @@ struct BookGrid: Equatable {
     /// Alle Seiten in ihrer Reihenfolge und das Cover.
     var ids: () -> [UUID] = { [] }
     /// Sichtbarer Bereich im Koordinatensystem „book“.
-    var visible = CGRect.zero
+    var visible = CGRect.zero { didSet { look() } }
+    let place = BookPlace()
     /// Wie weit die Seiten verschoben sind, und welche davon gezeichnet sind.
     private(set) var offset = CGPoint.zero
     private var drawn = 0..<0
@@ -76,7 +93,7 @@ struct BookGrid: Equatable {
     /// Wird beim Zeichnen gefragt und merkt sich dabei den neuen Stand.
     func range(_ now: BookGrid) -> Range<Int> {
         grid = now; if lens == nil { width = now.width }
-        drawn = now.shown(from: now.keep(offset).y); return drawn
+        drawn = now.shown(from: now.keep(offset).y); look(); return drawn
     }
     func frame(_ page: UUID, in grid: BookGrid) -> CGRect? {
         if page == BookCover.id { return grid.cover == nil ? nil : grid.frame(nil) }
@@ -87,6 +104,22 @@ struct BookGrid: Equatable {
         var all = ids().enumerated().map { ($1, grid.frame($0)) }
         if grid.cover != nil { all.append((BookCover.id, grid.frame(nil))) }
         return Dictionary(all.map { ($0, $1.offsetBy(dx: visible.minX - offset.x, dy: visible.minY - offset.y)) }, uniquingKeysWith: { a, _ in a })
+    }
+    private var looks = false
+    /// Schaut gleich nach dem Zeichnen, welche Seiten zu sehen sind.
+    private func look() {
+        guard !looks else { return }
+        looks = true; DispatchQueue.main.async { [weak self] in self?.looks = false; self?.find() }
+    }
+    private func find() {
+        let area = visible, all = pages, order = [BookCover.id] + ids()
+        guard area.width > 0, area.height > 0 else { return }
+        let seen = Set(all.filter { let r = $0.value.intersection(area); return !r.isNull && r.height >= min($0.value.height, area.height)/2 && r.width >= min($0.value.width, area.width)/3 }.keys)
+        // Etwas links der Mitte: Liegen beide Seiten gleich nah, zählt die linke.
+        let p = CGPoint(x: area.midX - 6, y: area.midY)
+        let near = order.compactMap { id in all[id].map { (id, distance($0, p), hypot($0.midX - p.x, $0.midY - p.y)) } }.min { ($0.1, $0.2) < ($1.1, $1.2) }?.0
+        if place.seen != seen { place.seen = seen }
+        if place.middle != near { place.middle = near }
     }
     private func distance(_ r: CGRect, _ p: CGPoint) -> Double { hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY)) }
     /// `at` liegt im Koordinatensystem „book“. Mit `live` wird während der Bewegung nur das fertige Bild vergrößert, das bleibt flüssig.
@@ -152,7 +185,7 @@ struct BookGrid: Equatable {
         lens = nil; grid.width = width; offset = then; busy = true
         resize(width)
         for _ in 0..<2 { window?.layoutSubtreeIfNeeded(); pad?.go(to: then) }
-        busy = false; pad?.enclosingScrollView?.contentView.layer?.sublayerTransform = CATransform3DIdentity
+        busy = false; look(); pad?.enclosingScrollView?.contentView.layer?.sublayerTransform = CATransform3DIdentity
         CATransaction.commit()
         jump(to: then)
         hold?.until = Date().addingTimeInterval(0.5)
@@ -171,7 +204,7 @@ struct BookGrid: Equatable {
     /// Die Seiten wurden verschoben.
     func scrolled(_ p: CGPoint) {
         guard !busy else { return }
-        offset = p
+        offset = p; look()
         if grid.shown(from: grid.keep(p).y) != drawn { refresh() }
     }
     /// Das Fenster oder eine Seitenleiste wurde breiter oder schmaler: Was in der Mitte war, bleibt dort.
