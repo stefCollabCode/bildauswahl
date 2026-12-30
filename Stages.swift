@@ -372,7 +372,7 @@ enum GPX {
     }
     func map(_ sheet: BookSheet, _ book: BookLayout, _ format: BookFormat) -> StageMap? {
         guard let map = sheet.map, let stage = self[map.stage].map({ overview($0, format) }) ?? stage(map.stage), let scale = stage.scale ?? scale(book, format) else { return nil }
-        return StageMap(stage: stage, scale: scale, format: format, spot: map.spot, style: tour(of: stage.id)?.style ?? .terrain, bare: map.bare ?? false)
+        return StageMap(stage: stage, scale: scale, format: format, spot: map.spot, style: tour(of: stage.id)?.style ?? .terrain, bare: map.bare ?? false, sign: book.signs ?? MapLettering())
     }
     func maps(_ book: BookLayout) -> [UUID: StageMap] {
         guard let format = BookFormat.find(book.format) else { return [:] }

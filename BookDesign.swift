@@ -458,6 +458,9 @@ import SwiftUI
     func setLettering(_ same: String? = nil, _ body: (inout BookLettering) -> Void) {
         change(same.map { "lettering-" + $0 }) { b in var next = b.lettering ?? BookLettering(); body(&next); b.lettering = next == BookLettering() ? nil : next }
     }
+    func setSigns(_ same: String? = nil, _ body: (inout MapLettering) -> Void) {
+        change(same.map { "signs-" + $0 }) { b in var next = b.signs ?? MapLettering(); body(&next); b.signs = next == MapLettering() ? nil : next }
+    }
     /// Schreibt bei einem Foto zum Ort auch das Land dazu.
     func setCountry(_ file: String, _ on: Bool) { let all = sharing(file); change { $0.countries = ($0.countries ?? []).filter { !all.contains($0) } + (on ? [file] : []) } }
     func showsCountry(_ file: String) -> Bool { book.countries.map { sharing(file).contains(where: $0.contains) } ?? false }
@@ -715,7 +718,7 @@ struct BookPageView: View {
             Color(cgColor: BookText.color(design.book.paper(sheet))).contentShape(Rectangle()).onTapGesture { design.page = sheet.id; design.slot = nil; design.text = nil; design.swapping = nil }
                 .contextMenu { if design.copied { Button("Text einfügen") { design.pasteText(sheet.id) } } }
             if sheet.map != nil { BookMapView(design: design, sheet: sheet, scale: scale) }
-            if sheet.list != nil { StageListView(sheet: sheet, format: format, scale: scale, tours: design.tours, dark: BookPaper.dark(design.book.paper(sheet))) }
+            if sheet.list != nil { StageListView(sheet: sheet, format: format, scale: scale, tours: design.tours, dark: BookPaper.dark(design.book.paper(sheet)), route: design.book.signs?.route) }
             ForEach(Array(slots.enumerated()), id: \.offset) { i, slot in
                 let spot = BookDesign.Spot(page: sheet.id, slot: i)
                 field(spot, slot, scale, format).frame(width: slot.width*scale, height: slot.height*scale)

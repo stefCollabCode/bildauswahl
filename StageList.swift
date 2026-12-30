@@ -26,7 +26,7 @@ struct StageList: Codable, Equatable, Sendable {
     /// Eine Schriftfamilie dieses Macs. Fehlt sie, gilt `face`.
     var family: String?
     var points = 11.0
-    /// Schriftfarbe wie 0x262626, nil ist automatisch. Nummern und Linien behalten ihre Farbe.
+    /// Schriftfarbe wie 0x262626, nil ist automatisch. Nummern haben die Farbe der Route, Linien bleiben grau.
     var ink: Int?
     var hidden = [Part]()
     func shows(_ part: Part) -> Bool { !hidden.contains(part) }
@@ -37,6 +37,8 @@ struct StageTable: Equatable, Sendable {
     let list: StageList, name: String, stages: [Stage], format: BookFormat
     /// Helle Schrift für einen dunklen Hintergrund.
     let dark: Bool
+    /// Farbe der Nummern, dieselbe wie die Route auf den Karten.
+    var route: Int?
     private var tint: NSColor { list.ink.flatMap { NSColor(cgColor: BookText.color($0)) } ?? (dark ? .white : Self.ink) }
     /// Spaltenüberschriften sind etwas zurückhaltender.
     private var soft: NSColor { list.ink == nil ? dark ? NSColor(white: 0.75, alpha: 1) : Self.gray : tint.withAlphaComponent(0.75) }
@@ -44,9 +46,9 @@ struct StageTable: Equatable, Sendable {
     private static let mm = BookCover.mm, gap = 6.0
     private static let ink = NSColor(srgbRed: 0.15, green: 0.15, blue: 0.15, alpha: 1), gray = NSColor(white: 0.45, alpha: 1)
 
-    init?(_ list: StageList, _ tour: Tour?, _ format: BookFormat, dark: Bool = false) {
+    init?(_ list: StageList, _ tour: Tour?, _ format: BookFormat, dark: Bool = false, route: Int? = nil) {
         guard let tour, !tour.stages.isEmpty else { return nil }
-        self.list = list; name = tour.name; stages = tour.stages; self.format = format; self.dark = dark
+        self.list = list; name = tour.name; stages = tour.stages; self.format = format; self.dark = dark; self.route = route
     }
 
     private struct Column { let title: String, cells: [String], total: String, right: Bool, wide: Bool }
@@ -141,9 +143,9 @@ struct StageTable: Equatable, Sendable {
         let round = badge(p.size), number = font(p.size*0.85, .bold)
         for (n, stage) in stages.enumerated() {
             // Wie auf der Übersichtskarte: einstellige Nummern rund, längere etwas breiter.
-            let text = Self.line("\(stage.number)", number, .white), wide = max(round.height, Self.wide(text) + round.height*0.55)
+            let text = Self.line("\(stage.number)", number, MapLettering.onAccent(route)), wide = max(round.height, Self.wide(text) + round.height*0.55)
             let box = CGRect(x: area.minX + (round.width - wide)/2, y: format.height - (y + p.row/2 + round.height/2), width: wide, height: round.height)
-            c.setFillColor(StageMap.accent.cgColor); c.addPath(CGPath(roundedRect: box, cornerWidth: round.height/2, cornerHeight: round.height/2, transform: nil)); c.fillPath()
+            c.setFillColor(MapLettering.accent(route).cgColor); c.addPath(CGPath(roundedRect: box, cornerWidth: round.height/2, cornerHeight: round.height/2, transform: nil)); c.fillPath()
             put(text, box.midX - Self.wide(text)/2, base(y, p.row, number))
             for (i, column) in p.columns.enumerated() {
                 if column.wide { let lines = p.routes[n]; for (k, line) in lines.enumerated() { put(line, p.left[i], base(y, p.row, plain) + (Double(k) - Double(lines.count - 1)/2)*step) } }
@@ -158,11 +160,11 @@ struct StageTable: Equatable, Sendable {
 }
 
 extension TourShelf {
-    func table(_ sheet: BookSheet, _ format: BookFormat, dark: Bool = false) -> StageTable? { sheet.list.flatMap { StageTable($0, self[$0.tour], format, dark: dark) } }
+    func table(_ sheet: BookSheet, _ format: BookFormat, dark: Bool = false, route: Int? = nil) -> StageTable? { sheet.list.flatMap { StageTable($0, self[$0.tour], format, dark: dark, route: route) } }
     /// Alle Etappenlisten eines Buchs, bereit zum Drucken.
     func tables(_ book: BookLayout) -> [UUID: StageTable] {
         guard let format = BookFormat.find(book.format) else { return [:] }
-        return Dictionary(uniqueKeysWithValues: book.pages.compactMap { p in table(p, format, dark: BookPaper.dark(book.paper(p))).map { (p.id, $0) } })
+        return Dictionary(uniqueKeysWithValues: book.pages.compactMap { p in table(p, format, dark: BookPaper.dark(book.paper(p)), route: book.signs?.route).map { (p.id, $0) } })
     }
 }
 
@@ -190,8 +192,9 @@ struct StageListView: View {
     let sheet: BookSheet, format: BookFormat, scale: Double
     @ObservedObject var tours: TourShelf
     var dark = false
+    var route: Int?
     var body: some View {
-        if let table = tours.table(sheet, format, dark: dark) {
+        if let table = tours.table(sheet, format, dark: dark, route: route) {
             Canvas { context, size in context.withCGContext { c in c.translateBy(x: 0, y: size.height); c.scaleBy(x: scale, y: -scale); table.draw(c) } }
                 .frame(width: format.width*scale, height: format.height*scale).allowsHitTesting(false)
                 .accessibilityElement().accessibilityLabel("Etappenliste, \(table.name), \(table.stages.count) Etappen")

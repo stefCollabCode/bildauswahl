@@ -13,6 +13,27 @@ struct BookMap: Codable, Equatable, Sendable {
     var bare: Bool?
 }
 
+/// Schrift im Infofeld und Farbe der Route, für alle Karten eines Buchs gleich.
+struct MapLettering: Codable, Equatable, Sendable {
+    static let sizes: [Double] = [8, 9, 10, 11, 12, 13, 14, 16]
+    var face = BookCover.Face.modern
+    /// Eine Schriftfamilie dieses Macs. Fehlt sie, gilt `face`.
+    var family: String?
+    /// Größe von Nummer und Datum. Der Name der Etappe ist im selben Verhältnis größer.
+    var points = 11.0
+    /// Farbe von Name und Zahlen, nil ist fast Schwarz.
+    var ink: Int?
+    /// Farbe der Route, von Nummer und Datum im Infofeld und der Etappennummern auch in der Etappenliste. nil ist Blau.
+    var route: Int?
+    static let plainInk = 0x212930, plainRoute = 0x0D5CE6
+    static func luma(_ v: Int) -> Double { Double(v >> 16 & 255)*0.299 + Double(v >> 8 & 255)*0.587 + Double(v & 255)*0.114 }
+    /// Auf dem weißen Infofeld kaum zu lesen.
+    var faint: Bool { [ink, route].contains { $0.map { Self.luma($0) > 185 } ?? false } }
+    static func accent(_ route: Int?) -> NSColor { route.flatMap { NSColor(cgColor: BookText.color($0)) } ?? StageMap.accent }
+    /// Schrift auf der Farbe der Route: weiß, auf hellen Farben dunkel.
+    static func onAccent(_ route: Int?) -> NSColor { route.map { luma($0) > 160 } ?? false ? NSColor(white: 0.13, alpha: 1) : .white }
+}
+
 /// Alles, was zum Zeichnen einer Karte geladen sein muss.
 struct MapData: Sendable { var tiles = [TileKey: MapTile](), heights: Heights? }
 
@@ -22,10 +43,12 @@ struct StageMap: Equatable, Sendable {
     var style = MapStyle.terrain
     /// Karte ohne Infofeld.
     var bare = false
+    var sign = MapLettering()
+    private var accent: NSColor { MapLettering.accent(sign.route) }
     /// Fläche, die das Infofeld verdeckt.
     private var covered: [CGRect] { bare ? [] : [infoFrame] }
     /// Alles, wovon der Kartenhintergrund abhängt.
-    var key: String { "\(stage.id)|\(stage.start)|\(stage.goal)|\(scale)|\(format.id)|\(bare ? "ohne" : "\(infoFrame)")|\(style)|\(stage.whole.map { "\($0.stops)" } ?? "")" }
+    var key: String { "\(stage.id)|\(stage.start)|\(stage.goal)|\(scale)|\(format.id)|\(bare ? "ohne" : "\(infoFrame)")|\(style)|\(sign.route ?? -1)|\(stage.whole.map { "\($0.stops)" } ?? "")" }
 
     // MARK: Lage
     /// Millimeter je Welteinheit.
@@ -55,12 +78,14 @@ struct StageMap: Equatable, Sendable {
     // MARK: Infofeld
     static let mm = 25.4/72
     private static let ink = NSColor(srgbRed: 0.13, green: 0.16, blue: 0.19, alpha: 1)
-    /// Farbe der Etappennummern.
+    /// Farbe von Route und Etappennummern, solange keine andere gewählt ist.
     static let accent = NSColor(srgbRed: 0.05, green: 0.36, blue: 0.90, alpha: 1)
     private static func font(_ size: Double, _ weight: NSFont.Weight, italic: Bool = false) -> NSFont {
         let base = NSFont.systemFont(ofSize: size, weight: weight)
         return italic ? NSFont(descriptor: base.fontDescriptor.withSymbolicTraits(.italic), size: size) ?? base : base
     }
+    /// Schrift im Infofeld. `size` gilt bei der Grundgröße von 11 Punkt.
+    private func font(_ size: Double, _ weight: NSFont.Weight) -> NSFont { BookCover.font(sign.family, sign.face, size*sign.points/11, weight) }
     private static func string(_ s: String, _ font: NSFont, _ color: NSColor, _ kern: Double = 0) -> NSAttributedString { NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color, .kern: kern]) }
     /// Die Pfeile sind gezeichnete Schriftzeichen; der Zusatz verhindert, dass bunte Emojis daraus werden.
     static func values(_ f: StageFacts) -> [String] {
@@ -70,11 +95,12 @@ struct StageMap: Equatable, Sendable {
     private var head: String { stage.whole.map { $0.stops.count == 1 ? "1 Etappe" : "\($0.stops.count) Etappen" } ?? "Etappe \(stage.number)" }
     private var infoText: NSAttributedString {
         let text = NSMutableAttributedString(), style = NSMutableParagraphStyle(); style.lineBreakMode = .byWordWrapping; style.paragraphSpacing = 3.5
-        text.append(Self.string(head, Self.font(11, .bold), Self.accent))
+        let ink = sign.ink.flatMap { NSColor(cgColor: BookText.color($0)) } ?? Self.ink
+        text.append(Self.string(head, font(11, .bold), accent))
         let title = stage.whole?.name ?? stage.title
-        if !title.isEmpty { text.append(Self.string("\n" + title, Self.font(16, .semibold), Self.ink)) }
+        if !title.isEmpty { text.append(Self.string("\n" + title, font(16, .semibold), ink)) }
         // Geschützte Leerzeichen halten Zahl und Einheit zusammen.
-        text.append(Self.string("\n" + Self.values(stage.facts).map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: "\u{00A0}\u{00A0}  "), Self.font(11.5, .medium), Self.ink))
+        text.append(Self.string("\n" + Self.values(stage.facts).map { $0.replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: "\u{00A0}\u{00A0}  "), font(11.5, .medium), ink))
         text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
         return text
     }
@@ -89,14 +115,14 @@ struct StageMap: Equatable, Sendable {
         return (Calendar.current.isDate(from, equalTo: until, toGranularity: .month) ? bare : day).string(from: from) + " – " + day.string(from: until)
     }
     private var dateLine: CTLine? {
-        dates.map { CTLineCreateWithAttributedString(Self.string($0, Self.font(11, .medium), Self.accent)) }
+        dates.map { CTLineCreateWithAttributedString(Self.string($0, font(11, .medium), accent)) }
     }
     private static func wide(_ line: CTLine) -> Double { CTLineGetTypographicBounds(line, nil, nil, nil) }
     /// Größe des Infofelds; sie richtet sich nach dem Text.
     var infoSize: CGSize {
         let fit = CTFramesetterSuggestFrameSizeWithConstraints(CTFramesetterCreateWithAttributedString(infoText), CFRange(), nil, CGSize(width: Self.widest/Self.mm, height: 10000), nil)
         // Zwischen Nummer und Datum bleibt immer Luft, auch wenn der Name der Etappe kurz ist.
-        let top = dateLine.map { Self.wide(CTLineCreateWithAttributedString(Self.string(head, Self.font(11, .bold), Self.accent))) + 18 + Self.wide($0) } ?? 0
+        let top = dateLine.map { Self.wide(CTLineCreateWithAttributedString(Self.string(head, font(11, .bold), accent))) + 18 + Self.wide($0) } ?? 0
         return CGSize(width: ceil(max(fit.width, top) + 1)*Self.mm + 2*Self.padX, height: ceil(fit.height + 1)*Self.mm + 2*Self.padY)
     }
     /// Hier darf das Feld liegen: innerhalb der Schnittkante und über der Zeile mit Maßstab und Quelle.
@@ -209,21 +235,21 @@ struct StageMap: Equatable, Sendable {
         let route = route
         c.setLineCap(.round); c.setLineJoin(.round)
         c.addPath(route); c.setLineWidth(2.0); c.setStrokeColor(CGColor(gray: 1, alpha: 0.85)); c.strokePath()
-        c.addPath(route); c.setLineWidth(1.05); c.setStrokeColor(Self.accent.cgColor); c.strokePath()
+        c.addPath(route); c.setLineWidth(1.05); c.setStrokeColor(accent.cgColor); c.strokePath()
         var marks = [CGRect]()
         // Übersichtskarte: ein kleiner Punkt an jedem Etappenort.
         for p in (stage.whole?.stops ?? []).flatMap({ [$0.from, $0.to] }).map(spot) {
             let dot = CGRect(x: p.x - 0.8, y: p.y - 0.8, width: 1.6, height: 1.6)
             c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fillEllipse(in: dot.insetBy(dx: -0.45, dy: -0.45))
-            c.fillEllipse(in: dot); c.setStrokeColor(Self.accent.cgColor); c.setLineWidth(0.5); c.strokeEllipse(in: dot)
+            c.fillEllipse(in: dot); c.setStrokeColor(accent.cgColor); c.setLineWidth(0.5); c.strokeEllipse(in: dot)
             marks.append(dot.insetBy(dx: -0.4, dy: -0.4))
         }
         if let a = stage.first, let b = stage.last {
             let start = point(WorldBox.x(a.longitude), WorldBox.y(a.latitude)), goal = point(WorldBox.x(b.longitude), WorldBox.y(b.latitude))
-            for (p, color) in [(goal, Self.accent.cgColor), (start, CGColor(gray: 1, alpha: 1))] {
+            for (p, color) in [(goal, accent.cgColor), (start, CGColor(gray: 1, alpha: 1))] {
                 let dot = CGRect(x: p.x - 1.5, y: p.y - 1.5, width: 3, height: 3)
                 c.setFillColor(CGColor(gray: 1, alpha: 1)); c.fillEllipse(in: dot.insetBy(dx: -0.8, dy: -0.8))
-                c.setFillColor(color); c.fillEllipse(in: dot); c.setStrokeColor(Self.accent.cgColor); c.setLineWidth(0.7); c.strokeEllipse(in: dot)
+                c.setFillColor(color); c.fillEllipse(in: dot); c.setStrokeColor(accent.cgColor); c.setLineWidth(0.7); c.strokeEllipse(in: dot)
                 marks.append(dot.insetBy(dx: -1, dy: -1))
             }
         }
@@ -235,7 +261,7 @@ struct StageMap: Equatable, Sendable {
     }
 
     private func spot(_ p: [Double]) -> CGPoint { point(WorldBox.x(p[1]), WorldBox.y(p[0])) }
-    /// Nummern der Etappen in blauen Kreisen, jede in der Mitte ihrer Strecke. Liegt dort schon etwas, rückt sie daneben.
+    /// Nummern der Etappen in Kreisen in der Farbe der Route, jede in der Mitte ihrer Strecke. Liegt dort schon etwas, rückt sie daneben.
     private func badges(_ c: CGContext, _ marks: [CGRect]) -> [CGRect] {
         var boxes = [CGRect](), area = format.trim.insetBy(dx: 4, dy: 4); area.size.height -= 5
         let font = NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .bold)
@@ -249,8 +275,8 @@ struct StageMap: Equatable, Sendable {
             func free(_ b: CGRect) -> Bool { let wide = b.insetBy(dx: -0.4, dy: -0.4); return area.contains(b) && !full.contains { $0.intersects(wide) } }
             let b: CGRect = frames.first(where: free) ?? frames[0]
             c.setFillColor(CGColor(gray: 1, alpha: 1)); c.addPath(CGPath(roundedRect: b.insetBy(dx: -0.4, dy: -0.4), cornerWidth: 2.6, cornerHeight: 2.6, transform: nil)); c.fillPath()
-            c.setFillColor(Self.accent.cgColor); c.addPath(CGPath(roundedRect: b, cornerWidth: 2.2, cornerHeight: 2.2, transform: nil)); c.fillPath()
-            write(c, text, font, .white, CGPoint(x: b.midX - wide/2, y: b.midY + Double(font.capHeight)*Self.mm/2))
+            c.setFillColor(accent.cgColor); c.addPath(CGPath(roundedRect: b, cornerWidth: 2.2, cornerHeight: 2.2, transform: nil)); c.fillPath()
+            write(c, text, font, MapLettering.onAccent(sign.route), CGPoint(x: b.midX - wide/2, y: b.midY + Double(font.capHeight)*Self.mm/2))
             boxes.append(b.insetBy(dx: -0.4, dy: -0.4))
         }
         return boxes

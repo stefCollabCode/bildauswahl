@@ -43,6 +43,8 @@ struct StageMapImage: View {
         .task(id: "\(map.key)|\(pixels)|\(round)") {
             let map = map, store = store
             do {
+                // Beim Ziehen im Farbwähler nicht jede Zwischenfarbe zeichnen.
+                if bitmap != nil { try await Task.sleep(for: .seconds(0.15)) }
                 let data = try await store.data(map)
                 let work = Task.detached(priority: .userInitiated) { Task.isCancelled ? nil : map.image(data, width: pixels, info: false) }
                 let image = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
@@ -132,6 +134,8 @@ struct MapPanel: View {
             }.controlSize(.small)
             }
             Divider()
+            MapLetteringPanel(design: design, info: !map.bare)
+            Divider()
             if map.stage.whole == nil { StageScale(stage: map.stage, common: tours.scale(design.book, design.format) ?? map.scale, format: design.format) { s in tours.change(stage: map.stage.id) { $0.scale = s } } }
             PanelRow("Stil") { PanelMenu(options: MapStyle.allCases.map { ($0, $0.title) }, chosen: tour.style ?? .terrain, name: "Stil") { s in tours.change(tour.id) { $0.style = s } } }.help(StylePicker.hint)
             Text(map.stage.whole != nil ? "Die Übersichtskarte hat einen eigenen Maßstab, damit alle Etappen darauf passen. Der Stil gilt für alle Karten der Tour." : "Der Maßstab gilt nur für diese Etappe, der Stil für alle Karten der Tour.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -143,6 +147,25 @@ struct MapPanel: View {
     }
     private func corner(_ map: StageMap, _ c: StageMap.Corner, _ icon: String, _ name: String) -> some View {
         Button { design.moveInfo(sheet.id, map.corner(c)) } label: { Image(systemName: icon) }.help(name).accessibilityLabel("Infofeld " + name.lowercased())
+    }
+}
+/// Schrift im Infofeld und Farbe der Route für alle Karten im Buch.
+struct MapLetteringPanel: View {
+    @ObservedObject var design: BookDesign
+    /// Die gewählte Karte zeigt ihr Infofeld.
+    let info: Bool
+    var body: some View {
+        let now = design.book.signs ?? MapLettering()
+        if info {
+            Text("Schrift im Infofeld").font(.callout).foregroundStyle(.secondary)
+            FontChooser(family: now.family, face: now.face) { family, face in design.setSigns { $0.family = family; if let face { $0.face = face } } }
+            SizeRow(sizes: MapLettering.sizes, points: now.points) { v in design.setSigns { $0.points = v } }
+            ColorRows(title: "Textfarbe", chosen: now.ink, plain: MapLettering.plainInk, reset: { design.setSigns { $0.ink = nil } }) { v, live in design.setSigns(live ? "ink" : nil) { $0.ink = v } }
+        }
+        ColorRows(title: "Farbe der Route", chosen: now.route, plain: MapLettering.plainRoute, reset: { design.setSigns { $0.route = nil } }) { v, live in design.setSigns(live ? "route" : nil) { $0.route = v } }
+        if now.faint { Text("Eine der Farben ist auf dem weißen Infofeld kaum zu lesen.").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+        if design.book.signs != nil { Button("Zurücksetzen") { design.setSigns { $0 = MapLettering() } }.controlSize(.small).help("Wieder „Modern“ in 11 pt mit blauer Route") }
+        Text("Gilt für alle Karten in diesem Buch. Die Farbe der Route haben auch Etappe und Datum im Infofeld und die Nummern auf der Übersichtskarte und in der Etappenliste.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }
 /// Auswahl des Maßstabs für eine einzelne Etappe.
