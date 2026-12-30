@@ -99,6 +99,7 @@ struct Workspace: View {
     @State private var newProject = false
     @State private var sortingProjects = false
     @State private var removingProject: Project?
+    @State private var farewell: ProjectFarewell?
     @State private var knownItems: Set<ProjectItem>?
     @AppStorage("tileWidth") private var tileWidth = 205.0
     /// Gilt für die Anzeige und für den Export, damit die Kopien aussehen wie die Bilder in der App.
@@ -886,6 +887,34 @@ struct Workspace: View {
         if UserDefaults.standard.string(forKey:"lastImageFolder").map({ URL(fileURLWithPath:$0).standardizedFileURL.path }) == path { UserDefaults.standard.removeObject(forKey:"lastImageFolder") }
         sources.remove(path); projects.assign(.folder(path),to:nil)
     }
+    /// Alles, was beim Löschen dieses Projekts verschwindet.
+    func goodbye(_ id:UUID) -> ProjectFarewell? {
+        guard let project=projects[id] else { return nil }
+        design.flush()
+        let inside=content(.project(id)), stages=Set(inside.tours.flatMap { [$0.id]+$0.stages.map(\.id) }), own=Set(inside.books.map(\.id))
+        let touched=stages.isEmpty ? [] : shelf.books.filter { book in
+            !own.contains(book.id) && (try? shelf.read(book.id))?.pages.contains { $0.map.map { stages.contains($0.stage) } == true || $0.list.map { stages.contains($0.tour) } == true } == true
+        }
+        return ProjectFarewell(id:id,name:project.name,books:inside.books.map(\.name),tours:inside.tours.map(\.name),folders:inside.folders.map(sources.name),touched:touched.map(\.name))
+    }
+    /// Löscht ein Projekt mit seinen Fotobüchern und Touren. Fotoordner verlassen nur die Liste, ihre Dateien bleiben unberührt.
+    func deleteProject(_ id:UUID) {
+        guard projects[id] != nil, !editor.active else { return }
+        let group=ProjectGroup.project(id), inside=content(group)
+        if let open=design.id, inside.books.contains(where:{ $0.id == open }) { design.close(keep:false) }
+        if let open=tour, inside.tours.contains(where:{ $0.id == open }) { tour=nil }
+        for book in inside.books { shelf.delete(book.id) }
+        for t in inside.tours { tours.delete(t.id) }
+        // Ließ sich etwas nicht löschen, bleibt das Projekt damit stehen. Die Meldung dazu kommt von dort.
+        let rest=content(group)
+        guard rest.books.isEmpty, rest.tours.isEmpty else { refocus(); return }
+        for path in inside.folders { removeFolder(path) }
+        projects.remove(id)
+        var last=UserDefaults.standard.dictionary(forKey:"projectFolders") as? [String:String] ?? [:]
+        last[group.key]=nil; UserDefaults.standard.set(last,forKey:"projectFolders")
+        if openGroup == group.key { openGroup="" }
+        refocus()
+    }
     @ViewBuilder func folderMenu(_ path:String) -> some View {
         let url=URL(fileURLWithPath:path,isDirectory:true)
         Button("Umbenennen …") { renaming = .folder(path) }
@@ -897,7 +926,8 @@ struct Workspace: View {
     }
     @ViewBuilder func projectMenu(_ id:UUID,folder:String?) -> some View {
         Button("Projekt umbenennen …") { renaming = .project(id) }
-        Button("Projekt entfernen …") { removingProject=projects[id] }
+        Button("Projekt auflösen …") { removingProject=projects[id] }
+        Button("Projekt löschen …",role:.destructive) { farewell=goodbye(id) }.disabled(editor.active)
         if let folder { Section("Fotoordner „\(sources.name(folder))“") { folderMenu(folder) } }
     }
     @ViewBuilder func projectRows(_ g:ProjectGroup) -> some View {
@@ -1498,10 +1528,14 @@ struct Workspace: View {
         }) {
             ProjectSortPanel(projects:projects,folders:sources.paths.map { .init(item:.folder($0),name:sources.name($0),help:$0) },tours:tours.tours.map { .init(item:.tour($0.id),name:$0.name,help:"") },books:shelf.books.map { .init(item:.book($0.id),name:$0.name,help:"") },close:{ sortingProjects=false })
         }
-        .confirmationDialog("Projekt „\(removingProject?.name ?? "")“ entfernen?",isPresented:Binding(get:{ removingProject != nil },set:{ if !$0 { removingProject=nil } }),presenting:removingProject) { p in
-            Button("Entfernen") { projects.remove(p.id); if openGroup == p.id.uuidString { openGroup=ProjectGroup.loose.key }; refocus() }
+        .confirmationDialog("Projekt „\(removingProject?.name ?? "")“ auflösen?",isPresented:Binding(get:{ removingProject != nil },set:{ if !$0 { removingProject=nil } }),presenting:removingProject) { p in
+            Button("Auflösen") { projects.remove(p.id); if openGroup == p.id.uuidString { openGroup=ProjectGroup.loose.key }; refocus() }
             Button("Abbrechen",role:.cancel) {}
         } message:{ _ in Text("Es wird nichts gelöscht. Fotos, Karten und Fotobücher stehen danach unter „Ohne Projekt“.") }
+        .confirmationDialog("Projekt „\(farewell?.name ?? "")“ wirklich löschen?",isPresented:Binding(get:{ farewell != nil },set:{ if !$0 { farewell=nil } }),presenting:farewell) { p in
+            Button("Projekt löschen",role:.destructive) { deleteProject(p.id) }
+            Button("Abbrechen",role:.cancel) {}
+        } message:{ p in Text(p.text) }
         .alert("Projekte",isPresented:Binding(get:{ projects.error != nil },set:{ if !$0 { projects.error=nil } })) { Button("OK") {} } message:{ Text(projects.error ?? "") }
         .sheet(isPresented:$newTour,onDismiss:{focused=true}) {
             NewTourPanel(create:{ name in newTour=false; if let id=tours.create(name) { openTour(id) } },close:{ newTour=false })

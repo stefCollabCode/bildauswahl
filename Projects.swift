@@ -74,6 +74,27 @@ enum ProjectGroup: Hashable {
     }
 }
 
+/// Was beim Löschen eines Projekts verschwindet, für die Nachfrage davor.
+struct ProjectFarewell: Identifiable {
+    let id: UUID, name: String
+    var books = [String](), tours = [String](), folders = [String]()
+    /// Fotobücher außerhalb des Projekts, die Karten aus seinen Touren zeigen.
+    var touched = [String]()
+    static func list(_ names: [String]) -> String {
+        let all = names.count > 5 ? names.prefix(4).map { "„\($0)“" } + ["\(names.count - 4) weitere"] : names.map { "„\($0)“" }
+        return all.count < 2 ? all.joined() : all.dropLast().joined(separator: ", ") + " und " + all.last!
+    }
+    var text: String {
+        var parts = [String]()
+        if !books.isEmpty { parts.append((books.count == 1 ? "Das Fotobuch " : "Die Fotobücher ") + Self.list(books) + (books.count == 1 ? " wird" : " werden") + " mit der ganzen Gestaltung gelöscht.") }
+        if !tours.isEmpty { parts.append((tours.count == 1 ? "Die Tour " : "Die Touren ") + Self.list(tours) + (tours.count == 1 ? " wird" : " werden") + " mit allen Karten gelöscht.") }
+        if !touched.isEmpty { parts.append("Achtung: \(Self.list(touched)) außerhalb dieses Projekts \(touched.count == 1 ? "zeigt" : "zeigen") Karten daraus. Diese Seiten bleiben dann leer.") }
+        if !folders.isEmpty { parts.append((folders.count == 1 ? "Der Fotoordner " : "Die Fotoordner ") + Self.list(folders) + (folders.count == 1 ? " verschwindet" : " verschwinden") + " nur aus der App. Ordner und Fotos bleiben im Finder erhalten.") }
+        if books.isEmpty, tours.isEmpty { if folders.isEmpty { parts.append("Das Projekt ist leer.") } } else { parts.append("Das lässt sich in der App nicht rückgängig machen.") }
+        return parts.joined(separator: "\n\n")
+    }
+}
+
 // MARK: Fenster
 
 struct NewProjectPanel: View {
