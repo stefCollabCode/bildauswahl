@@ -70,7 +70,7 @@ struct FolderCleanup: Identifiable {
         for (id, book) in try shelf.contents() {
             var next = book
             next.album.removeAll { paths.contains(key($0)) }; next.countries?.removeAll { paths.contains(key($0)) }
-            next.own = next.own?.filter { !paths.contains(key($0.key)) }
+            next.own = next.own?.filter { !paths.contains(key($0.key)) }; next.notes = next.notes?.filter { !paths.contains(key($0.key)) }
             if next != book { try shelf.write(id, next) }
         }
         return (gone.count, failed)

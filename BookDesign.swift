@@ -190,7 +190,7 @@ import SwiftUI
     }
     func remove(_ name: String) {
         change { b in
-            b.album.removeAll { $0 == name }; b.countries?.removeAll { $0 == name }; b.own?[name] = nil
+            b.album.removeAll { $0 == name }; b.countries?.removeAll { $0 == name }; b.own?[name] = nil; b.notes?[name] = nil
             for s in 0..<b.slots(BookCover.id) where b[BookCover.id, s]?.file == name { b[BookCover.id, s] = nil }
             for i in b.pages.indices { for s in b.pages[i].photos.indices where b.pages[i].photos[s]?.file == name { b.pages[i].photos[s] = nil } }
         }
@@ -441,7 +441,20 @@ import SwiftUI
             if let c = b.countries, all.contains(where: c.contains), !c.contains(file) { b.countries = c + [file] }
         }
     }
-    /// Schrift aller Ortsnamen im Buch.
+    /// Ändert die eigene Bildunterschrift eines Fotos.
+    func setNote(_ file: String, _ same: String? = nil, _ body: (inout BookNote) -> Void) {
+        change(same.map { "note-\(file)-" + $0 }) { b in
+            var all = b.notes ?? [:], note = all[file] ?? BookNote(); body(&note)
+            all[file] = note == BookNote() ? nil : note; b.notes = all.isEmpty ? nil : all
+        }
+    }
+    /// Ob die Bildunterschrift neben dem Ortsnamen nicht ganz in die Zeile passt.
+    func cutsNote(_ file: String) -> Bool {
+        guard let note = book.note(file), let sheet = book.pages.first(where: { $0.photos.contains { $0?.file == file } }), let i = sheet.photos.firstIndex(where: { $0?.file == file }) else { return false }
+        let (frames, named) = placed(sheet); guard frames.indices.contains(i) else { return false }
+        return !(book.lettering ?? BookLettering()).fits(note, beside: named[i], frames[i], inside: sheet.inside(i, frames, format), format)
+    }
+    /// Schrift aller Ortsnamen und Bildunterschriften im Buch.
     func setLettering(_ same: String? = nil, _ body: (inout BookLettering) -> Void) {
         change(same.map { "lettering-" + $0 }) { b in var next = b.lettering ?? BookLettering(); body(&next); b.lettering = next == BookLettering() ? nil : next }
     }
@@ -666,21 +679,25 @@ struct CroppedPhoto: View {
     }
 }
 
-/// Ortsname, gezeichnet wie im Druck.
+/// Ortsname und Bildunterschrift, gezeichnet wie im Druck.
 private struct BookCaption: View {
     let url: URL, slot: CGRect, inside: Bool, format: BookFormat, scale: Double, lettering: BookLettering, dark: Bool
     /// Auch ohne sichtbaren Text fragt die Ansicht nach dem Ort, sonst ließe sich nicht erkennen, ob alle gleich sind.
     let text: String?
+    var note: String?
+    /// Nur mit eingeschalteten Ortsnamen gehen Koordinaten an Apple.
+    let ask: Bool
     @ObservedObject private var places = PlaceNames.shared
     var body: some View {
+        let words = [note, text].compactMap { $0 }.joined(separator: ", ")
         Canvas { context, size in
-            guard let text else { return }
+            guard text != nil || note != nil else { return }
             context.withCGContext { c in
                 c.translateBy(x: 0, y: size.height); c.scaleBy(x: scale, y: -scale)
-                lettering.draw(c, text, slot, inside: inside, format, height: format.height, dark: dark)
+                lettering.draw(c, text, slot, inside: inside, format, height: format.height, dark: dark, note: note)
             }
-        }.frame(width: format.width*scale, height: format.height*scale).allowsHitTesting(false).accessibilityLabel(text ?? "").accessibilityHidden(text == nil)
-            .task(id: "\(places.round)|\(url.path)") { places.want(url) }.onDisappear { places.drop(url) }
+        }.frame(width: format.width*scale, height: format.height*scale).allowsHitTesting(false).accessibilityLabel(words).accessibilityHidden(words.isEmpty)
+            .task(id: "\(places.round)|\(url.path)|\(ask)") { if ask { places.want(url) } }.onDisappear { if ask { places.drop(url) } }
     }
 }
 
@@ -707,8 +724,8 @@ struct BookPageView: View {
                         Color.clear.onAppear { frames.rects[spot] = frame }.onDisappear { frames.rects[spot] = nil }.onChange(of: frame) { _, now in frames.rects[spot] = now }
                     } } }
                     .offset(x: slot.minX*scale, y: slot.minY*scale)
-                if labelled, i < sheet.photos.count, let photo = sheet.photos[i] {
-                    BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.inside(i, slots, format), format: format, scale: scale, lettering: design.book.lettering ?? BookLettering(), dark: BookPaper.dark(design.book.paper(sheet)), text: named[i])
+                if i < sheet.photos.count, let photo = sheet.photos[i], labelled || design.book.note(photo.file) != nil {
+                    BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.inside(i, slots, format), format: format, scale: scale, lettering: design.book.lettering ?? BookLettering(), dark: BookPaper.dark(design.book.paper(sheet)), text: named[i], note: design.book.note(photo.file), ask: labelled)
                 }
             }
             ForEach(sheet.words) { BookTextView(design: design, page: sheet.id, text: $0, scale: scale, frames: frames) }
@@ -1032,6 +1049,31 @@ struct BookPanel: View {
     }
 }
 
+/// Eigene Bildunterschrift: Text und Schalter. Zuerst ist sie aus.
+struct NoteField: View {
+    @ObservedObject var design: BookDesign
+    let file: String
+    @State private var focused = false
+    var body: some View {
+        let note = design.book.notes?[file] ?? BookNote(), blank = note.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Bildunterschrift zeigen", isOn: Binding(get: { note.on }, set: { on in design.setNote(file) { $0.on = on } })).help("Dein eigener Text links unter diesem Foto. Der Ort steht rechts.")
+            WritingField(text: Binding(get: { note.text }, set: { write($0) }), focused: { focused = $0 }, escape: design.leaveField, name: "Bildunterschrift", tabs: true).frame(height: 44).padding(2)
+                .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Color.accentColor : .gray.opacity(0.4), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
+                .overlay(alignment: .topLeading) { if note.text.isEmpty { Text("Eigener Text").foregroundStyle(.secondary).padding(.leading, 11).padding(.top, 6).allowsHitTesting(false) } }
+            if !note.on, !blank { hint("Der Text steht erst im Buch, wenn du „Bildunterschrift zeigen“ einschaltest.", .secondary) }
+            else if design.cutsNote(file) { hint("Der Text ist zu lang für eine Zeile unter dem Foto und wird am Ende gekürzt.", .orange) }
+        }
+    }
+    /// Die Bildunterschrift hat nur eine Zeile. Die Eingabetaste beendet deshalb das Schreiben.
+    private func write(_ new: String) {
+        let done = new.hasSuffix("\n"), text = (done ? String(new.dropLast()) : new).replacingOccurrences(of: "\n", with: " ")
+        design.setNote(file, "words") { $0.text = text }
+        if done { design.leaveField() }
+    }
+    private func hint(_ text: String, _ color: Color) -> some View { Text(text).font(.caption).foregroundStyle(color).fixedSize(horizontal: false, vertical: true) }
+}
+
 /// Das angeklickte Foto groß, darunter Name, Aufnahme und Ort. Steht in „Layout“ und „Fotos“ ganz oben und sieht dort gleich aus.
 struct PhotoDetails: View {
     @ObservedObject var design: BookDesign
@@ -1062,6 +1104,7 @@ struct PhotoDetails: View {
             if design.oneCaption(file) { Text("Alle Fotos dieser Seite sind am selben Ort. Der Name steht deshalb nur einmal da, " + (shown ? "bei diesem Foto." : "bei einem anderen Foto. Schaltest du ihn hier ein, wandert er zu diesem.")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }
         Button("Ort und Datum festlegen …") { design.note(file) }.controlSize(.small)
+        if photo != nil, design.page != BookCover.id { NoteField(design: design, file: file) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     static let room = CGSize(width: 240, height: 190)

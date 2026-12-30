@@ -117,7 +117,10 @@ struct BookText: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// Schrift der Bildunterschriften, für das ganze Buch gleich.
+/// Eigene Bildunterschrift eines Fotos. Ausgeschaltet bleibt ihr Text erhalten.
+struct BookNote: Codable, Equatable, Sendable { var text = "", on = false }
+
+/// Schrift der Ortsnamen und Bildunterschriften, für das ganze Buch gleich.
 struct BookLettering: Codable, Equatable, Sendable {
     /// Bis zu dieser Größe passt der Name in den Abstand zwischen zwei Fotos.
     static let sizes: [Double] = [7, 8, 9, 10, 11, 12, 13, 14]
@@ -135,34 +138,60 @@ struct BookLettering: Codable, Equatable, Sendable {
         let box = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(NSAttributedString(string: "ÅÄgjy", attributes: [.font: font])), .useGlyphPathBounds)
         return (box.maxY, -box.minY)
     }
-    /// Zeichnet einen Ortsnamen unter sein Foto oder, bei `inside`, unten rechts hinein. Bearbeiten, Vorschau und Druck benutzen dieselbe Funktion.
+    /// Platz zwischen Bildunterschrift und Ortsname in Millimetern.
+    private static let between = 4.0
+    /// Linkes und rechtes Ende der Zeile. Reicht das Foto über die Schnittkante, bleibt die Schrift davor.
+    private static func edges(_ slot: CGRect, inside: Bool, _ format: BookFormat) -> (left: Double, right: Double) {
+        let trim = format.trim
+        if inside { let seen = slot.intersection(trim); return (seen.minX + 5, seen.maxX - 5) }
+        return (slot.minX < trim.minX ? trim.minX + 5 : slot.minX, slot.maxX > trim.maxX ? trim.maxX - 5 : slot.maxX)
+    }
+    private func line(_ text: String, inside: Bool, _ color: NSColor = .black) -> (line: CTLine, style: [NSAttributedString.Key: Any]) {
+        let style: [NSAttributedString.Key: Any] = [.font: BookCover.font(family, face, points, inside ? .medium : .regular), .foregroundColor: color]
+        return (CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: style)), style)
+    }
+    /// Wie breit beide werden dürfen. Der Ortsname behält seinen Platz, solange er höchstens die halbe Zeile braucht.
+    private static func share(_ note: Double, _ place: Double, _ room: Double) -> (note: Double, place: Double) {
+        guard note > 0, place > 0 else { return (room, room) }
+        let gap = between/BookCover.mm
+        if note + gap + place <= room { return (note + 1, place + 1) }
+        let right = min(place, max(room/2, room - gap - note)); return (room - gap - right, right + 1)
+    }
+    /// Ob eine Bildunterschrift ganz in die Zeile passt.
+    func fits(_ note: String, beside place: String?, _ slot: CGRect, inside: Bool, _ format: BookFormat) -> Bool {
+        func wide(_ t: String) -> Double { t.isEmpty ? 0 : CTLineGetTypographicBounds(line(t, inside: inside).line, nil, nil, nil) }
+        let (l, r) = Self.edges(slot, inside: inside, format), n = wide(note); return n <= Self.share(n, wide(place ?? ""), (r - l)/BookCover.mm).note
+    }
+    /// Zeichnet einen Ortsnamen rechts unter sein Foto und die Bildunterschrift links, bei `inside` unten hinein. Bearbeiten, Vorschau und Druck benutzen dieselbe Funktion.
     /// `c` rechnet in Millimetern mit Ursprung unten links, `height` ist die Höhe der Seite.
-    func draw(_ c: CGContext, _ text: String, _ slot: CGRect, inside: Bool, _ format: BookFormat, height: Double, dark: Bool = false) {
+    func draw(_ c: CGContext, _ text: String?, _ slot: CGRect, inside: Bool, _ format: BookFormat, height: Double, dark: Bool = false, note: String? = nil) {
         // Gerechnet wird in Punkt wie bei den freien Texten. Apples Grundschrift hat je nach Größe andere Buchstabenformen und Abstände.
         let k = 1/BookCover.mm, size = points
-        let style: [NSAttributedString.Key: Any] = [.font: BookCover.font(family, face, size, inside ? .medium : .regular), .foregroundColor: inside ? NSColor.white : ink.flatMap { NSColor(cgColor: BookText.color($0)) } ?? NSColor(white: dark ? 0.95 : 0.25, alpha: 1)]
-        var line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: style))
-        let room = (slot.width - (inside ? 10 : 0))*k
-        // Die Schrift bleibt immer gleich groß, ein zu langer Name wird gekürzt.
-        if CTLineGetTypographicBounds(line, nil, nil, nil) > room {
-            line = CTLineCreateTruncatedLine(line, room, .end, CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: style))) ?? line
+        let color = inside ? NSColor.white : ink.flatMap { NSColor(cgColor: BookText.color($0)) } ?? NSColor(white: dark ? 0.95 : 0.25, alpha: 1)
+        func wide(_ l: CTLine) -> Double { CTLineGetTypographicBounds(l, nil, nil, nil) }
+        let (left, right) = Self.edges(slot, inside: inside, format)
+        let raw = [note, text].map { $0.flatMap { $0.isEmpty ? nil : line($0, inside: inside, color) } }, parts = Self.share(raw[0].map { wide($0.line) } ?? 0, raw[1].map { wide($0.line) } ?? 0, (right - left)*k)
+        // Die Schrift bleibt immer gleich groß, ein zu langer Text wird gekürzt.
+        let lines = zip(raw, [parts.note, parts.place]).map { entry, room -> CTLine? in
+            guard let (l, style) = entry else { return nil }
+            return wide(l) <= room ? l : CTLineCreateTruncatedLine(l, room, .end, CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: style))) ?? l
         }
-        let wide = CTLineGetTypographicBounds(line, nil, nil, nil)
+        let y: Double
         c.saveGState(); c.scaleBy(x: 1/k, y: 1/k); c.textMatrix = .identity
         if inside {
-            let p = BookPrint.corner(slot, format)
+            let p = BookPrint.corner(slot, format); y = p.y
             // Schatten rechnet in Bildpunkten, deshalb mit dem Maßstab der Zeichenfläche.
             let zoom = abs(c.ctm.a) + abs(c.ctm.b)
             c.setShadow(offset: CGSize(width: 0, height: -size*0.05*zoom), blur: size*0.35*zoom, color: CGColor(gray: 0, alpha: 0.85))
-            c.textPosition = CGPoint(x: p.x*k - wide, y: (height - p.y)*k)
         } else {
             // Der Name steht mittig im Abstand zum nächsten Foto, der mit und ohne Namen gleich groß ist. Unterlängen zählen mit.
             // Bei großer Schrift rückt er tiefer, damit auch „Å“ das Foto darüber nicht berührt.
             let tall = size/k, gap = BookTemplate.gap, reach = Self.reach(BookCover.font(family, face, size, .regular))
             let base = max(min(1.5, (gap - tall*0.95)/2) + tall*0.75, reach.up/k + min(0.4, (gap - (reach.up + reach.down)/k)/2))
-            c.textPosition = CGPoint(x: slot.maxX*k - wide, y: (height - slot.maxY - base)*k)
+            y = slot.maxY + base
         }
-        CTLineDraw(line, c); c.restoreGState()
+        for (i, l) in lines.enumerated() { if let l { c.textPosition = CGPoint(x: i == 0 ? left*k : right*k - wide(l), y: (height - y)*k); CTLineDraw(l, c) } }
+        c.restoreGState()
     }
 }
 
@@ -311,12 +340,13 @@ struct BookTexts: View {
             Button("Alle aus") { design.setCaptions(false) }.disabled(!design.book.labelled).help("Bei keinem Foto den Ortsnamen zeigen")
         }
         if own > 0 { Text((own == 1 ? "Bei 1 Foto hast du es" : "Bei \(own) Fotos hast du es") + " einzeln anders eingestellt. „Alle ein“ und „Alle aus“ heben das auf.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-        if design.book.labelled {
+        if design.book.labelled || design.book.noted {
+            Text("Schrift unter den Fotos").font(.callout).foregroundStyle(.secondary)
             FontChooser(family: now.family, face: now.face) { family, face in design.setLettering { $0.family = family; if let face { $0.face = face } } }
             SizeRow(sizes: BookLettering.sizes, points: now.points) { v in design.setLettering { $0.points = v } }
             ColorRows(title: "Textfarbe", chosen: now.ink, plain: BookLettering.plain, reset: { design.setLettering { $0.ink = nil } }) { v, live in design.setLettering(live ? "ink" : nil) { $0.ink = v } }
             if design.book.lettering != nil { Button("Zurücksetzen") { design.setLettering { $0 = BookLettering() } }.controlSize(.small).help("Wieder „Modern“ in 10 pt mit automatischer Farbe") }
-            Text("Die Schrift gilt für alle Ortsnamen in diesem Buch. Ein- und ausschalten kannst du sie auch einzeln: Doppelklick auf das Foto. Bei randlosen Fotos steht der Name im Foto und bleibt weiß, damit er lesbar ist.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Die Schrift gilt für alle Ortsnamen und Bildunterschriften in diesem Buch. Beide schaltest du auch einzeln ein und aus: Doppelklick auf das Foto. Bei randlosen Fotos stehen sie im Foto und bleiben weiß, damit sie lesbar sind.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
             Text("Unter den Fotos steht dann, wo sie aufgenommen wurden. Für ein einzelnes Foto: Doppelklick darauf und „Ortsbeschriftung zeigen“ wählen.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }

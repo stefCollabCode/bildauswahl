@@ -229,6 +229,15 @@ struct BookLayout: Codable, Equatable, Sendable {
     /// Ob irgendein Foto einen Ortsnamen zeigen soll.
     var labelled: Bool { captions || own?.values.contains(true) == true }
     func labels(_ file: String) -> Bool { own?[file] ?? captions }
+    /// Eigene Bildunterschriften, links unter den Fotos.
+    var notes: [String: BookNote]?
+    var noted: Bool { notes?.values.contains { $0.on && !$0.text.isEmpty } == true }
+    /// Die Bildunterschrift eines Fotos, falls sie eingeschaltet ist.
+    func note(_ file: String) -> String? { Self.note(file, notes) }
+    static func note(_ file: String, _ notes: [String: BookNote]?) -> String? {
+        guard let n = notes?[file], n.on else { return nil }
+        let text = n.text.trimmingCharacters(in: .whitespacesAndNewlines); return text.isEmpty ? nil : text
+    }
     /// Alle Bilder des Buchs in ihrer Reihenfolge, auch solche ohne Platz auf einer Seite.
     var album = [String]()
     var pages = [BookSheet]()
@@ -332,7 +341,7 @@ extension BookLayout {
         album = try c.decodeIfPresent([String].self, forKey: .album) ?? []
         cover = try c.decodeIfPresent(BookCover.self, forKey: .cover)
         wanted = try c.decodeIfPresent(Int.self, forKey: .wanted)
-        countries = try c.decodeIfPresent([String].self, forKey: .countries); own = try c.decodeIfPresent([String: Bool].self, forKey: .own)
+        countries = try c.decodeIfPresent([String].self, forKey: .countries); own = try c.decodeIfPresent([String: Bool].self, forKey: .own); notes = try c.decodeIfPresent([String: BookNote].self, forKey: .notes)
         lettering = try c.decodeIfPresent(BookLettering.self, forKey: .lettering); paper = try c.decodeIfPresent(Int.self, forKey: .paper)
     }
 }
@@ -408,7 +417,7 @@ enum BookPrint {
         guard CGImageDestinationFinalize(output) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden. Ist genug Speicherplatz frei?") }
     }
 
-    static func render(_ page: BookSheet, format: BookFormat, captions: Bool, own: [String: Bool]? = nil, countries: [String]? = nil, lettering: BookLettering = BookLettering(), edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil, table: StageTable? = nil, paper: Int = BookPaper.white) throws -> CGImage {
+    static func render(_ page: BookSheet, format: BookFormat, captions: Bool, own: [String: Bool]? = nil, countries: [String]? = nil, lettering: BookLettering = BookLettering(), edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil, table: StageTable? = nil, paper: Int = BookPaper.white, notes: [String: BookNote]? = nil) throws -> CGImage {
         if page.map != nil {
             guard let image = map?.map.image(map!.data, width: Int((format.width*dpi/25.4).rounded())) else { throw ReviewError("Eine Karte konnte nicht gezeichnet werden.") }
             guard page.hasText else { return image }
@@ -430,9 +439,10 @@ enum BookPrint {
             try autoreleasepool {
                 try Task.checkCancellation()
                 _ = try draw(photo, url, size, in: slot, on: c, height: h, edit: edits[url] ?? PhotoEdit())
-                guard let text = named[i] else { return }
+                let text = named[i], note = BookLayout.note(photo.file, notes)
+                guard text != nil || note != nil else { return }
                 c.saveGState(); c.scaleBy(x: k, y: k)
-                lettering.draw(c, text, slot, inside: page.inside(i, slots, format), format, height: Double(h)/k, dark: BookPaper.dark(paper))
+                lettering.draw(c, text, slot, inside: page.inside(i, slots, format), format, height: Double(h)/k, dark: BookPaper.dark(paper), note: note)
                 c.restoreGState()
             }
         }
@@ -459,7 +469,7 @@ enum BookPrint {
         for (i, page) in book.pages.enumerated() where wanted.pages.contains(i) {
             try Task.checkCancellation()
             try autoreleasepool {
-                let image = try render(page, format: format, captions: book.captions, own: book.own, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id], table: tables[page.id], paper: book.paper(page))
+                let image = try render(page, format: format, captions: book.captions, own: book.own, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id], table: tables[page.id], paper: book.paper(page), notes: book.notes)
                 let file = stage.appendingPathComponent(String(format: "Seite %03d.jpg", i + 1))
                 try save(image, file, dates.string(from: start.addingTimeInterval(Double(i)*60)))
             }
