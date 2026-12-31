@@ -20,6 +20,8 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 2. **Lieblinge auswählen:** Klicke bei jedem Foto, das ins Buch soll, auf den Kreis, oder drücke P.
 3. **Buch gestalten:** Klicke oben auf „Fotobuch“ und dann auf „Neues Fotobuch …“. Die App schlägt den Namen vor, verteilt die Fotos auf Seiten und legt ein Cover mit Titel an. Danach änderst du, was du möchtest. Ohne Auswahl nimmt sie auf Wunsch alle Fotos des Ordners.
 
+Unter **„Alle Fotobücher“** ganz oben links siehst du deine Bücher mit ihrem Cover, nach Projekten geordnet. Hast du schon Bücher, beginnt die App dort. Ein Klick öffnet ein Buch, mit der rechten Maustaste benennst du es um, duplizierst oder löschst es. Ein Buch ohne Cover zeigt sein erstes Foto.
+
 Beim ersten Fotobuch zeigt eine kurze Übersicht die wichtigsten Handgriffe. Du findest sie später im Menü „Hilfe“ unter „So gestaltest du dein Fotobuch“. Ist ein Buch noch leer, füllst du es mit einem Klick auf den Knopf in der Mitte. Nach dem Export des ganzen Buchs steht da, wie du die Dateien bei myposter einsetzt.
 
 ## Die wichtigsten Tasten

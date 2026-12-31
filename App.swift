@@ -132,7 +132,7 @@ struct Workspace: View {
     @State private var pending: Provider?
     @State private var scope="Auswahl"
     @State private var requested = [URL]()
-    private var confirming: Bool { sheetOpen || editor.active || design.active || tour != nil }
+    private var confirming: Bool { sheetOpen || editor.active || design.active || tour != nil || wall }
     /// Ein Fenster liegt gerade über der Ansicht.
     var sheetOpen: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || cleanup != nil || deleting != nil || variantPanel || photosPanel || datePanel || newTour || komoot != nil || newProject || sortingProjects || bookTips || finished != nil || noting != nil || help }
     @State private var variants=[URL]()
@@ -150,6 +150,10 @@ struct Workspace: View {
     @State private var newBook: NewBook?
     /// Kurze Anleitung zum Gestalten; `tipsNext` wartet, bis das Fenster „Neues Fotobuch“ zu ist.
     @State private var bookTips = false
+    /// Die Übersicht aller Fotobücher ist zu sehen.
+    @State private var wall = false
+    /// Das offene Buch kam aus der Übersicht, dorthin führt „Zurück“.
+    @State private var fromWall = false
     @State private var tipsNext = false
     @State private var finished: FinishedBook?
     @State private var deleting: BookShelf.Info?
@@ -226,7 +230,7 @@ struct Workspace: View {
     func score(_ u: URL) -> Int? { order == .ai ? reviews.values[u]?.score : library.scores[u.lastPathComponent] }
     /// Setzt die Ansicht zurück, bevor ein anderer Ordner oder keiner mehr zu sehen ist.
     private func resetView() {
-        design.close(); tour=nil; online=false
+        design.close(); tour=nil; wall=false; online=false
         search.text=""; variants=[]; comparing=false; reviews.load([]); ordered=[]; cursor=nil; detail=nil; hovered=nil; section = .all; rotations=[:]; order = .local; keepOrder=false
     }
     func closeFolder() {
@@ -496,7 +500,7 @@ struct Workspace: View {
         }
     }
     func show(_ next:PhotoSection) {
-        design.close(); tour=nil
+        design.close(); tour=nil; wall=false
         let previous=target
         if detail != nil { inspect(nil) }
         section=next
@@ -511,6 +515,7 @@ struct Workspace: View {
     func handle(_ key: KeyPress) -> KeyPress.Result {
         if editor.active { return editKey(key) }
         if design.active { return designKey(key) }
+        if wall { return .ignored }
         if tour != nil { return .ignored }
         if key.modifiers.contains(.option), !key.modifiers.contains(.command), manualSequence, detail==nil, !confirming, !help, let u=target {
             if key.key == .leftArrow { later { move(u,-1);pinCursor(u) };return .handled }
@@ -539,9 +544,10 @@ struct Workspace: View {
     func bookPaths(_ photos:[URL]) -> [String] { photos.map { $0.standardizedFileURL.path } }
     func openBook(_ id:UUID) {
         guard design.id != id, !editor.active else { return }
+        let back=wall
         reveal(.book(id))
         if detail != nil { inspect(nil) }
-        design.close(); tour=nil
+        design.close(); tour=nil; wall=false; fromWall=back
         // Bearbeitungen auch für Bilder aus Ordnern laden, die gerade nicht offen sind.
         do {
             for folder in Set(((try? shelf.read(id))?.album ?? []).map { BookPhoto.url($0).deletingLastPathComponent() }) { try edits.prepare(folder) }
@@ -585,9 +591,10 @@ struct Workspace: View {
     /// Füllt das offene, noch leere Buch und verteilt die Fotos gleich auf Seiten.
     func fillBook(_ photos:[String]) {
         guard let id=design.id else { return }
+        let back=fromWall
         design.close()
         _ = shelf.add(photos,to:id)
-        openBook(id)
+        openBook(id); fromWall=back
     }
     func createBook(_ request:NewBook,_ name:String,_ format:String,_ photos:[String],_ pages:Int?) {
         newBook=nil
@@ -606,12 +613,37 @@ struct Workspace: View {
             Button("Neues Fotobuch …") { newBook=NewBook(photos:bookPaths(photos),open:false,name:bookTitle) }
         }
     }
+    // MARK: Übersicht der Fotobücher
+    func openWall() {
+        guard !editor.active else { return }
+        if detail != nil { inspect(nil) }
+        design.close(); tour=nil; wall=true
+        refocus()
+    }
+    /// Ein Abschnitt je Projekt, in der Reihenfolge der Seitenleiste.
+    var wallParts: [BookWall<AnyView>.Part] {
+        var parts=projects.all.map { p in BookWall<AnyView>.Part(id:p.id.uuidString,title:p.name,books:shelf.books.filter { projects.group(of:.book($0.id)) == .project(p.id) }) }
+        parts.append(.init(id:ProjectGroup.loose.key,title:projects.all.isEmpty ? "" : "Ohne Projekt",books:shelf.books.filter { projects.group(of:.book($0.id)) == .loose }))
+        return parts.filter { !$0.books.isEmpty }
+    }
+    @ViewBuilder var wallView: some View {
+        if shelf.books.isEmpty {
+            ContentUnavailableView {
+                Label("Noch keine Fotobücher",systemImage:"books.vertical")
+            } description:{ Text("Hier stehen deine Fotobücher mit ihrem Cover.") } actions:{ Button("Neues Fotobuch …") { newBook=freshBook() }.buttonStyle(.borderedProminent).controlSize(.large) }
+        } else { BookWall(shelf:shelf,parts:wallParts,open:openBook) { AnyView(bookRowMenu($0)) } }
+    }
+    @ToolbarContentBuilder var wallItems: some ToolbarContent {
+        ToolbarItem(placement:.primaryAction) {
+            Button { newBook=freshBook() } label:{ Label("Neues Fotobuch …",systemImage:"plus").labelStyle(.titleAndIcon) }.help("Ein neues Fotobuch anlegen")
+        }
+    }
     // MARK: Karten
     func openTour(_ id:UUID) {
         guard tour != id, !editor.active else { return }
         reveal(.tour(id))
         if detail != nil { inspect(nil) }
-        design.close(); tour=id
+        design.close(); wall=false; tour=id
     }
     func addMaps(_ stages:[UUID],_ id:UUID) {
         // Erst sichern, dann das Buch öffnen und die Karten vor ihre Etappen setzen.
@@ -796,7 +828,7 @@ struct Workspace: View {
     @ToolbarContentBuilder var designItems: some ToolbarContent { bookLeft; bookRight }
     @ToolbarContentBuilder private var bookLeft: some ToolbarContent {
         ToolbarItem(placement:.navigation) {
-            Button { show(.picks) } label:{ Label("Fotobuch schließen",systemImage:"chevron.left") }.help("Zurück zu den Fotos. Das Buch ist gespeichert.")
+            Button { if fromWall { openWall() } else { show(.picks) } } label:{ Label("Fotobuch schließen",systemImage:"chevron.left") }.help(fromWall ? "Zurück zu allen Fotobüchern. Das Buch ist gespeichert." : "Zurück zu den Fotos. Das Buch ist gespeichert.")
         }
         // Links vom Rest steht, was Inhalt ins Buch bringt. Der Name steht davor, deshalb als eigener Text: Den Titel des Fensters setzt das System immer hinter die Knöpfe.
         if #available(macOS 26,*) { ToolbarItem(placement:.navigation) { bookName }.sharedBackgroundVisibility(.hidden) }
@@ -1032,14 +1064,7 @@ struct Workspace: View {
             }
             ForEach(inside.books) { book in
                 Label(book.name,systemImage:"book.closed").badge(book.count).padding(.leading,14).tag(SidebarItem.book(book.id))
-                    .contextMenu {
-                        Button(library.picks.count == 1 ? "Ausgewähltes Foto hinzufügen" : "\(library.picks.count) ausgewählte Fotos hinzufügen") { addToBook(pickSequence,book.id) }.disabled(library.picks.isEmpty)
-                        Divider()
-                        Button("Umbenennen …") { renaming = .book(book.id) }
-                        Button("Duplizieren") { design.flush(); shelf.duplicate(book.id) }
-                        Divider()
-                        Button("Löschen …") { deleting=book }
-                    }
+                    .contextMenu { bookRowMenu(book) }
             }
             Menu {
                 Button("Fotos …") { photoSource=nil; sourcePanel=true }
@@ -1049,6 +1074,15 @@ struct Workspace: View {
             } label:{ Label("Hinzufügen …",systemImage:"plus") }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).selectionDisabled().padding(.leading,14).help("Fotos, Karten oder ein Fotobuch hinzufügen")
         }
+    }
+    /// Befehle für ein Fotobuch, in der Seitenleiste und im Regal gleich.
+    @ViewBuilder func bookRowMenu(_ book:BookShelf.Info) -> some View {
+        Button(library.picks.count == 1 ? "Ausgewähltes Foto hinzufügen" : "\(library.picks.count) ausgewählte Fotos hinzufügen") { addToBook(pickSequence,book.id) }.disabled(library.picks.isEmpty)
+        Divider()
+        Button("Umbenennen …") { renaming = .book(book.id) }
+        Button("Duplizieren") { design.flush(); shelf.duplicate(book.id) }
+        Divider()
+        Button("Löschen …") { deleting=book }
     }
     /// Alle, ausgewählte und aussortierte Fotos des geöffneten Ordners.
     var photoRows: some View {
@@ -1065,11 +1099,13 @@ struct Workspace: View {
         }
     }
     var sidebar: some View {
-        List(selection:Binding<SidebarItem?>(get:{ design.id.map { .book($0) } ?? tour.map { .tour($0) } ?? .section(section) },set:{ next in
+        List(selection:Binding<SidebarItem?>(get:{ design.id.map { .book($0) } ?? tour.map { .tour($0) } ?? (wall ? .shelf : .section(section)) },set:{ next in
             // Erst nach dem Klick umschalten, sonst ändert sich die Liste mitten in ihrer eigenen Auswahl.
             guard let next else { return }
-            DispatchQueue.main.async { switch next { case .section(let s): show(s); case .book(let id): openBook(id); case .tour(let id): openTour(id) } }
+            DispatchQueue.main.async { switch next { case .shelf: openWall(); case .section(let s): show(s); case .book(let id): openBook(id); case .tour(let id): openTour(id) } }
         })) {
+            // Erst sinnvoll, sobald es Bücher gibt.
+            if !shelf.books.isEmpty || wall { Label("Alle Fotobücher",systemImage:"books.vertical").badge(shelf.books.count).tag(SidebarItem.shelf) }
             Section("Projekte") {
                 ForEach(projects.all) { projectRows(.project($0.id)) }
                 if !content(.loose).isEmpty { projectRows(.loose) }
@@ -1168,7 +1204,7 @@ struct Workspace: View {
         ToolbarItem(placement:.confirmationAction) { Button("Fertig",action:finishEditing).help("Sichern und schließen · ↩") }
     }
     @ToolbarContentBuilder var toolbarItems: some ToolbarContent {
-        if editor.active { editorItems } else if design.leaf != nil { previewItems } else if design.active { designItems } else if tour != nil { tourItems } else { browseItems }
+        if editor.active { editorItems } else if design.leaf != nil { previewItems } else if design.active { designItems } else if tour != nil { tourItems } else if wall { wallItems } else { browseItems }
     }
     @ToolbarContentBuilder var browseItems: some ToolbarContent {
         if let u=detail {
@@ -1496,6 +1532,7 @@ struct Workspace: View {
                 if editor.active { EditorView(session:editor).background(Color(nsColor:.windowBackgroundColor)) }
                 if design.active, design.leaf == nil { BookDesignView(design:design,width:bookPageWidth,resize:{ bookPageWidth=$0 },offers:design.picks.isEmpty ? bookOffers : [],fill:{ fillBook($0) }).background(Color(nsColor:.windowBackgroundColor)) }
                 if design.leaf != nil { BookPreview(design:design).background(Color(nsColor:.windowBackgroundColor)) }
+                if wall { wallView.frame(maxWidth:.infinity,maxHeight:.infinity).background(Color(nsColor:.windowBackgroundColor)) }
                 if let tour {
                     TourView(shelf:tours,id:tour,books:nearBooks,insert:addMaps,komoot:{ komoot=KomootRun(into:tour) }).id(tour).background(Color(nsColor:.windowBackgroundColor))
                 }
@@ -1506,7 +1543,7 @@ struct Workspace: View {
                         .task(id:notice) { try? await Task.sleep(for:.seconds(notice.count > 60 ? 9 : 3)); if !Task.isCancelled { self.notice=nil } }
                 }
             }
-            if library.folder != nil, !editor.active, !design.active, tour == nil { Divider(); statusBar }
+            if library.folder != nil, !editor.active, !design.active, tour == nil, !wall { Divider(); statusBar }
         }.frame(minWidth:380,minHeight:320).focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(phases:.down,action:handle)
         // M zeigt das Original nur, solange die Taste unten ist.
@@ -1520,17 +1557,17 @@ struct Workspace: View {
         .onChange(of:focused) { _,now in if !now { editor.showOriginal=false } }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in editor.showOriginal=false }
         .onCommand(#selector(NSResponder.selectAll(_:))) { if !confirming, !help { run(.pickAll) } }
-        .navigationTitle(design.active ? design.book.name : tour != nil ? tours[tour!]?.name ?? "Karten" : library.folder == nil ? "Bildauswahl" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
-        .navigationSubtitle(design.active ? bookCount : tour != nil ? "Karten" : library.folder.map { sources.name($0.standardizedFileURL.path)+" · "+(items.count==1 ? "1 Foto" : "\(items.count) Fotos") } ?? "")
+        .navigationTitle(design.active ? design.book.name : tour != nil ? tours[tour!]?.name ?? "Karten" : wall ? "Alle Fotobücher" : library.folder == nil ? "Bildauswahl" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
+        .navigationSubtitle(design.active ? bookCount : tour != nil ? "Karten" : wall ? (shelf.books.count == 1 ? "1 Fotobuch" : "\(shelf.books.count) Fotobücher") : library.folder.map { sources.name($0.standardizedFileURL.path)+" · "+(items.count==1 ? "1 Foto" : "\(items.count) Fotos") } ?? "")
         .toolbar { toolbarItems }
         .modifier(OwnTitle(on:design.active && design.leaf == nil && !editor.active))
-        .inspector(isPresented:Binding(get:{ showInfo && library.folder != nil && !editor.active && !design.active && tour == nil },set:{ if library.folder != nil, !editor.active, !design.active, tour == nil { showInfo=$0 } })) {
+        .inspector(isPresented:Binding(get:{ showInfo && library.folder != nil && !editor.active && !design.active && tour == nil && !wall },set:{ if library.folder != nil, !editor.active, !design.active, tour == nil, !wall { showInfo=$0 } })) {
             infoPanel.inspectorColumnWidth(min:220,ideal:250,max:360)
         }
     }
     var workspace: some View {
         let t=target
-        let available=confirming || help ? [] : Set(SheetCommand.allCases.filter { enabled($0,t) })
+        let available=wall && !sheetOpen ? [.folder,.photosApp,.book] : confirming || help ? [] : Set(SheetCommand.allCases.filter { enabled($0,t) })
         return NavigationSplitView(columnVisibility:$sidebarShown) { sidebar.disabled(editor.active) } detail:{ content }
         .focusedSceneValue(\.windowActions,WindowActions(enabled:available,run:{ run($0) },search:openCommands,find:find,tips:{ if !sheetOpen, !editor.active { bookTips=true } }))
         .onChange(of:placeNames.names) { _,names in search.see(names) }
@@ -1687,6 +1724,8 @@ struct Workspace: View {
             let args=CommandLine.arguments
             if let i=args.firstIndex(of:"--folder"),args.indices.contains(i+1) { open(URL(fileURLWithPath:args[i+1])) }
             else if let path=UserDefaults.standard.string(forKey:"lastImageFolder"), FileManager.default.fileExists(atPath:path) { open(URL(fileURLWithPath:path)) }
+            // Wer schon Bücher hat, beginnt bei ihnen. Der letzte Ordner ist dahinter schon offen.
+            if !args.contains("--folder"), !shelf.books.isEmpty { wall=true }
         }
     }
 }

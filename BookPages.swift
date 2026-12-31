@@ -490,7 +490,7 @@ enum BookPrint {
     }
 
     private static func missing(_ file: String) -> Error { ReviewError("„\(BookPhoto.url(file).lastPathComponent)“ konnte nicht gelesen werden, deshalb wurden keine Buchseiten erstellt. Lege die Datei wieder an ihren alten Platz oder tausche das Foto im Fotobuch aus. Ihr Platz war: \(BookPhoto.url(file).deletingLastPathComponent().path)") }
-    private static func canvas(_ width: Double, _ height: Double, _ color: CGColor) throws -> CGContext {
+    private static func canvas(_ width: Double, _ height: Double, _ color: CGColor, dpi: Double = dpi) throws -> CGContext {
         let k = dpi/25.4, w = Int((width*k).rounded()), h = Int((height*k).rounded())
         guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw ReviewError("Für die Buchseiten reicht der Arbeitsspeicher nicht.") }
         c.setFillColor(color); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
@@ -498,7 +498,7 @@ enum BookPrint {
         return c
     }
     /// Zeichnet ein Foto in sein Feld und liefert dessen Lage in Bildpunkten.
-    private static func draw(_ photo: BookPhoto, _ url: URL, _ size: CGSize, in slot: CGRect, on c: CGContext, height h: Int, edit: PhotoEdit) throws -> CGRect {
+    private static func draw(_ photo: BookPhoto, _ url: URL, _ size: CGSize, in slot: CGRect, on c: CGContext, height h: Int, edit: PhotoEdit, dpi: Double = dpi) throws -> CGRect {
         let k = dpi/25.4
         let box = CGRect(x: slot.minX*k, y: Double(h) - slot.maxY*k, width: slot.width*k, height: slot.height*k)
         let crop = photo.crop(image: size.width/size.height, slot: slot.width/slot.height)
@@ -511,14 +511,14 @@ enum BookPrint {
         return box
     }
     /// Rückseite, Buchrücken und Vorderseite in einem Bild.
-    static func render(_ cover: BookCover, _ shape: CoverShape, edits: [URL: PhotoEdit]) throws -> CGImage {
-        let c = try canvas(shape.whole.width, shape.whole.height, cover.cgColor)
+    static func render(_ cover: BookCover, _ shape: CoverShape, edits: [URL: PhotoEdit], dpi: Double = dpi) throws -> CGImage {
+        let c = try canvas(shape.whole.width, shape.whole.height, cover.cgColor, dpi: dpi)
         for (i, slot) in cover.frames(shape).sorted(by: { $0.key < $1.key }) {
             guard let photo = cover.shown(i) else { continue }
             try autoreleasepool {
                 let url = BookPhoto.url(photo.file), edit = edits[url] ?? PhotoEdit()
                 guard let size = photoSize(url, edit) else { throw missing(photo.file) }
-                _ = try draw(photo, url, size, in: slot, on: c, height: c.height, edit: edit)
+                _ = try draw(photo, url, size, in: slot, on: c, height: c.height, edit: edit, dpi: dpi)
             }
         }
         c.scaleBy(x: dpi/25.4, y: dpi/25.4); cover.drawText(c, shape)
