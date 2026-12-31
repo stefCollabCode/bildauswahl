@@ -50,6 +50,16 @@ enum MapService: String, CaseIterable, Sendable {
         case .apple: URL(string: "maps://?ll=\(spot)&q=Aufnahmeort")!
         }
     }
+    /// Öffnet den Aufnahmeort. Fehlt er, steht da, warum.
+    @MainActor func show(_ url: URL) {
+        Task { @MainActor in
+            if let spot = await Task.detached(operation: { photoCoordinates([url])[url] }).value { NSWorkspace.shared.open(link(spot)); return }
+            let alert = NSAlert(), there = FileManager.default.fileExists(atPath: url.path)
+            alert.messageText = there ? "Kein Aufnahmeort gespeichert" : "Foto nicht gefunden"
+            alert.informativeText = there ? "In „\(url.lastPathComponent)“ steht nicht, wo das Foto aufgenommen wurde. Oft hilft ein anderes Foto vom selben Tag." : "„\(url.lastPathComponent)“ liegt nicht mehr an seinem Platz."
+            alert.runModal()
+        }
+    }
 }
 
 /// Menüpunkt, der den Aufnahmeort in Google Maps oder Apple Karten öffnet. Erst der Klick liest den Ort und gibt ihn weiter.
@@ -57,17 +67,7 @@ struct PhotoMapMenu: View {
     let url: URL
     var body: some View {
         Menu("Auf der Karte zeigen") {
-            ForEach(MapService.allCases, id: \.self) { service in Button(service.rawValue) { open(service) } }
-        }
-    }
-    private func open(_ service: MapService) {
-        let url = url
-        Task { @MainActor in
-            if let spot = await Task.detached(operation: { photoCoordinates([url])[url] }).value { NSWorkspace.shared.open(service.link(spot)); return }
-            let alert = NSAlert(), there = FileManager.default.fileExists(atPath: url.path)
-            alert.messageText = there ? "Kein Aufnahmeort gespeichert" : "Foto nicht gefunden"
-            alert.informativeText = there ? "In „\(url.lastPathComponent)“ steht nicht, wo das Foto aufgenommen wurde. Oft hilft ein anderes Foto vom selben Tag." : "„\(url.lastPathComponent)“ liegt nicht mehr an seinem Platz."
-            alert.runModal()
+            ForEach(MapService.allCases, id: \.self) { service in Button(service.rawValue) { service.show(url) } }
         }
     }
 }
