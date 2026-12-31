@@ -142,7 +142,7 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
     }
 
     /// Ob sich die Höhe an die Seite daneben anpassen darf. Randlose und eigene Layouts bleiben genau, wie sie sind, das kleine Foto in der Mitte auch.
-    var levels: Bool { own == nil && (style == .margin || style == .whole && cells.first?.width == 1) }
+    var levels: Bool { own == nil && (style == .margin || style == .whole && !(count == 1 && cells[0].width < 1)) }
 
     /// Sucht die Aufteilung in Zeilen oder Spalten, in der die unbeschnittenen Bilder am größten werden.
     /// Gezeichnet wird sie in `low`. So bleibt die Aufteilung gleich, auch wenn die Seite etwas niedriger wird.
