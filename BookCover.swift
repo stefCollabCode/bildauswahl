@@ -295,6 +295,7 @@ struct CoverView: View {
     let cover: BookCover, shape: CoverShape, width: Double
     var frames: SlotFrames?
     @Environment(\.bookPlain) private var plain
+    @Environment(\.bookSmall) private var small
     var body: some View {
         let scale = width/shape.trim.width, slots = cover.frames(shape), bleed = shape.size.bleed
         ZStack(alignment: .topLeading) {
@@ -340,38 +341,13 @@ struct CoverView: View {
             } else if !plain {
                 Rectangle().fill(Color.gray.opacity(0.12)).overlay { Rectangle().strokeBorder(.gray.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5])) }
                 Image(systemName: "plus").foregroundStyle(.gray)
-            }
-            if design.swapping == spot || (design.page == spot.page && design.slot == spot.slot && !design.framing) {
+            } else if small { Rectangle().fill(Color.gray.opacity(0.35)) }
+            if !plain, design.swapping == spot || (design.page == spot.page && design.slot == spot.slot && !design.framing) {
                 Rectangle().inset(by: shape.size.bleed*scale*(cover.own != nil ? (shape.trim.contains(slot) ? 0 : 1) : cover.style.over && spot.slot == 0 ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3)
             }
         }.contentShape(Rectangle()).onTapGesture { design.select(spot) }.simultaneousGesture(TapGesture(count: 2).onEnded { if !plain { design.frame(spot) } })
             .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel((cover.own != nil ? "Cover, Feld \(spot.slot + 1), " : spot.slot == 0 ? "Cover vorne, " : "Cover hinten, ") + (photo.map { "Foto " + design.url($0.file).lastPathComponent } ?? "leeres Feld"))
             .contextMenu { if let photo { Button("Ausschnitt ändern") { design.inspect(spot); design.framing = true }; Button("Eigenschaften zeigen") { design.inspect(spot) }; Button("Vom Cover nehmen") { design.clear(spot) }; Divider(); Button("Ort und Datum festlegen …") { design.note(photo.file) }; PhotoMapMenu(url: design.url(photo.file)) } }
-    }
-}
-
-/// Kleine Zeichnung eines Aufbaus.
-struct CoverIcon: View {
-    let style: BookCover.Style, shape: CoverShape
-    var own: PageLayout?
-    /// Ein Cover mit Titel und lauter vollen Feldern.
-    private var sample: BookCover {
-        var cover = BookCover(style: style, title: "Titel")
-        if let own { cover.use(own); cover.photos = Array(repeating: BookPhoto(file: ""), count: max(2, own.cells.count)) }
-        return cover
-    }
-    var body: some View {
-        let k = 108/shape.trim.width, b = shape.size.bleed
-        let cover = sample
-        let frames = cover.frames(shape), title = own == nil ? nil : cover.titleBox(shape), over = own == nil ? style.over : cover.titleOnPhoto
-        Canvas { c, size in
-            c.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
-            for (i, f) in frames where own != nil || i == 0 { c.fill(Path(CGRect(x: (f.minX - b)*k, y: (f.minY - b)*k, width: f.width*k, height: f.height*k).insetBy(dx: own == nil ? 0 : 0.5, dy: own == nil ? 0 : 0.5)), with: .color(Color(white: 0.55))) }
-            let front = shape.frontFlat
-            let y = title?.midY ?? (style == .text ? front.midY : front.maxY - 26), wide = title.map { min(100, $0.width) } ?? 100, x = title?.midX ?? front.midX
-            c.fill(Path(CGRect(x: (x - wide/2 - b)*k, y: (y - b)*k, width: wide*k, height: 2.5)), with: .color(over ? .white : Color(white: 0.2)))
-            for x in [shape.middle.minX, shape.middle.maxX] { c.stroke(Path { p in p.move(to: CGPoint(x: (x - b)*k, y: 0)); p.addLine(to: CGPoint(x: (x - b)*k, y: size.height)) }, with: .color(Color(white: 0.75)), lineWidth: 0.7) }
-        }.frame(width: 108, height: shape.trim.height*k)
     }
 }
 
@@ -440,13 +416,15 @@ struct CoverPanel: View {
         Binding(get: { cover[keyPath: key] }, set: { value in design.setCover(name) { $0[keyPath: key] = value } })
     }
     var body: some View {
+        if design.titling { words } else { whole }
+    }
+    /// Das Aussehen des Covers. Titel und Schrift haben ihre eigene Seite.
+    @ViewBuilder private var whole: some View {
         HStack {
             PanelHead("Cover"); Spacer()
             Button { design.removeCover() } label: { Image(systemName: "trash") }.help("Cover entfernen. Seine Fotos stehen danach unter „Nicht platziert“.").accessibilityLabel("Cover entfernen")
         }
-        if cover.own != nil || cover.style != .wrap {
-            ColorRows(title: "Hintergrundfarbe", chosen: cover.color) { v, live in design.setCover(live ? "color" : nil) { $0.color = v } }
-        }
+        Button { design.slot = nil; design.titling = true } label: { Label("Titel und Schrift …", systemImage: "textformat").frame(maxWidth: .infinity) }.controlSize(.large).help("Oder klicke im Buch auf den Titel")
         Divider()
         PanelHead("Layout")
         OwnLayouts(design: design, cover: cover, shape: shape)
@@ -455,14 +433,25 @@ struct CoverPanel: View {
             ForEach(BookCover.Style.allCases, id: \.self) { style in
                 let on = cover.own == nil && cover.style == style
                 Button { design.setCover { $0.use(style) }; if design.slot != nil { design.slot = nil } } label: {
-                    CoverIcon(style: style, shape: shape).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
+                    preview(style).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
                 }.buttonStyle(.plain).help(style.title).accessibilityLabel(style.title).accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         if cover.hasFront { chooser(0, cover.style == .wrap ? "Foto" : "Foto vorne") }
         if cover.hasBack { chooser(1, "Foto hinten") }
         if let own = cover.own { ForEach(own.cells.indices, id: \.self) { chooser($0, "Foto \($0 + 1)") } }
-        Divider()
+        if cover.own != nil || cover.style != .wrap {
+            Divider()
+            ColorRows(title: "Hintergrundfarbe", chosen: cover.color) { v, live in design.setCover(live ? "color" : nil) { $0.color = v } }
+        }
+    }
+    private func preview(_ style: BookCover.Style) -> some View {
+        var next = cover; next.use(style)
+        return SmallCover(design: design, cover: next, shape: shape, width: 108, sample: true)
+    }
+    /// Alles zur Schrift, nach einem Klick auf den Titel im Buch.
+    @ViewBuilder private var words: some View {
+        PanelBack(title: "Cover") { design.leaveField(); design.titling = false }
         PanelHead("Titel und Untertitel")
         CoverWords(title: "Titel", text: bind(\.title, "title"), eager: design.field == .title, caret: design.caret, left: { design.left(.title) }, leave: design.leaveField)
         // Bücher aus älteren Versionen können krumme Größen haben, die bleiben wählbar.

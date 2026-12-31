@@ -200,10 +200,12 @@ struct OwnLayouts: View {
         if let cover, let shape { return cover.layout(layouts.freeName, shape) }
         return sheet.map { PageLayout(name: layouts.freeName, frames: design.frames($0), format: design.format) }
     }
+    /// Mit den Fotos dieser Seite, so wie sie danach aussieht.
     @ViewBuilder private func icon(_ own: PageLayout) -> some View {
-        if let shape { CoverIcon(style: .front, shape: shape, own: own) }
-        else { TemplateIcon(template: BookTemplate(own: own), frames: own.frames(design.format, aspects: []), format: design.format, width: 70) }
+        if let shape, let cover { SmallCover(design: design, cover: with(own, cover), shape: shape, width: 108, sample: true) }
+        else if let sheet { SmallPage(design: design, sheet: BookDesign.trial(sheet, BookTemplate(own: own)), width: 108) }
     }
+    private func with(_ own: PageLayout, _ cover: BookCover) -> BookCover { var next = cover; next.use(own); return next }
     @State private var editing: PageLayout?
     @State private var doomed: PageLayout?
     @State private var message: String?
@@ -211,7 +213,7 @@ struct OwnLayouts: View {
         VStack(alignment: .leading, spacing: 8) {
             PanelPart("Eigene Layouts")
             if !layouts.list.isEmpty {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(shape == nil ? 74 : 114), spacing: shape == nil ? 8 : 10), count: shape == nil ? 3 : 2), alignment: .leading, spacing: shape == nil ? 8 : 10) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(114), spacing: 10), count: 2), alignment: .leading, spacing: 10) {
                     ForEach(layouts.list) { own in
                         let on = used == own
                         Button { apply(own) } label: {

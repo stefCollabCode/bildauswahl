@@ -10,10 +10,12 @@ import SwiftUI
     @Published private(set) var sizes = [String: CGSize]()
     @Published private(set) var id: UUID?
     var picks: [String] { book.album }
-    @Published var page: UUID? { didSet { if page != oldValue { if text != nil { text = nil }; if framing { framing = false } } } }
-    @Published var slot: Int? { didSet { if slot != nil, text != nil { text = nil }; if slot != oldValue, framing { framing = false } } }
+    @Published var page: UUID? { didSet { if page != oldValue { if titling { titling = false }; if text != nil { text = nil }; if framing { framing = false } } } }
+    @Published var slot: Int? { didSet { if titling { titling = false }; if slot != nil, text != nil { text = nil }; if slot != oldValue, framing { framing = false } } }
     /// Ziehen verschiebt gerade den Ausschnitt des markierten Fotos, statt es mit einem anderen zu tauschen.
     @Published var framing = false
+    /// Rechts stehen Titel und Schrift des Covers statt seines Layouts.
+    @Published var titling = false
     /// Der markierte Text auf der Seite.
     @Published var text: UUID? { didSet { if text != oldValue, typing { typing = false } } }
     /// Im markierten Text wird gerade auf der Seite geschrieben.
@@ -549,7 +551,7 @@ import SwiftUI
     func open(_ field: Field, page: UUID, slot: Int? = nil, caret: Int? = nil) {
         guard placing == nil else { return }
         self.page = page; self.slot = slot; text = nil; lastChange = nil
-        self.caret = caret; self.field = field; details += 1
+        self.caret = caret; self.field = field; titling = field == .title || field == .subtitle; details += 1
     }
     /// Das Schreiben in diesem Feld ist beendet.
     func left(_ field: Field) { if self.field == field { self.field = nil } }
@@ -742,12 +744,13 @@ struct CroppedPhoto: View {
     @State private var bitmap: CGImage?
     @State private var failed = false
     @Environment(\.bookCoarse) private var coarse
+    @Environment(\.bookSmall) private var small
     /// Ob das Bild die Form der Fläche hat, auf die es gezeichnet wird. Kleine Vorschauen weichen durch das Runden etwas ab.
     static func fits(_ image: CGSize, _ area: CGSize) -> Bool { abs(image.width/image.height/(area.width/area.height) - 1) < 0.01 }
     var body: some View {
         let full = CGSize(width: size.width/crop.width, height: size.height/crop.height), long = max(full.width, full.height)/coarse
         // Vergrößert braucht es mehr Bildpunkte, sonst wird das Foto unscharf.
-        let pixels = long > 1300 ? 3600 : long > 420 ? 1600 : 800
+        let pixels = small ? 400 : long > 1300 ? 3600 : long > 420 ? 1600 : 800
         ZStack(alignment: .topLeading) {
             Color.gray.opacity(0.25)
             if let bitmap {
@@ -809,6 +812,7 @@ struct BookPageView: View {
     let sheet: BookSheet, width: Double
     var frames: SlotFrames?
     @Environment(\.bookPlain) private var plain
+    @Environment(\.bookSmall) private var small
     @ObservedObject private var places = PlaceNames.shared
     var body: some View {
         let format = design.format, scale = width/format.trim.width, (slots, named) = design.placed(sheet)
@@ -827,7 +831,7 @@ struct BookPageView: View {
                         Color.clear.onAppear { frames.rects[spot] = frame }.onDisappear { frames.rects[spot] = nil }.onChange(of: frame) { _, now in frames.rects[spot] = now }
                     } } }
                     .offset(x: slot.minX*scale, y: slot.minY*scale)
-                if i < sheet.photos.count, let photo = sheet.photos[i], labelled || lefts[i] != nil {
+                if i < sheet.photos.count, let photo = sheet.photos[i], !small, labelled || lefts[i] != nil {
                     BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.inside(i, slots, format), format: format, scale: scale, lettering: design.book.lettering ?? BookLettering(), dark: BookPaper.dark(design.book.paper(sheet)), text: named[i], note: lefts[i], ask: labelled)
                     if !plain, design.swapping == nil {
                         let at = (design.book.lettering ?? BookLettering()).areas(named[i], slot, inside: sheet.inside(i, slots, format), format, note: lefts[i])
@@ -850,7 +854,7 @@ struct BookPageView: View {
         .offset(x: -format.bleed*scale, y: -format.bleed*scale)
         .frame(width: width, height: format.trim.height*scale, alignment: .topLeading).clipped()
         .environment(\.colorScheme, .light)
-        .task(id: design.datesKey(sheet)) { await design.wantDates(sheet) }
+        .task(id: design.datesKey(sheet)) { if !small { await design.wantDates(sheet) } }
     }
     @ViewBuilder private func field(_ spot: BookDesign.Spot, _ slot: CGRect, _ scale: Double, _ format: BookFormat) -> some View {
         let photo = spot.slot < sheet.photos.count ? sheet.photos[spot.slot] : nil
@@ -867,8 +871,8 @@ struct BookPageView: View {
                 // Auf einer reinen Textseite tritt das leere Feld zurück, nimmt aber weiter ein Foto auf.
                 Rectangle().fill(Color.gray.opacity(sheet.solo ? 0 : 0.12)).overlay { Rectangle().strokeBorder(.gray.opacity(sheet.solo ? 0.25 : 0.6), style: StrokeStyle(lineWidth: 1, dash: [5])) }
                 if !sheet.solo { Image(systemName: "plus").foregroundStyle(.gray) }
-            }
-            if chosen && !design.framing || design.swapping == spot { Rectangle().inset(by: format.bleed*scale*(sheet.layout.style == .bleed || sheet.own != nil && !format.trim.contains(slot) ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3) }
+            } else if small, !sheet.solo { Rectangle().fill(Color.gray.opacity(0.35)) }
+            if !plain, chosen && !design.framing || design.swapping == spot { Rectangle().inset(by: format.bleed*scale*(sheet.layout.style == .bleed || sheet.own != nil && !format.trim.contains(slot) ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3) }
         }.contentShape(Rectangle()).onTapGesture { design.select(spot) }.simultaneousGesture(TapGesture(count: 2).onEnded { if !plain { design.frame(spot) } })
             .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(photo.map { "Foto " + design.url($0.file).lastPathComponent } ?? "Leeres Feld")
             .contextMenu {
@@ -926,13 +930,17 @@ struct BookDesignView: View {
     private var moving: BookMove? { mover.moving }
     /// Das Foto am Anfang, solange sein Ausschnitt gezogen wird.
     @State private var pulled: BookPhoto?
+    /// Höhe der ganzen Ansicht.
+    @State private var tall = 800.0
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 if design.loading { ProgressView("Fotobuch wird geöffnet …").frame(maxWidth: .infinity, maxHeight: .infinity) }
                 else if design.book.pages.isEmpty { empty.frame(maxWidth: .infinity, maxHeight: .infinity) } else { pages }
+                // In sehr niedrigen Fenstern zählt der Platz für die Seite.
+                if !design.loading, !design.book.pages.isEmpty, tall > 460 { Divider(); BookStrip(design: design, place: zoom.place) { zoom.reveal($0) } }
                 if !design.loading { Divider(); status }
-            }
+            }.onGeometryChange(for: Double.self) { $0.size.height } action: { tall = $0 }
             Divider()
             BookSide(design: design) { name in AnyGesture(drag(name) { design.bring(name, to: $0) }) }.frame(width: 270)
         }
@@ -1165,68 +1173,68 @@ struct BookPlaceButton: View {
     }
 }
 
-/// Kleine Zeichnung einer Vorlage.
-struct TemplateIcon: View {
-    let template: BookTemplate, frames: [CGRect], format: BookFormat, width: Double
-    var body: some View {
-        let k = width/format.trim.width
-        Canvas { c, size in
-            c.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
-            for f in frames {
-                // Etwas kleiner zeichnen, damit schmale Trennlinien auch im Kleinen sichtbar bleiben.
-                let box = CGRect(x: (f.minX - format.bleed)*k, y: (f.minY - format.bleed)*k, width: f.width*k, height: f.height*k).insetBy(dx: 0.5, dy: 0.5)
-                c.fill(Path(box), with: .color(Color(white: template.own?.whole ?? (template.style == .whole) ? 0.68 : 0.55)))
-            }
-        }.frame(width: width, height: format.trim.height*k, alignment: .topLeading).clipped()
-    }
-}
-
+/// Zeigt nur, was zum Angeklickten passt: bei einem Foto seine Befehle, beim Titel die Schrift, sonst Layout und Farbe der Seite.
 struct BookPanel: View {
     @ObservedObject var design: BookDesign
     @ObservedObject private var places = PlaceNames.shared
+    /// Layouts mit einer anderen Anzahl von Fotos sind zuerst eingeklappt.
+    @AppStorage("bookMoreLayouts") private var more = false
     static let below = "unter dem Foto"
     var body: some View {
         ScrollViewReader { reader in ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if design.page == BookCover.id, let cover = design.book.cover, let shape = design.shape {
-                    if let slot = design.slot, let photo = cover.shown(slot) { details(photo); Divider() }
-                    CoverPanel(design: design, cover: cover, shape: shape)
+                    if let slot = design.slot, let photo = cover.shown(slot) { back("Layout des Covers"); details(photo) }
+                    else { CoverPanel(design: design, cover: cover, shape: shape) }
                 } else if let sheet = design.current, let i = design.book.pages.firstIndex(where: { $0.id == sheet.id }) {
-                    if let photo = design.photo { details(photo); Divider() }
-                    HStack {
-                        PanelHead("Seite \(i + 1)"); Spacer()
-                        Button { design.deletePage() } label: { Image(systemName: "trash") }.help("Seite entfernen. Ihre Fotos bleiben im Fotobuch.").accessibilityLabel("Seite entfernen")
-                    }
-                    if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else {
-                    PaperRow(design: design, sheet: sheet)
-                    Divider()
-                    PanelHead("Inhalt")
-                    ContentChoice(design: design, sheet: sheet)
-                    if let list = sheet.list { Divider(); StageListPanel(design: design, page: sheet.id, list: list, tours: design.tours) }
-                    if sheet.list == nil {
-                    Divider()
-                    PanelHead("Layout")
-                    if design.cuts(sheet) { whole(sheet) }
-                    OwnLayouts(design: design, sheet: sheet)
-                    ForEach(0...7, id: \.self) { n in
-                        PanelPart(n == 0 ? "Ohne Foto" : n == 1 ? "1 Foto" : "\(n) Fotos")
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
-                            ForEach(design.options(sheet, n), id: \.template.id) { t, frames, chosen in
-                                let on = chosen && sheet.list == nil
-                                Button { design.apply(t) } label: {
-                                    TemplateIcon(template: t, frames: frames, format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
-                                }.buttonStyle(.plain).help(t.name).accessibilityLabel(t.name).accessibilityAddTraits(on ? .isSelected : [])
-                            }
-                        }
-                    }
-                    Text("Hellgrau: Die Fotos bleiben ganz. Dunkelgrau: Sie füllen das Feld und werden dafür angeschnitten.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) } }
-                } else { Text(design.book.pages.isEmpty ? "Sobald Fotos im Buch sind, wählst du hier, wie jede Seite aussieht." : "Klicke auf eine Seite, um ihr Layout zu ändern, oder doppelt auf ein Foto, um seine Eigenschaften zu sehen.").foregroundStyle(.secondary) }
+                    if let photo = design.photo { back("Layout der Seite \(i + 1)"); details(photo) } else { page(sheet, i + 1) }
+                } else { Text(design.book.pages.isEmpty ? "Sobald Fotos im Buch sind, wählst du hier, wie jede Seite aussieht." : "Klicke auf ein Foto, um es anzupassen, oder auf den Rand einer Seite, um ihr Layout zu ändern.").foregroundStyle(.secondary) }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
         // Wer auf den Text unter einem Foto klickt, sieht gleich die Einstellungen dazu.
         .onAppear { if design.field == .note || design.field == .place { DispatchQueue.main.async { reader.scrollTo(Self.below, anchor: .top) } } }
-        // Ein Doppelklick beginnt wieder oben, dort stehen die Eigenschaften.
-        }.id(design.details)
+        // Ein Doppelklick beginnt wieder oben, dort stehen die Eigenschaften. Ebenso der Wechsel zwischen Foto, Titel und Seite.
+        }.id("\(design.details)|\(design.photo != nil)|\(design.titling)")
+    }
+    private func back(_ title: String) -> some View { PanelBack(title: title) { design.leaveField(); design.swapping = nil; design.slot = nil } }
+    @ViewBuilder private func page(_ sheet: BookSheet, _ number: Int) -> some View {
+        HStack {
+            PanelHead("Seite \(number)"); Spacer()
+            Button { design.deletePage() } label: { Image(systemName: "trash") }.help("Seite entfernen. Ihre Fotos bleiben im Fotobuch.").accessibilityLabel("Seite entfernen")
+        }
+        if sheet.map != nil { MapPanel(design: design, sheet: sheet) }
+        else {
+            if sheet.list == nil { layouts(sheet); Divider() }
+            PanelHead("Inhalt")
+            ContentChoice(design: design, sheet: sheet)
+            if let list = sheet.list { Divider(); StageListPanel(design: design, page: sheet.id, list: list, tours: design.tours) }
+            Divider()
+            PaperRow(design: design, sheet: sheet)
+        }
+    }
+    @ViewBuilder private func layouts(_ sheet: BookSheet) -> some View {
+        let count = sheet.photos.count
+        PanelHead("Layout")
+        if design.cuts(sheet) { whole(sheet) }
+        group(sheet, count)
+        OwnLayouts(design: design, sheet: sheet)
+        DisclosureGroup(isExpanded: $more) {
+            VStack(alignment: .leading, spacing: 10) { ForEach((0...7).filter { $0 != count }, id: \.self) { group(sheet, $0) } }.padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
+        } label: { Text("Mehr oder weniger Fotos").contentShape(Rectangle()).onTapGesture { more.toggle() } }
+    }
+    /// Jedes Bildchen zeigt diese Seite mit ihren Fotos, so wie sie mit dem Layout aussieht.
+    @ViewBuilder private func group(_ sheet: BookSheet, _ n: Int) -> some View {
+        let options = design.options(sheet, n)
+        if !options.isEmpty {
+            PanelPart(n == 0 ? "Ohne Foto" : n == 1 ? "1 Foto" : "\(n) Fotos")
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(114), spacing: 10), count: 2), alignment: .leading, spacing: 10) {
+                ForEach(options, id: \.template.id) { t, _, on in
+                    Button { design.apply(t) } label: {
+                        SmallPage(design: design, sheet: BookDesign.trial(sheet, t), width: 108).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).help(t.name).accessibilityLabel(t.name).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
     }
     @ViewBuilder private func whole(_ sheet: BookSheet) -> some View {
         let cut = design.book.pages.filter(design.cuts)

@@ -25,6 +25,13 @@ struct PanelHead: View {
     init(_ title: String) { self.title = title }
     var body: some View { Text(title).font(.headline).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader) }
 }
+/// Führt von einem einzelnen Foto oder Titel zurück zu den Einstellungen der ganzen Seite. Steht immer ganz oben.
+struct PanelBack: View {
+    let title: String, act: () -> Void
+    var body: some View {
+        Button(action: act) { HStack(spacing: 6) { Image(systemName: "chevron.left").font(.body.weight(.semibold)); Text(title).lineLimit(1); Spacer(minLength: 0) }.contentShape(Rectangle()) }.controlSize(.large)
+    }
+}
 /// Zwischentitel in einem Bereich.
 struct PanelPart: View {
     let title: String

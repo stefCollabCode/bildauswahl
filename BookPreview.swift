@@ -9,6 +9,11 @@ extension EnvironmentValues {
     /// Seiten, die gerade nicht aufgeschlagen sind, laden Fotos nur so genau wie ohne Vergrößerung. Das spart Speicher.
     var bookCoarse: Double { get { self[BookCoarseKey.self] } set { self[BookCoarseKey.self] = newValue } }
 }
+private struct BookSmallKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Kleine Seitenbilder in der Leiste und bei den Layouts: leere Felder grau, ohne Bildunterschriften, Fotos nur so genau wie nötig.
+    var bookSmall: Bool { get { self[BookSmallKey.self] } set { self[BookSmallKey.self] = newValue } }
+}
 private struct BookCoarseKey: EnvironmentKey { static let defaultValue = 1.0 }
 
 /// Vergrößerter Ausschnitt der Vorschau. `x` und `y` verschieben ihn, gemessen in Breiten und Höhen der Ansicht. So passt er auch nach einer Größenänderung des Fensters.

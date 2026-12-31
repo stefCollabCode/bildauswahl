@@ -21,7 +21,7 @@ struct BookTips: View {
     static let seenKey = "bookTipsSeen"
     static let tips = [("arrow.left.arrow.right", "Fotos tauschen", "Zieh ein Foto auf ein anderes."),
                        ("crop", "Ausschnitt wählen", "Klicke doppelt auf ein Foto. Dann zoomst und verschiebst du es in seinem Feld."),
-                       ("rectangle.split.2x1", "Seite anders aufteilen", "Klicke auf eine Seite und wähle rechts ein Layout."),
+                       ("rectangle.split.2x1", "Seite anders aufteilen", "Klicke auf den Rand einer Seite. Rechts siehst du deine Fotos in jedem Layout."),
                        ("textformat", "Texte schreiben", "Auf dem Cover klickst du den Titel an. Weitere Texte fügst du rechts unter „Text“ hinzu."),
                        ("book", "Durchblättern", "Das Buch-Symbol oben oder die Leertaste zeigt dein Buch, wie es gedruckt aussieht.")]
     let close: () -> Void

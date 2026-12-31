@@ -232,7 +232,7 @@ struct ContentChoice: View {
                 Button { design.dropList() } label: {
                     OwnContentIcon(format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
                 }.buttonStyle(.plain).help("Eigene Fotos und Texte auf diese Seite setzen").accessibilityLabel("Eigene Fotos und Texte").accessibilityAddTraits(on ? .isSelected : [])
-                Text("Deine Fotos und Texte. Wie sie angeordnet sind, wählst du " + (on ? "unten beim Layout." : "danach beim Layout.")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("Deine Fotos und Texte. Wie sie angeordnet sind, wählst du " + (on ? "oben beim Layout." : "danach beim Layout.")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         StageListChoice(design: design, sheet: sheet, tours: design.tours)

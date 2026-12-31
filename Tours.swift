@@ -22,20 +22,22 @@ struct StageMapImage: View {
     @State private var shown: MapStyle?
     @Environment(\.bookPlain) private var plain
     @Environment(\.bookCoarse) private var coarse
+    @Environment(\.bookSmall) private var small
     var body: some View {
         // Stufen, damit nicht jede kleine Größenänderung neu gezeichnet wird.
         let steps = [700, 1300, 2000, 2800] + (plain ? [4200] : []), pixels = steps.first { Double($0) >= width/coarse*1.8 } ?? steps.last!
         ZStack {
             Color(red: 0.97, green: 0.96, blue: 0.93)
             if let bitmap { Image(decorative: bitmap, scale: 1).resizable().interpolation(.high) }
-            if let problem, bitmap == nil {
+            if small, bitmap == nil { Image(systemName: "map").foregroundStyle(.secondary) }
+            else if let problem, bitmap == nil {
                 VStack(spacing: 8) {
                     Label(problem, systemImage: "wifi.exclamationmark").font(.callout).multilineTextAlignment(.center)
                     Button("Noch einmal versuchen") { self.problem = nil; round += 1 }
                 }.padding(20)
             } else if bitmap == nil { ProgressView() }
             // Der neue Stil lädt noch, bis dahin steht die alte Karte da.
-            else if shown != map.style {
+            else if shown != map.style, !small {
                 if let problem { Label(problem, systemImage: "wifi.exclamationmark").font(.callout).padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)).padding(20) }
                 else { ProgressView().padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8)) }
             }
