@@ -420,10 +420,7 @@ struct CoverPanel: View {
     }
     /// Das Aussehen des Covers. Titel und Schrift haben ihre eigene Seite.
     @ViewBuilder private var whole: some View {
-        HStack {
-            PanelHead("Cover"); Spacer()
-            Button { design.removeCover() } label: { Image(systemName: "trash") }.help("Cover entfernen. Seine Fotos stehen danach unter „Nicht platziert“.").accessibilityLabel("Cover entfernen")
-        }
+        PanelHead("Cover")
         Button { design.slot = nil; design.titling = true } label: { Label("Titel und Schrift …", systemImage: "textformat").frame(maxWidth: .infinity) }.controlSize(.large).help("Oder klicke im Buch auf den Titel")
         Divider()
         PanelHead("Layout")

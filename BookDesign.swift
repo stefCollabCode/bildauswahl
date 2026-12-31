@@ -1147,8 +1147,12 @@ struct BookDesignView: View {
             BookPlaceButton(design: design, place: zoom.place)
             // Wird es eng, fällt das Format weg.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 16) { Text(design.format.name).foregroundStyle(.secondary).lineLimit(1).fixedSize(); if !none { PageMoveButtons(design: design) } }
-                if !none { PageMoveButtons(design: design); PageMoveButtons(design: design, named: false) }
+                HStack(spacing: 16) { Text(design.format.name).foregroundStyle(.secondary).lineLimit(1).fixedSize(); if !none { PageMoveButtons(design: design); PageDeleteButton(design: design, place: zoom.place) } }
+                if !none {
+                    HStack(spacing: 16) { PageMoveButtons(design: design); PageDeleteButton(design: design, place: zoom.place) }
+                    HStack(spacing: 16) { PageMoveButtons(design: design, named: false); PageDeleteButton(design: design, place: zoom.place) }
+                    HStack(spacing: 10) { PageMoveButtons(design: design, named: false); PageDeleteButton(design: design, place: zoom.place, named: false) }
+                }
             }
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }.font(.callout).padding(.horizontal, 14).padding(.vertical, 7).background(.bar)
@@ -1198,10 +1202,7 @@ struct BookPanel: View {
     }
     private func back(_ title: String) -> some View { PanelBack(title: title) { design.leaveField(); design.swapping = nil; design.slot = nil } }
     @ViewBuilder private func page(_ sheet: BookSheet, _ number: Int) -> some View {
-        HStack {
-            PanelHead("Seite \(number)"); Spacer()
-            Button { design.deletePage() } label: { Image(systemName: "trash") }.help("Seite entfernen. Ihre Fotos bleiben im Fotobuch.").accessibilityLabel("Seite entfernen")
-        }
+        PanelHead("Seite \(number)")
         if sheet.map != nil { MapPanel(design: design, sheet: sheet) }
         else {
             if sheet.list == nil { layouts(sheet); Divider() }

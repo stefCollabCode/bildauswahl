@@ -137,3 +137,21 @@ struct PageMoveButtons: View {
             .disabled(!can).help(design.current == nil ? "Klicke zuerst auf eine Seite" : name).accessibilityLabel(name)
     }
 }
+
+/// Löscht die gewählte Seite oder das Cover. Liegt bei allem, was ganze Seiten betrifft, mit Abstand zu den Pfeilen.
+struct PageDeleteButton: View {
+    @ObservedObject var design: BookDesign
+    @ObservedObject var place: BookPlace
+    /// Nur was markiert und auch zu sehen ist. Nach dem Scrollen verschwände sonst unbemerkt eine andere Seite.
+    static func target(_ design: BookDesign, _ place: BookPlace) -> UUID? { design.page.flatMap { place.seen.contains($0) && design.book.has($0) ? $0 : nil } }
+    var named = true
+    var body: some View {
+        let cover = design.page == BookCover.id, i = design.book.pages.firstIndex { $0.id == design.page }, can = Self.target(design, place) != nil
+        let name = cover ? "Cover löschen" : "Seite löschen"
+        Button { if cover { design.removeCover() } else { design.deletePage() } } label: {
+            if named { Label(name, systemImage: "trash").font(.body.weight(.medium)) } else { Image(systemName: "trash").font(.body.weight(.medium)) }
+        }
+        .controlSize(.large).fixedSize().disabled(!can).accessibilityLabel(name)
+        .help(!can ? "Klicke zuerst auf eine Seite" : cover ? "Cover löschen. Seine Fotos stehen danach unter „Nicht platziert“." : "Seite \((i ?? 0) + 1) löschen. Ihre Fotos bleiben im Fotobuch.")
+    }
+}
