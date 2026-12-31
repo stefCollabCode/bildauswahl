@@ -356,7 +356,7 @@ import SwiftUI
         let filled = book.pages.filter { !$0.photos.compactMap { $0 }.isEmpty }, many = filled.filter { $0.photos.compactMap { $0 }.count > 1 }, few = filled.filter { $0.photos.compactMap { $0 }.count == 1 }
         let candidates = unplaced + (many + few).flatMap { $0.photos.compactMap { $0?.file } }
         let first = candidates.first { name in (aspect(name) ?? 0) > 1.1 && !coarse(BookPhoto(file: name), shape.front) }
-        let chosen = first ?? candidates.first, home = chosen.flatMap { homes[$0] }
+        let chosen = first ?? candidates.first, home = chosen.flatMap { homes[$0]?.first }
         cover.photos[0] = chosen.map { BookPhoto(file: $0) }
         change { b in if let spot = home?.spot { b.takeOut(spot.page, spot.slot) }; b.cover = cover }
         page = BookCover.id; slot = nil
@@ -366,11 +366,7 @@ import SwiftUI
     func setCover(_ same: String? = nil, _ body: (inout BookCover) -> Void) {
         change(same.map { "cover-" + $0 }) { b in
             guard var cover = b.cover else { return }
-            let before = b.front, inside = b.used
-            body(&cover)
-            // Ein anderer Aufbau kann ein verborgenes Foto wieder zeigen. Steht es inzwischen innen, bleibt es dort.
-            for s in cover.photos.indices { if let file = cover.shown(s)?.file, !before.contains(file), inside.contains(file) { cover.photos[s] = nil } }
-            b.cover = cover
+            body(&cover); b.cover = cover
         }
     }
     private func readable(_ names: [String]) -> [(String, Double)] { names.compactMap { n in aspect(n).map { (n, $0) } } }
@@ -384,8 +380,8 @@ import SwiftUI
             sort { [self] in await learnDates(picks); return { [self] in distribute(count, step) } }
             return
         }
-        // Was auf dem Cover steht, kommt innen nicht noch einmal vor.
-        let front = book.front, files = readable(picks.filter { !front.contains($0) })
+        // Was auf dem Cover steht, kommt innen nur vor, wenn es dort schon war.
+        let front = book.front.subtracting(book.used), files = readable(picks.filter { !front.contains($0) })
         let pages = BookLayout.chapters(files, old: book.pages, legs, dates: taken, format: format, count: count, fronts: fronts)
             ?? BookLayout.keepMaps(book.pages, in: BookLayout.suggest(files, format: format, count: count.map { max(1, $0 - book.kept) }))
         change(step) { $0.pages = BookLayout.keepTexts($0.pages, in: pages); $0.wanted = count }
@@ -426,7 +422,7 @@ import SwiftUI
     func setCaptions(_ on: Bool) { change { $0.captions = on; $0.own = nil } }
     /// Fotos derselben Seite, die sich einen Ortsnamen teilen, sonst nur dieses.
     private func sharing(_ file: String, shown: Bool = true) -> [String] {
-        guard let sheet = book.pages.first(where: { $0.photos.contains { $0?.file == file } }) else { return [file] }
+        guard let sheet = home(file) else { return [file] }
         let files = sheet.photos.compactMap { $0?.file }, places = files.map { PlaceNames.shared.places[url($0)] }
         guard files.count > 1, !book.repeats(sheet), !shown || files.allSatisfy(book.labels), let first = places[0], places.allSatisfy({ $0 == first }) else { return [file] }
         return files
@@ -436,7 +432,7 @@ import SwiftUI
     func oneCaption(_ file: String) -> Bool { let all = sharing(file, shown: false); return all.count > 1 && all.filter(showsCaption).count == 1 }
     /// Ob der Ortsname bei diesem Foto wirklich steht. Teilt sich die Seite einen, gilt das nur für das eine Foto, das ihn trägt.
     func showsCaption(_ file: String) -> Bool {
-        guard sharesCaption(file), let sheet = book.pages.first(where: { $0.photos.contains { $0?.file == file } }) else { return book.labels(file) }
+        guard sharesCaption(file), let sheet = home(file) else { return book.labels(file) }
         return placed(sheet).named.keys.contains { sheet.photos[$0]?.file == file }
     }
     /// Ein gemeinsamer Ortsname verschwindet für die ganze Seite, sonst rückte er nur zum nächsten Foto.
@@ -465,7 +461,7 @@ import SwiftUI
     }
     /// Ob die Bildunterschrift neben dem Ortsnamen nicht ganz in die Zeile passt.
     func cutsNote(_ file: String) -> Bool {
-        guard let note = book.note(file), let sheet = book.pages.first(where: { $0.photos.contains { $0?.file == file } }), let i = sheet.photos.firstIndex(where: { $0?.file == file }) else { return false }
+        guard let note = book.note(file), let sheet = home(file), let i = sheet.photos.firstIndex(where: { $0?.file == file }) else { return false }
         let (frames, named) = placed(sheet); guard frames.indices.contains(i) else { return false }
         return !(book.lettering ?? BookLettering()).fits(note, beside: named[i], frames[i], inside: sheet.inside(i, frames, format), format)
     }
@@ -488,7 +484,7 @@ import SwiftUI
         guard let page else { return }
         edit(page) { sheet in
             sheet = Self.trial(sheet, template)
-            for i in sheet.photos.indices { if let file = sheet.photos[i]?.file, let new = crops[file] { sheet.photos[i] = new } }
+            for (i, key) in BookPhoto.keys(sheet.photos).enumerated() { if let key, let new = crops[key] { sheet.photos[i] = new } }
         }
     }
     /// Die Seite, wie sie mit dieser Vorlage wäre. Auch die Bildchen zur Auswahl entstehen daraus und stimmen deshalb immer.
@@ -564,7 +560,7 @@ import SwiftUI
                 // Der Ausschnitt gilt nur für das alte Feld, im neuen beginnt er wieder in der Mitte.
                 book[front.page, front.slot] = up.map { BookPhoto(file: $0.file) }
                 book[inner.page, inner.slot] = nil
-                if let down, !book.used.contains(down.file), down.file != up?.file { book[inner.page, inner.slot] = BookPhoto(file: down.file) }
+                if let down { book[inner.page, inner.slot] = BookPhoto(file: down.file) }
                 else if up != nil { book.takeOut(inner.page, inner.slot) }
                 each(&book) { $0.settle(look($0)) }
             }
@@ -717,6 +713,8 @@ import SwiftUI
     func movePage(_ step: Int) {
         guard let i = book.pages.firstIndex(where: { $0.id == page }), book.pages.indices.contains(i + step) else { return }
         change { $0.pages.swapAt(i, i + step) }
+        // In einem großen Buch kann die Seite dabei aus dem Fenster rutschen.
+        if let page { DispatchQueue.main.async { [weak self] in self?.zoom?.reveal(page) } }
     }
     func step(_ n: Int) {
         guard !book.pages.isEmpty else { return }
@@ -865,7 +863,7 @@ struct BookPageView: View {
             .contextMenu {
                 if let photo {
                     Button("Tauschen") { design.swapping = nil; design.select(spot); design.swapping = spot }
-                    if design.book.cover?.hasFront == true { Button("Als Titelfoto auf das Cover") { design.swap(spot, .init(page: BookCover.id, slot: 0)) } }
+                    if let slot = design.book.cover?.titleSlot { Button("Als Titelfoto auf das Cover") { design.place(photo.file, .init(page: BookCover.id, slot: slot)) }.help("Das Foto bleibt auch auf dieser Seite") }
                     Button("Ausschnitt ändern") { design.inspect(spot); design.framing = true }
                     Button("Eigenschaften zeigen") { design.inspect(spot) }
                     Toggle("Ortsbeschriftung zeigen", isOn: Binding(get: { design.showsCaption(photo.file) }, set: { design.setCaption(photo.file, $0) }))
@@ -890,7 +888,7 @@ final class SlotFrames {
     func onText(_ p: CGPoint) -> Bool { texts.values.contains { $0.insetBy(dx: -9, dy: 0).contains(p) } }
     /// Sichtbarer Bereich der Seiten. Felder, die unter der Leiste liegen, zählen nicht als Ziel.
     var visible = CGRect.infinite
-    func spot(at p: CGPoint) -> BookDesign.Spot? { visible.contains(p) ? rects.first { $0.value.contains(p) }?.key : nil }
+    func spot(at p: CGPoint) -> BookDesign.Spot? { visible.contains(p) ? rects.filter { $0.value.contains(p) }.keys.max { $0.slot < $1.slot } : nil }
 }
 
 struct BookDesignView: View {
@@ -907,6 +905,8 @@ struct BookDesignView: View {
     @State private var target: BookDesign.Spot?
     @AppStorage("bookTab") private var tab = BookSide.Tab.layout
     @GestureState private var dragging = false
+    @StateObject var mover = BookMover()
+    private var moving: BookMove? { mover.moving }
     /// Das Foto am Anfang, solange sein Ausschnitt gezogen wird.
     @State private var pulled: BookPhoto?
     var body: some View {
@@ -926,8 +926,18 @@ struct BookDesignView: View {
                 Rectangle().strokeBorder(Color.accentColor, lineWidth: 4).background(Color.accentColor.opacity(0.2)).frame(width: box.width, height: box.height).offset(x: box.minX, y: box.minY).allowsHitTesting(false)
             }
         }
+        .overlay { if let moving {
+            HStack(spacing: 1) { ForEach(design.book.pages.filter { moving.ids.contains($0.id) }) { BookPageView(design: design, sheet: $0, width: 120) } }
+                .environment(\.bookPlain, true).fixedSize().shadow(radius: 7).position(moving.point).allowsHitTesting(false)
+        } }
+        .overlay(alignment: .topLeading) {
+            // Zeigt beim Verschieben, wohin die Seite kommt.
+            if let line = moving?.goal?.line.offsetBy(dx: slots.visible.minX - zoom.offset.x, dy: slots.visible.minY - zoom.offset.y).intersection(slots.visible), !line.isNull {
+                Capsule().fill(Color.accentColor).frame(width: line.width, height: line.height).offset(x: line.minX, y: line.minY).allowsHitTesting(false)
+            }
+        }
         .overlay { if let dragged { CroppedPhoto(url: design.url(dragged), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: thumb(dragged, 100)).shadow(radius: 6).position(point).allowsHitTesting(false) } }
-        .frame(maxWidth: .infinity, maxHeight: .infinity).onChange(of: dragging) { _, on in if !on { dragged = nil; target = nil; pulled = nil } }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).onChange(of: dragging) { _, on in if !on { dragged = nil; target = nil; pulled = nil; mover.cancel() } }
         // Ein Klick auf einen Text zeigt seine Einstellungen. Danach geht es mit dem Layout der Seite weiter.
         .onChange(of: design.text) { _, now in if now != nil { tab = .text } else if tab == .text, design.placing == nil { tab = .layout } }
         .onChange(of: design.details) { _, _ in tab = .layout }
@@ -955,12 +965,13 @@ struct BookDesignView: View {
             ScrollView([.vertical, .horizontal]) {
                 ZStack(alignment: .topLeading) {
                     BookZoomPad(zoom: zoom)
-                    ForEach(zoom.range(grid), id: \.self) { n in
+                    ForEach(drawn(grid, extra), id: \.self) { n in
                         let at = grid.origin(n)
                         Group {
                             if n < extra, let shape = design.shape { cover(shape) }
                             else if spreads.indices.contains(n - extra) {
                                 HStack(alignment: .top, spacing: 1) { ForEach(0..<2, id: \.self) { side in sheet(spreads[n - extra][side], number: (n - extra)*2 + side) } }
+                                    .overlay(alignment: .bottom) { if let left = spreads[n - extra][0], let right = spreads[n - extra][1] { grip([left.id, right.id], (n - extra)*2 - 1).frame(height: BookGrid.label - 5) } }
                             }
                         }.offset(x: at.x, y: at.y)
                     }
@@ -1042,6 +1053,23 @@ struct BookDesignView: View {
         let k = r.width/trim.width, slot = CGRect(x: r.minX + (f.minX - trim.minX)*k, y: r.minY + (f.minY - trim.minY)*k, width: f.width*k, height: f.height*k), seen = slot.intersection(r)
         return seen.isNull || slot.height <= 0 ? nil : (photo, slot, seen)
     }
+    /// Gezeichnet wird, was zu sehen ist. Seiten, die gerade verschoben werden, bleiben dabei, sonst bräche das Ziehen beim Rollen ab.
+    private func drawn(_ grid: BookGrid, _ extra: Int) -> [Int] {
+        let range = zoom.range(grid), held = moving.map { ($0.from + 1)/2 + extra }
+        return Array(range) + (held.flatMap { range.contains($0) || $0 >= grid.count ? nil : [$0] } ?? [])
+    }
+    /// Der Griff unter einer Seite oder, mit zwei Seiten, in der Mitte darunter.
+    private func grip(_ ids: [UUID], _ from: Int) -> some View {
+        let double = ids.count == 2, step = double ? 2 : 1, count = design.book.pages.count
+        return PageGrip(title: double ? (width >= 240 ? "Doppelseite" : "") : "\(from + 1)", double: double, on: !double && design.page == ids[0])
+            .onTapGesture { design.page = ids[0]; design.slot = nil; design.text = nil; design.swapping = nil }
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("book")).updating($dragging) { _, state, _ in state = true }
+                .onChanged { mover.drag(ids, from: from, to: $0.location, zoom) }
+                .onEnded { _ in mover.drop(design, zoom) })
+            .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(double ? "Doppelseite \(from + 1) und \(from + 2)" : "Seite \(from + 1)")
+            .accessibilityAction(named: "Nach vorn schieben") { if from >= step { design.move(ids, before: from - step) } }
+            .accessibilityAction(named: "Nach hinten schieben") { if from + 2*step <= count { design.move(ids, before: from + 2*step) } }
+    }
     @ViewBuilder private func cover(_ shape: CoverShape) -> some View {
         let wide = width*2 + 1
         VStack(spacing: 5) {
@@ -1067,8 +1095,8 @@ struct BookDesignView: View {
                     .overlay { if design.page == page.id { Rectangle().strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5).allowsHitTesting(false) } }
                     .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
                     .simultaneousGesture(move(page.id))
-                Text("\(number)").font(.caption).monospacedDigit().foregroundStyle(.secondary).frame(height: BookGrid.label - 5)
-            }.id(page.id)
+                grip([page.id], number - 1).frame(height: BookGrid.label - 5)
+            }.opacity(moving?.ids.contains(page.id) == true ? 0.35 : 1).id(page.id)
         } else { Color.clear.frame(width: width, height: 1) }
     }
     private func spot(_ p: CGPoint, _ page: UUID) -> BookDesign.Spot? {
@@ -1088,7 +1116,10 @@ struct BookDesignView: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
             BookPlaceButton(design: design, place: zoom.place)
             // Wird es eng, fällt das Format weg.
-            ViewThatFits(in: .horizontal) { Text(design.format.name).foregroundStyle(.secondary).lineLimit(1); Color.clear.frame(width: 0, height: 1) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { Text(design.format.name).foregroundStyle(.secondary).lineLimit(1).fixedSize(); if !none { PageMoveButtons(design: design) } }
+                if !none { PageMoveButtons(design: design); PageMoveButtons(design: design, named: false) }
+            }
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }.font(.callout).padding(.horizontal, 14).padding(.vertical, 7).background(.bar)
     }
@@ -1142,8 +1173,6 @@ struct BookPanel: View {
                     if let photo = design.photo { details(photo); Divider() }
                     HStack {
                         PanelHead("Seite \(i + 1)"); Spacer()
-                        Button { design.movePage(-1) } label: { Image(systemName: "arrow.left") }.disabled(i == 0).help("Seite nach vorn").accessibilityLabel("Seite nach vorn")
-                        Button { design.movePage(1) } label: { Image(systemName: "arrow.right") }.disabled(i == design.book.pages.count - 1).help("Seite nach hinten").accessibilityLabel("Seite nach hinten")
                         Button { design.deletePage() } label: { Image(systemName: "trash") }.help("Seite entfernen. Ihre Fotos bleiben im Fotobuch.").accessibilityLabel("Seite entfernen")
                     }
                     if sheet.map != nil { MapPanel(design: design, sheet: sheet) } else {
@@ -1224,6 +1253,7 @@ struct PhotoDetails: View {
             if design.coarse(photo, frame) { Label("Zu wenig Bildpunkte für diese Größe. Nimm ein kleineres Feld oder verkleinere den Zoom.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             moves
         }
+        if let text = design.twice(file) { PanelNote(text) }
         PanelPart("Aufnahme").padding(.top, 4)
         VStack(alignment: .leading, spacing: 4) {
             Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle).help(url.path)

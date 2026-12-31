@@ -6,17 +6,26 @@ extension BookDesign {
         let spot: Spot, number: Int
         var title: String { number == 0 ? "Cover" : "Seite \(number)" }
     }
-    /// Der Platz jedes Fotos. Nummer 0 ist das Cover.
-    var homes: [String: Home] {
-        var found = [String: Home]()
-        for (i, p) in book.pages.enumerated() { for (s, photo) in p.photos.enumerated() { if let name = photo?.file, found[name] == nil { found[name] = Home(spot: Spot(page: p.id, slot: s), number: i + 1) } } }
-        for s in [0, 1] { if let name = book.cover?.shown(s)?.file, found[name] == nil { found[name] = Home(spot: Spot(page: BookCover.id, slot: s), number: 0) } }
+    /// Alle Plätze jedes Fotos, innen in der Reihenfolge der Seiten, danach das Cover mit der Nummer 0.
+    var homes: [String: [Home]] {
+        var found = [String: [Home]]()
+        for (i, p) in book.pages.enumerated() { for (s, photo) in p.photos.enumerated() { if let name = photo?.file { found[name, default: []].append(Home(spot: Spot(page: p.id, slot: s), number: i + 1)) } } }
+        for s in book.cover?.photos.indices ?? 0..<0 { if let name = book.cover?.shown(s)?.file { found[name, default: []].append(Home(spot: Spot(page: BookCover.id, slot: s), number: 0)) } }
         return found
     }
-    /// Bringt ein Foto aus der Liste in ein Feld. Liegt es schon auf einer Seite, tauschen beide den Platz, damit keines doppelt im Buch steht.
+    /// Sagt, wo ein Foto überall steht; nil, wenn es höchstens einmal vorkommt.
+    func twice(_ name: String) -> String? {
+        guard let all = homes[name], all.count > 1 else { return nil }
+        return "Dieses Foto steht \(all.count)-mal im Buch: \(Self.places(all)). Ort, Datum und Bildunterschrift gelten für alle, der Ausschnitt für jedes einzeln."
+    }
+    /// „Seite 3, Seite 12 und Cover“, jede Seite nur einmal.
+    static func places(_ homes: [Home]) -> String {
+        let names = homes.map(\.title).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        return names.count < 2 ? names.joined() : names.dropLast().joined(separator: ", ") + " und " + names.last!
+    }
+    /// Setzt ein Foto aus der Liste in ein Feld. Steht es schon woanders im Buch, bleibt es auch dort.
     func bring(_ name: String, to spot: Spot) {
         swapping = nil
-        if let home = homes[name], home.spot != spot { swap(home.spot, spot); return }
         if book[spot.page, spot.slot]?.file == name { page = spot.page; slot = spot.slot; return }
         place(name, spot)
     }
@@ -76,7 +85,7 @@ struct BookPhotos: View {
                         Button { design.askCleanup() } label: { Label("Löschen …", systemImage: "trash") }.help("Zeigt die nicht platzierten Fotos und legt sie auf Wunsch in den Papierkorb")
                     }
                 }
-                if !names.isEmpty { Text("Zieh ein Foto auf ein Feld. Hat es schon einen Platz, tauschen die beiden. So steht jedes Foto nur einmal im Buch.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                if !names.isEmpty { Text("Zieh ein Foto von hier auf ein Feld. Das geht auch mehrmals, es bleibt dann an allen Stellen. Zum Tauschen ziehst du im Buch ein Foto auf ein anderes.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }.padding(.horizontal, 14).padding(.vertical, 10)
             if names.isEmpty {
                 ContentUnavailableView(design.picks.isEmpty ? "Noch keine Fotos" : "Alle Fotos sind platziert", systemImage: design.picks.isEmpty ? "photo.on.rectangle" : "checkmark.circle",
@@ -85,7 +94,7 @@ struct BookPhotos: View {
             } else {
                 ScrollViewReader { reader in ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell.width), spacing: 10), count: 2), spacing: 10) {
-                        ForEach(names, id: \.self) { photo($0, homes[$0], $0 == file) }
+                        ForEach(names, id: \.self) { photo($0, homes[$0] ?? [], $0 == file) }
                     }.padding(.horizontal, 14).padding(.bottom, 14)
                 }
                 // Der Bereich oben nimmt Platz weg, das angeklickte Foto soll trotzdem zu sehen bleiben.
@@ -95,8 +104,20 @@ struct BookPhotos: View {
         }.onChange(of: design.marked) { _, _ in picked = nil }
     }
     /// Welches Foto oben groß steht: das angeklickte ohne Platz, sonst das markierte im Buch.
-    private func shown(_ homes: [String: BookDesign.Home]) -> String? { picked.flatMap { homes[$0] == nil && design.picks.contains($0) ? $0 : nil } ?? design.photo?.file }
-    private func photo(_ name: String, _ home: BookDesign.Home?, _ on: Bool) -> some View {
+    private func shown(_ homes: [String: [BookDesign.Home]]) -> String? { picked.flatMap { homes[$0] == nil && design.picks.contains($0) ? $0 : nil } ?? design.photo?.file }
+    /// Der Platz, den ein Klick zeigt. Bei mehreren geht jeder weitere Klick zum nächsten.
+    private func next(_ homes: [BookDesign.Home]) -> BookDesign.Home? {
+        guard let i = homes.firstIndex(where: { $0.spot == design.marked }) else { return homes.first }
+        return homes[(i + 1) % homes.count]
+    }
+    /// „S. 3, 12“ in der Ecke eines Fotos; bei mehr als zwei Plätzen „S. 3 +2“.
+    static func badge(_ homes: [BookDesign.Home]) -> String {
+        func short(_ h: BookDesign.Home) -> String { h.number == 0 ? "Cover" : "S. \(h.number)" }
+        guard let first = homes.first else { return "" }
+        if homes.count > 1, homes.allSatisfy({ $0.number == first.number }) { return short(first) + " · \(homes.count)×" }
+        return homes.count == 1 ? short(first) : homes.count > 2 ? short(first) + " +\(homes.count - 1)" : short(first) + (homes[1].number == 0 ? ", Cover" : ", \(homes[1].number)")
+    }
+    private func photo(_ name: String, _ homes: [BookDesign.Home], _ on: Bool) -> some View {
         let ratio = design.aspect(name) ?? 1.5
         let size = ratio > cell.width/cell.height ? CGSize(width: cell.width, height: cell.width/ratio) : CGSize(width: cell.height*ratio, height: cell.height)
         return CroppedPhoto(url: design.url(name), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: size)
@@ -104,20 +125,20 @@ struct BookPhotos: View {
             .frame(width: cell.width, height: cell.height)
             .background(Color.gray.opacity(0.1))
             .overlay(alignment: .bottomTrailing) {
-                if let home { Text(home.number == 0 ? "Cover" : "S. \(home.number)").font(.caption2.weight(.medium)).monospacedDigit().foregroundStyle(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.6), in: Capsule()).padding(4) }
+                if !homes.isEmpty { Text(Self.badge(homes)).font(.caption2.weight(.medium)).monospacedDigit().foregroundStyle(.white).padding(.horizontal, 5).padding(.vertical, 2).background(.black.opacity(0.6), in: Capsule()).padding(4) }
             }
             .contentShape(Rectangle())
-            .onTapGesture { if let home { picked = nil; design.show(home.spot) } else if let spot = design.gap { picked = nil; design.bring(name, to: spot) } else { picked = name } }
-            .simultaneousGesture(TapGesture(count: 2).onEnded { if let home { design.inspect(home.spot) } })
+            .onTapGesture { if let home = next(homes) { picked = nil; design.show(home.spot) } else if let spot = design.gap { picked = nil; design.bring(name, to: spot) } else { picked = name } }
+            .simultaneousGesture(TapGesture(count: 2).onEnded { if let home = homes.first(where: { $0.spot == design.marked }) ?? homes.first { design.inspect(home.spot) } })
             .gesture(drag(name))
-            .help(design.url(name).lastPathComponent + "\n" + (home != nil ? "Klicken zeigt das Foto und seine Seite, Doppelklick öffnet „Layout“, Ziehen tauscht" : design.gap == nil ? "Klicken zeigt das Foto oben groß, Ziehen setzt es in ein Feld" : "Klicken setzt das Foto in das markierte leere Feld"))
+            .help(design.url(name).lastPathComponent + "\n" + (!homes.isEmpty ? (homes.count > 1 ? "Klicken zeigt nacheinander alle seine Seiten" : "Klicken zeigt das Foto und seine Seite") + ", Doppelklick öffnet „Layout“, Ziehen setzt es noch einmal ein" : design.gap == nil ? "Klicken zeigt das Foto oben groß, Ziehen setzt es in ein Feld" : "Klicken setzt das Foto in das markierte leere Feld"))
             .accessibilityElement().accessibilityAddTraits(.isButton)
-            .accessibilityLabel(design.url(name).lastPathComponent + (home.map { ", " + $0.title } ?? ", nicht platziert"))
+            .accessibilityLabel(design.url(name).lastPathComponent + (homes.isEmpty ? ", nicht platziert" : ", " + BookDesign.places(homes)))
             .contextMenu {
-                if let spot = design.marked, home == nil || !on { Button("In das markierte Feld setzen") { design.bring(name, to: spot) } }
-                if let home {
+                if let spot = design.marked, homes.isEmpty || !on { Button("In das markierte Feld setzen") { design.bring(name, to: spot) } }
+                ForEach(homes, id: \.spot) { home in
                     Button(home.title + " zeigen") { design.show(home.spot) }
-                    Button(home.number == 0 ? "Vom Cover nehmen" : "Von der Seite nehmen") { design.clear(home.spot) }
+                    Button(home.number == 0 ? "Vom Cover nehmen" : homes.count > 1 ? "Von Seite \(home.number) nehmen" : "Von der Seite nehmen") { design.clear(home.spot) }
                 }
                 Button("Aus dem Fotobuch entfernen") { design.remove(name) }
                 Divider()

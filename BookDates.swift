@@ -32,7 +32,11 @@ extension BookDesign {
     /// Was neben dem Ort eines Fotos steht.
     enum Side: Hashable { case none, date, text }
 
-    private func home(_ file: String) -> BookSheet? { book.pages.first { $0.photos.contains { $0?.file == file } } }
+    /// Die Seite eines Fotos. Steht es auf mehreren, zählt die gewählte.
+    func home(_ file: String) -> BookSheet? {
+        func holds(_ sheet: BookSheet) -> Bool { sheet.photos.contains { $0?.file == file } }
+        return current.flatMap { holds($0) ? $0 : nil } ?? book.pages.first(where: holds)
+    }
     private func files(_ sheet: BookSheet) -> [String] { sheet.photos.compactMap { $0?.file } }
     /// Liest die Aufnahmedaten einer Seite, sobald dort ein Datum stehen soll.
     func wantDates(_ sheet: BookSheet) async { if files(sheet).contains(where: book.dates) { await learnDates(files(sheet)) } }

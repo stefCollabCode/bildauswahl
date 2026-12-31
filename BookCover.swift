@@ -100,12 +100,14 @@ struct BookCover: Codable, Equatable, Sendable {
     /// Größe des Untertitels in Punkt; nil heißt passend zum Titel.
     var subPoints: Double?
     var subBold: Bool?, subItalic: Bool?
+    /// Ein selbst angelegtes Layout. Solange es gilt, zählen seine Felder statt `style`, und jedes Foto gehört zum Feld mit seiner Nummer.
+    var own: PageLayout?
 
-    var hasBack: Bool { style != .wrap }
-    var hasFront: Bool { style != .text }
+    var hasBack: Bool { own == nil && style != .wrap }
+    var hasFront: Bool { own == nil && style != .text }
     var files: [String] { photos.compactMap { $0?.file } }
     /// Fotos, die beim gewählten Aufbau wirklich gedruckt werden.
-    func shown(_ slot: Int) -> BookPhoto? { (slot == 0 ? hasFront : hasBack) && slot < photos.count ? photos[slot] : nil }
+    func shown(_ slot: Int) -> BookPhoto? { (own.map { slot < $0.cells.count } ?? (slot == 0 ? hasFront : slot == 1 && hasBack)) && photos.indices.contains(slot) ? photos[slot] : nil }
     var cgColor: CGColor { CGColor(srgbRed: Double(color >> 16 & 255)/255, green: Double(color >> 8 & 255)/255, blue: Double(color & 255)/255, alpha: 1) }
     private static func luma(_ value: Int) -> Double { Double(value >> 16 & 255)*0.299 + Double(value >> 8 & 255)*0.587 + Double(value & 255)*0.114 }
     private var plain: NSColor { Self.luma(color) < 140 ? .white : NSColor(white: 0.15, alpha: 1) }
@@ -113,13 +115,16 @@ struct BookCover: Codable, Equatable, Sendable {
     /// Die gewählte Schriftfarbe ist auf der Hintergrundfarbe kaum zu sehen.
     private var faint: Bool { ink.map { abs(Self.luma($0) - Self.luma(color)) < 60 } ?? false }
     /// Der Titel steht im Foto.
-    private var onPhoto: Bool { style.over && shown(0) != nil }
+    private var onPhoto: Bool { titleOnPhoto }
+    /// Welche Schriftfarbe ohne eigene Wahl gilt.
+    var plainInk: Int { (own == nil ? style.over : onPhoto) || BookPaper.dark(color) ? 0xFFFFFF : 0x262626 }
     /// Der Titel selbst ist kaum zu lesen. Im Foto hilft der Schatten.
     var pale: Bool { faint && !onPhoto }
     var autoSubPoints: Double { max(14, points*0.42) }
 
-    /// Fotofelder in der Reihenfolge 0 = vorne, 1 = hinten.
+    /// Fotofelder in der Reihenfolge 0 = vorne, 1 = hinten, beim eigenen Layout in dessen Reihenfolge.
     func frames(_ shape: CoverShape) -> [Int: CGRect] {
+        if let own { return Dictionary(uniqueKeysWithValues: shape.opened(own).frames(shape.canvas, aspects: []).enumerated().map { ($0.offset, $0.element) }) }
         var result = [Int: CGRect]()
         switch style {
         case .front: result[0] = shape.front
@@ -187,17 +192,42 @@ struct BookCover: Codable, Equatable, Sendable {
     /// Oberkante und Höhe von Titel und Untertitel in der Fläche.
     private func lie(_ words: NSAttributedString, _ area: CGRect) -> (top: Double, height: Double) {
         let h = min(height(words, area.width), area.height)
-        switch style {
+        switch own == nil ? style : .front {
         case .margin: return (area.maxY - min(h, 90), h)
         case .text: return (area.midY - h/2, h)
         default: return (place == .top ? area.minY : place == .middle ? area.midY - h/2 : area.maxY - h, h)
         }
     }
+    /// Fläche für Titel und Untertitel.
+    private func area(_ shape: CoverShape) -> CGRect {
+        guard let own else { return shape.panel }
+        guard let w = shape.opened(own).words else { return shape.panel }
+        let t = shape.trim
+        return CGRect(x: t.minX + w.minX*t.width, y: t.minY + w.minY*t.height, width: w.width*t.width, height: w.height*t.height)
+    }
+    /// Im eigenen Layout wird die Schrift kleiner, bis alles in das Feld passt. So fehlt nie ein Teil des Titels.
+    private func fitted(_ area: CGRect) -> BookCover {
+        var next = self
+        guard own != nil else { return next }
+        for step in 1...60 where height(next.text(area.width, .black), area.width) > area.height {
+            let k = pow(0.94, Double(step)); next.points = points*k; next.subPoints = (subPoints ?? autoSubPoints)*k
+        }
+        return next
+    }
+    /// Der Titel passt in seiner Größe nicht in das Feld und wird kleiner.
+    func tight(_ shape: CoverShape) -> Bool { fitted(area(shape)).points < points }
+    /// Die Stelle von Titel und Untertitel als Feld für ein eigenes Layout, mit etwas Luft.
+    func titleBox(_ shape: CoverShape) -> CGRect {
+        let area = area(shape), words = text(area.width, .black), (top, h) = lie(words, area)
+        guard own == nil else { return area }
+        let tall = min(area.height, max(40, h + 4)), y = place == .top ? top : place == .middle ? top + h/2 - tall/2 : top + h - tall
+        return CGRect(x: area.minX, y: min(shape.trim.maxY - tall, max(shape.trim.minY, y)), width: area.width, height: tall)
+    }
     /// Wo Titel und Untertitel stehen, zum Anklicken. So breit wie die Schrift, damit das Foto daneben erreichbar bleibt.
     func areas(_ shape: CoverShape) -> (title: CGRect?, subtitle: CGRect?) {
-        let area = shape.panel, all = text(area.width, .black)
+        let area = area(shape), fitted = fitted(area), all = fitted.text(area.width, .black)
         guard all.length > 0 else { return (nil, nil) }
-        var one = self, two = self; one.subtitle = ""; two.title = ""
+        var one = fitted, two = fitted; one.subtitle = ""; two.title = ""
         let (top, h) = lie(all, area), a = one.text(area.width, .black), b = two.text(area.width, .black), split = b.length == 0 ? h : a.length == 0 ? 0 : min(h, height(a, area.width))
         func box(_ words: NSAttributedString, _ from: Double, _ to: Double) -> CGRect? {
             guard words.length > 0, to > from else { return nil }
@@ -209,20 +239,20 @@ struct BookCover: Codable, Equatable, Sendable {
     /// Zeichnet Titel und Buchrücken. Vorschau und Druck benutzen dieselbe Funktion.
     /// `c` rechnet in Millimetern mit Ursprung unten links, so hoch wie das Cover.
     func drawText(_ c: CGContext, _ shape: CoverShape) {
-        let area = shape.panel
+        let area = area(shape), fitted = fitted(area)
         let onPhoto = onPhoto, color = chosen ?? (onPhoto ? .white : plain)
         // Helle Schrift bekommt einen dunklen Schatten, dunkle einen hellen.
         let glow = ink.map { Self.luma($0) <= 160 } ?? false
-        func shadow(_ size: Double) {
-            guard onPhoto else { return }
+        func shadow(_ size: Double, _ always: Bool = false) {
+            guard onPhoto || always else { return }
             // Schatten rechnet in Bildpunkten, deshalb mit dem Maßstab der Zeichenfläche.
             let k = abs(c.ctm.a) + abs(c.ctm.b)
             c.setShadow(offset: .zero, blur: size*0.3*k, color: CGColor(gray: glow ? 1 : 0, alpha: glow ? 0.95 : 0.7))
         }
-        let words = text(area.width, color)
+        let words = fitted.text(area.width, color)
         if words.length > 0 {
             let (top, h) = lie(words, area)
-            c.saveGState(); shadow(points*Self.mm); c.scaleBy(x: Self.mm, y: Self.mm); c.textMatrix = .identity
+            c.saveGState(); shadow(fitted.points*Self.mm); c.scaleBy(x: Self.mm, y: Self.mm); c.textMatrix = .identity
             let box = CGRect(x: area.minX/Self.mm, y: (shape.size.height - top - h)/Self.mm, width: area.width/Self.mm, height: h/Self.mm)
             CTFrameDraw(CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(words), CFRange(), CGPath(rect: box, transform: nil), nil), c)
             c.restoreGState()
@@ -234,14 +264,14 @@ struct BookCover: Codable, Equatable, Sendable {
         let size = min(shape.spine*0.5/Self.mm, 16), room = (shape.trim.height - 24)/Self.mm
         // Auf dem Rücken liegt nur beim durchgehenden Foto ein Bild.
         // Steht er auf der Hintergrundfarbe und wäre dort kaum zu sehen, gilt die passende Farbe.
-        let tint = style == .wrap && onPhoto ? color : faint ? plain : chosen ?? plain
+        let wrapped = photoOnSpine, tint = wrapped ? (own == nil ? color : chosen ?? .white) : faint ? plain : chosen ?? plain
         let style: [NSAttributedString.Key: Any] = [.font: font(size, .medium, italic == true), .foregroundColor: tint]
         var line = CTLineCreateWithAttributedString(NSAttributedString(string: name, attributes: style))
         if CTLineGetTypographicBounds(line, nil, nil, nil) > room {
             line = CTLineCreateTruncatedLine(line, room, .end, CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: style))) ?? line
         }
         c.saveGState()
-        if self.style == .wrap { shadow(size*Self.mm) }
+        if wrapped { shadow(size*Self.mm, true) }
         // Von unten nach oben zu lesen, wie bei deutschen Büchern üblich.
         c.scaleBy(x: Self.mm, y: Self.mm)
         c.translateBy(x: shape.middle.midX/Self.mm + size*0.35, y: shape.size.height/2/Self.mm - CTLineGetTypographicBounds(line, nil, nil, nil)/2)
@@ -305,26 +335,34 @@ struct CoverView: View {
                 Image(systemName: "plus").foregroundStyle(.gray)
             }
             if design.swapping == spot || (design.page == spot.page && design.slot == spot.slot && !design.framing) {
-                Rectangle().inset(by: shape.size.bleed*scale*(cover.style.over && spot.slot == 0 ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3)
+                Rectangle().inset(by: shape.size.bleed*scale*(cover.own != nil ? (shape.trim.contains(slot) ? 0 : 1) : cover.style.over && spot.slot == 0 ? 1 : 0)).strokeBorder(design.swapping == spot ? .orange : Color.accentColor, lineWidth: 3)
             }
         }.contentShape(Rectangle()).onTapGesture { design.select(spot) }.simultaneousGesture(TapGesture(count: 2).onEnded { if !plain { design.frame(spot) } })
-            .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel((spot.slot == 0 ? "Cover vorne, " : "Cover hinten, ") + (photo.map { "Foto " + design.url($0.file).lastPathComponent } ?? "leeres Feld"))
+            .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel((cover.own != nil ? "Cover, Feld \(spot.slot + 1), " : spot.slot == 0 ? "Cover vorne, " : "Cover hinten, ") + (photo.map { "Foto " + design.url($0.file).lastPathComponent } ?? "leeres Feld"))
             .contextMenu { if let photo { Button("Ausschnitt ändern") { design.inspect(spot); design.framing = true }; Button("Eigenschaften zeigen") { design.inspect(spot) }; Button("Vom Cover nehmen") { design.clear(spot) }; Divider(); Button("Ort und Datum festlegen …") { design.note(photo.file) }; PhotoMapMenu(url: design.url(photo.file)) } }
     }
 }
 
 /// Kleine Zeichnung eines Aufbaus.
-private struct CoverIcon: View {
+struct CoverIcon: View {
     let style: BookCover.Style, shape: CoverShape
+    var own: PageLayout?
+    /// Ein Cover mit Titel und lauter vollen Feldern.
+    private var sample: BookCover {
+        var cover = BookCover(style: style, title: "Titel")
+        if let own { cover.use(own); cover.photos = Array(repeating: BookPhoto(file: ""), count: max(2, own.cells.count)) }
+        return cover
+    }
     var body: some View {
         let k = 108/shape.trim.width, b = shape.size.bleed
-        let frames = BookCover(style: style, title: "Titel").frames(shape)
+        let cover = sample
+        let frames = cover.frames(shape), title = own == nil ? nil : cover.titleBox(shape), over = own == nil ? style.over : cover.titleOnPhoto
         Canvas { c, size in
             c.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
-            if let f = frames[0] { c.fill(Path(CGRect(x: (f.minX - b)*k, y: (f.minY - b)*k, width: f.width*k, height: f.height*k)), with: .color(Color(white: 0.55))) }
+            for (i, f) in frames where own != nil || i == 0 { c.fill(Path(CGRect(x: (f.minX - b)*k, y: (f.minY - b)*k, width: f.width*k, height: f.height*k).insetBy(dx: own == nil ? 0 : 0.5, dy: own == nil ? 0 : 0.5)), with: .color(Color(white: 0.55))) }
             let front = shape.frontFlat
-            let y = style == .text ? front.midY : front.maxY - 26
-            c.fill(Path(CGRect(x: (front.midX - 50 - b)*k, y: (y - b)*k, width: 100*k, height: 2.5)), with: .color(style.over ? .white : Color(white: 0.2)))
+            let y = title?.midY ?? (style == .text ? front.midY : front.maxY - 26), wide = title.map { min(100, $0.width) } ?? 100, x = title?.midX ?? front.midX
+            c.fill(Path(CGRect(x: (x - wide/2 - b)*k, y: (y - b)*k, width: wide*k, height: 2.5)), with: .color(over ? .white : Color(white: 0.2)))
             for x in [shape.middle.minX, shape.middle.maxX] { c.stroke(Path { p in p.move(to: CGPoint(x: (x - b)*k, y: 0)); p.addLine(to: CGPoint(x: (x - b)*k, y: size.height)) }, with: .color(Color(white: 0.75)), lineWidth: 0.7) }
         }.frame(width: 108, height: shape.trim.height*k)
     }
@@ -399,21 +437,24 @@ struct CoverPanel: View {
             PanelHead("Cover"); Spacer()
             Button { design.removeCover() } label: { Image(systemName: "trash") }.help("Cover entfernen. Seine Fotos stehen danach unter „Nicht platziert“.").accessibilityLabel("Cover entfernen")
         }
-        if cover.style != .wrap {
+        if cover.own != nil || cover.style != .wrap {
             ColorRows(title: "Hintergrundfarbe", chosen: cover.color) { v, live in design.setCover(live ? "color" : nil) { $0.color = v } }
         }
         Divider()
         PanelHead("Layout")
+        OwnLayouts(design: design, cover: cover, shape: shape)
+        PanelPart("Fertige Layouts")
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(114), spacing: 10), count: 2), alignment: .leading, spacing: 10) {
             ForEach(BookCover.Style.allCases, id: \.self) { style in
-                let on = cover.style == style
-                Button { design.setCover { $0.style = style }; if design.slot != nil { design.slot = nil } } label: {
+                let on = cover.own == nil && cover.style == style
+                Button { design.setCover { $0.use(style) }; if design.slot != nil { design.slot = nil } } label: {
                     CoverIcon(style: style, shape: shape).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
                 }.buttonStyle(.plain).help(style.title).accessibilityLabel(style.title).accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         if cover.hasFront { chooser(0, cover.style == .wrap ? "Foto" : "Foto vorne") }
         if cover.hasBack { chooser(1, "Foto hinten") }
+        if let own = cover.own { ForEach(own.cells.indices, id: \.self) { chooser($0, "Foto \($0 + 1)") } }
         Divider()
         PanelHead("Titel und Untertitel")
         CoverWords(title: "Titel", text: bind(\.title, "title"), eager: design.field == .title, left: { design.left(.title) }, leave: design.leaveField)
@@ -426,11 +467,12 @@ struct CoverPanel: View {
                 .help("Automatisch: passend zur Größe des Titels, jetzt \(Int(cover.autoSubPoints.rounded())) pt")
         }
         TraitRow(bold: Binding(get: { cover.subBold ?? false }, set: { on in design.setCover { $0.subBold = on ? true : nil } }), italic: Binding(get: { cover.subItalic ?? false }, set: { on in design.setCover { $0.subItalic = on ? true : nil } }), name: "Untertitel")
+        if cover.tight(shape) { PanelNote("In dieser Größe passt der Titel nicht in sein Feld. Er wird deshalb kleiner. Mach das Feld im Layout größer oder die Schrift kleiner.", warn: true) }
         PanelPart("Für beide")
         FontChooser(family: cover.family, face: cover.face) { family, face in design.setCover { $0.family = family; if let face { $0.face = face } } }
         AlignRow(align: cover.align ?? .center) { v in design.setCover { $0.align = v == .center ? nil : v } }
-        if cover.style.over { PanelRow("Lage") { Segments(name: "Lage", options: BookCover.Place.allCases.map { ($0, $0.title, nil) }, chosen: cover.place) { v in design.setCover { $0.place = v } } } }
-        ColorRows(title: "Textfarbe", chosen: cover.ink, plain: cover.style.over || BookPaper.dark(cover.color) ? 0xFFFFFF : 0x262626, reset: { design.setCover { $0.ink = nil } }) { v, live in design.setCover(live ? "ink" : nil) { $0.ink = v } }
+        if cover.own != nil || cover.style.over { PanelRow("Lage") { Segments(name: "Lage", options: BookCover.Place.allCases.map { ($0, $0.title, nil) }, chosen: cover.place) { v in design.setCover { $0.place = v } } } }
+        ColorRows(title: "Textfarbe", chosen: cover.ink, plain: cover.plainInk, reset: { design.setCover { $0.ink = nil } }) { v, live in design.setCover(live ? "ink" : nil) { $0.ink = v } }
         if cover.pale { PanelNote("Diese Textfarbe ist auf dem Hintergrund kaum zu sehen.", warn: true) }
         Divider()
         PanelHead("Buchrücken")
@@ -440,7 +482,7 @@ struct CoverPanel: View {
     private func chooser(_ slot: Int, _ title: String) -> some View {
         HStack {
             Text(title).controlSize(.regular); Spacer()
-            if cover.photos[slot] != nil { Button("Entfernen") { design.clear(.init(page: BookCover.id, slot: slot)) } }
+            if cover.photos.indices.contains(slot), cover.photos[slot] != nil { Button("Entfernen") { design.clear(.init(page: BookCover.id, slot: slot)) } }
             Button("Wählen …") { choosing = slot }.disabled(design.picks.isEmpty)
                 .popover(isPresented: Binding(get: { choosing == slot }, set: { if !$0 { choosing = nil } }), arrowEdge: .leading) {
                     ScrollView {

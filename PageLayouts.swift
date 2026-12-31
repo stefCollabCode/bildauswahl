@@ -11,6 +11,8 @@ struct PageLayout: Codable, Equatable, Identifiable, Sendable {
     /// Fotos ganz zeigen, statt das Feld zu füllen und sie dafür anzuschneiden.
     var whole = false
     static let most = 9
+    /// Nur beim Cover: das Feld für Titel und Untertitel.
+    var words: CGRect?
 
     func frames(_ format: BookFormat, aspects: [Double?]) -> [CGRect] {
         let trim = format.trim, page = format.page, near = 0.002
@@ -102,17 +104,20 @@ enum LayoutGrid {
 /// Alle eigenen Layouts, in einer Datei für alle Fotobücher.
 @MainActor final class PageLayouts: ObservableObject {
     static let shared = PageLayouts()
+    /// Eigene Layouts für das Cover, in einer eigenen Datei.
+    static let covers = PageLayouts(name: "CoverLayouts.json")
     @Published private(set) var list = [PageLayout]()
     private let file: URL
     private var broken = false
     static let exactKey = "layoutsExact"
-    init(root: URL? = nil, marks: UserDefaults = .standard) {
+    init(root: URL? = nil, marks: UserDefaults = .standard, name: String = "Layouts.json") {
         file = (root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.stefcollabcode.bildauswahl")).appendingPathComponent("Layouts.json")
-        guard FileManager.default.fileExists(atPath: file.path) else { marks.set(true, forKey: Self.exactKey); return }
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.stefcollabcode.bildauswahl")).appendingPathComponent(name)
+        let pages = name == "Layouts.json"
+        guard FileManager.default.fileExists(atPath: file.path) else { if pages { marks.set(true, forKey: Self.exactKey) }; return }
         do { list = try JSONDecoder().decode([PageLayout].self, from: Data(contentsOf: file)) } catch { broken = true; return }
         // Bis Version 1.5 war „Ganz zeigen“ voreingestellt, und die Felder lagen auf der Seite anders als gezogen. Das wird einmal berichtigt.
-        if !marks.bool(forKey: Self.exactKey), (try? set(list.map { var l = $0; l.whole = false; return l })) != nil { marks.set(true, forKey: Self.exactKey) }
+        if pages, !marks.bool(forKey: Self.exactKey), (try? set(list.map { var l = $0; l.whole = false; return l })) != nil { marks.set(true, forKey: Self.exactKey) }
     }
     private func set(_ next: [PageLayout]) throws {
         if broken { throw ReviewError("Die Datei mit deinen Layouts lässt sich nicht lesen. Damit nichts verloren geht, wird sie nicht überschrieben.") }
@@ -184,8 +189,21 @@ struct PaperRow: View {
 
 struct OwnLayouts: View {
     @ObservedObject var design: BookDesign
-    let sheet: BookSheet
-    @ObservedObject var layouts = PageLayouts.shared
+    /// Entweder eine Seite oder das Cover.
+    private let sheet: BookSheet?, cover: BookCover?, shape: CoverShape?
+    @ObservedObject private var layouts: PageLayouts
+    init(design: BookDesign, sheet: BookSheet) { self.design = design; self.sheet = sheet; cover = nil; shape = nil; layouts = .shared }
+    init(design: BookDesign, cover: BookCover, shape: CoverShape) { self.design = design; sheet = nil; self.cover = cover; self.shape = shape; layouts = .covers }
+    private var used: PageLayout? { cover?.own ?? sheet?.own }
+    private func apply(_ own: PageLayout, _ crops: [String: BookPhoto] = [:]) { if cover != nil { design.applyCover(own, crops: crops) } else { design.apply(BookTemplate(own: own), crops: crops) } }
+    private var fresh: PageLayout? {
+        if let cover, let shape { return cover.layout(layouts.freeName, shape) }
+        return sheet.map { PageLayout(name: layouts.freeName, frames: design.frames($0), format: design.format) }
+    }
+    @ViewBuilder private func icon(_ own: PageLayout) -> some View {
+        if let shape { CoverIcon(style: .front, shape: shape, own: own) }
+        else { TemplateIcon(template: BookTemplate(own: own), frames: own.frames(design.format, aspects: []), format: design.format, width: 70) }
+    }
     @State private var editing: PageLayout?
     @State private var doomed: PageLayout?
     @State private var message: String?
@@ -193,33 +211,33 @@ struct OwnLayouts: View {
         VStack(alignment: .leading, spacing: 8) {
             PanelPart("Eigene Layouts")
             if !layouts.list.isEmpty {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(74), spacing: 8), count: 3), alignment: .leading, spacing: 8) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(shape == nil ? 74 : 114), spacing: shape == nil ? 8 : 10), count: shape == nil ? 3 : 2), alignment: .leading, spacing: shape == nil ? 8 : 10) {
                     ForEach(layouts.list) { own in
-                        let t = BookTemplate(own: own), on = sheet.own == own
-                        Button { design.apply(t) } label: {
-                            TemplateIcon(template: t, frames: own.frames(design.format, aspects: []), format: design.format, width: 70).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
+                        let on = used == own
+                        Button { apply(own) } label: {
+                            icon(own).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
                         }.buttonStyle(.plain).help(own.name + (own.cells.count == 1 ? ", 1 Foto" : ", \(own.cells.count) Fotos")).accessibilityLabel(own.name).accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
             }
             HStack {
-                Button { editing = PageLayout(name: layouts.freeName, frames: design.frames(sheet), format: design.format) } label: { Label("Neues Layout …", systemImage: "plus") }.help("Beginnt mit den Feldern dieser Seite")
+                Button { editing = fresh } label: { Label("Neues Layout …", systemImage: "plus") }.help(cover == nil ? "Beginnt mit den Feldern dieser Seite" : "Beginnt mit dem jetzigen Aussehen des Covers")
                 if !layouts.list.isEmpty {
                     Menu("Verwalten") { ForEach(layouts.list) { own in Menu(own.name) { Button("Bearbeiten …") { editing = own }; Button("Löschen …") { doomed = own } } } }.fixedSize()
                 }
             }.controlSize(.small)
         }
         .sheet(item: $editing, onDismiss: { design.leaveField() }) { own in
-            LayoutEditor(design: design, sheet: sheet, layout: own, known: layouts.list.contains { $0.id == own.id }, save: { next, crops, use in
+            LayoutEditor(design: design, sheet: sheet, cover: cover, shape: shape, layout: own, known: layouts.list.contains { $0.id == own.id }, save: { next, crops, use in
                 try layouts.save(next)
-                if use { design.apply(BookTemplate(own: next), crops: crops) }
+                if use { apply(next, crops) }
                 editing = nil
             }, close: { editing = nil })
         }
         .alert("„\(doomed?.name ?? "")“ löschen?", isPresented: Binding(get: { doomed != nil }, set: { if !$0 { doomed = nil } }), presenting: doomed) { own in
             Button("Löschen", role: .destructive) { do { try layouts.delete(own.id) } catch { message = error.localizedDescription } }
             Button("Abbrechen", role: .cancel) {}
-        } message: { _ in Text("Seiten, die dieses Layout benutzen, bleiben, wie sie sind.") }
+        } message: { _ in Text(cover == nil ? "Seiten, die dieses Layout benutzen, bleiben, wie sie sind." : "Cover, die dieses Layout benutzen, bleiben, wie sie sind.") }
         .alert("Das hat nicht geklappt", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) { Button("OK") {} } message: { Text(message ?? "") }
     }
 }
@@ -267,7 +285,8 @@ struct PhotoGestures: NSViewRepresentable {
 /// Fenster zum Anlegen und Bearbeiten eines Layouts. Die Felder zeigen die Fotos der gewählten Seite.
 struct LayoutEditor: View {
     @ObservedObject var design: BookDesign
-    let sheet: BookSheet, known: Bool
+    /// Entweder eine Seite oder das Cover.
+    let sheet: BookSheet?, cover: BookCover?, shape: CoverShape?, known: Bool
     /// Layout, gewählte Ausschnitte und ob beides gleich für diese Seite gelten soll.
     let save: (PageLayout, [String: BookPhoto], Bool) throws -> Void, close: () -> Void
     @State private var layout: PageLayout
@@ -280,54 +299,106 @@ struct LayoutEditor: View {
     /// Ziehen verschiebt das Foto in seinem Feld statt das Feld.
     @State private var hand = false
     @State private var pulled: BookPhoto?
-    private let wide = 560.0
-    init(design: BookDesign, sheet: BookSheet, layout: PageLayout, known: Bool, chosen: Int? = nil, hand: Bool = false, save: @escaping (PageLayout, [String: BookPhoto], Bool) throws -> Void, close: @escaping () -> Void) {
-        self.design = design; self.sheet = sheet; self.known = known; self.save = save; self.close = close
+    private var wide: Double { shape == nil ? 560 : 800 }
+    /// Unter dieser Nummer ist das Feld für den Titel gewählt.
+    private static let title = -1
+    init(design: BookDesign, sheet: BookSheet?, cover: BookCover? = nil, shape: CoverShape? = nil, layout: PageLayout, known: Bool, chosen: Int? = nil, hand: Bool = false, save: @escaping (PageLayout, [String: BookPhoto], Bool) throws -> Void, close: @escaping () -> Void) {
+        let layout = shape?.opened(layout) ?? layout
+        self.design = design; self.sheet = sheet; self.cover = cover; self.shape = shape; self.known = known; self.save = save; self.close = close
         _layout = State(initialValue: layout); _chosen = State(initialValue: chosen ?? (layout.cells.isEmpty ? nil : 0)); _hand = State(initialValue: hand)
     }
-    private var size: CGSize { design.format.trim.size }
+    private var format: BookFormat { shape?.canvas ?? design.format }
+    private var size: CGSize { format.trim.size }
+    /// Das Cover, wie es mit diesem Layout wäre.
+    private var trial: BookCover? { guard var cover, let shape else { return nil }; cover.use(shape.folded(layout)); return cover }
+    private var titleBox: CGRect? { layout.words.map { CGRect(x: $0.minX*size.width, y: $0.minY*size.height, width: $0.width*size.width, height: $0.height*size.height) } }
     private var k: Double { wide/size.width }
     /// Die Fotos, wie sie in diesem Layout auf der Seite stehen werden.
-    private var photos: [BookPhoto?] { BookDesign.trial(sheet, BookTemplate(own: layout)).photos.map { $0.map { cropped[$0.file] ?? $0 } } }
+    private var placed: [BookPhoto?] { trial.map { Array($0.photos.prefix(layout.cells.count)) } ?? sheet.map { BookDesign.trial($0, BookTemplate(own: layout)).photos } ?? [] }
+    private var photos: [BookPhoto?] { let placed = placed; return zip(placed, BookPhoto.keys(placed)).map { photo, key in key.flatMap { cropped[$0] } ?? photo } }
     private func adjust(_ i: Int, _ body: (inout BookPhoto) -> Void) {
-        guard photos.indices.contains(i), var photo = photos[i] else { return }
-        body(&photo); photo.tidy(); cropped[photo.file] = photo
+        let photos = photos
+        guard photos.indices.contains(i), var photo = photos[i], let key = BookPhoto.keys(photos)[i] else { return }
+        body(&photo); photo.tidy(); cropped[key] = photo
     }
     private func change(_ i: Int, _ body: (CGRect, [CGRect]) -> LayoutGrid.Result) {
-        var boxes = layout.boxes(size); guard boxes.indices.contains(i) else { return }
+        var boxes = layout.boxes(size)
+        if i == Self.title, let box = titleBox {
+            if start == nil { start = box }
+            let result = body(start!, boxes + (shape?.guides ?? []))
+            layout.words = CGRect(x: result.box.minX/size.width, y: result.box.minY/size.height, width: result.box.width/size.width, height: result.box.height/size.height); guide = result
+            return
+        }
+        guard boxes.indices.contains(i) else { return }
         if start == nil { start = boxes[i] }
-        let result = body(start!, boxes.indices.filter { $0 != i }.map { boxes[$0] })
+        let result = body(start!, boxes.indices.filter { $0 != i }.map { boxes[$0] } + (shape?.guides ?? []))
         boxes[i] = result.box; layout.set(boxes, size); guide = result
     }
     var body: some View {
         let name = PageLayout.clean(layout.name)
         VStack(alignment: .leading, spacing: 14) {
-            Text(known ? "Layout bearbeiten" : "Neues Layout").font(.title2.bold())
+            Text(shape == nil ? (known ? "Layout bearbeiten" : "Neues Layout") : known ? "Coverlayout bearbeiten" : "Neues Coverlayout").font(.title2.bold())
             TextField("Name", text: $layout.name, prompt: Text("zum Beispiel Drei kleine rechts")).textFieldStyle(.roundedBorder)
+            if let shape { sides(shape) }
             page
             HStack {
-                Button { var boxes = layout.boxes(size); boxes.append(LayoutGrid.room(boxes, page: size, margin: design.format.margin)); layout.set(boxes, size); chosen = boxes.count - 1 } label: { Label("Feld hinzufügen", systemImage: "plus") }.disabled(layout.cells.count >= PageLayout.most)
-                Button { if let i = chosen { layout.cells.remove(at: i); chosen = layout.cells.isEmpty ? nil : min(i, layout.cells.count - 1) } } label: { Label("Feld löschen", systemImage: "trash") }.disabled(chosen == nil)
+                Button { var boxes = layout.boxes(size); boxes.append(shape?.room(boxes) ?? LayoutGrid.room(boxes, page: size, margin: format.margin)); layout.set(boxes, size); chosen = boxes.count - 1 } label: { Label("Feld hinzufügen", systemImage: "plus") }.disabled(layout.cells.count >= PageLayout.most)
+                Button { if let i = chosen, layout.cells.indices.contains(i) { layout.cells.remove(at: i); chosen = layout.cells.isEmpty ? nil : min(i, layout.cells.count - 1) } } label: { Label("Feld löschen", systemImage: "trash") }.disabled(chosen == nil || chosen == Self.title).help(chosen == Self.title ? "Das Feld für den Titel bleibt immer da. Ohne Titel und Untertitel ist es leer." : "")
                 Spacer()
-                Picker("Fotos", selection: $layout.whole) { Text("Feld füllen").tag(false); Text("Ganz zeigen").tag(true) }.pickerStyle(.segmented).fixedSize()
-                    .help("„Feld füllen“ nutzt das Feld genau so, wie du es ziehst. „Ganz zeigen“ schneidet nichts ab, dafür bleibt im Feld oft Rand frei.")
+                if shape == nil { Picker("Fotos", selection: $layout.whole) { Text("Feld füllen").tag(false); Text("Ganz zeigen").tag(true) }.pickerStyle(.segmented).fixedSize()
+                    .help("„Feld füllen“ nutzt das Feld genau so, wie du es ziehst. „Ganz zeigen“ schneidet nichts ab, dafür bleibt im Feld oft Rand frei.") }
             }
             Text(hand ? "Ziehe jetzt das Foto in seinem Feld. Ein Doppelklick oder Escape beendet das." : "Ausschnitt wählen: Auf dem Foto zwei Finger spreizen zum Zoomen, mit zwei Fingern schieben. Mit der Maus: Mausrad zum Zoomen, Doppelklick und dann ziehen zum Verschieben.")
                 .font(.callout).foregroundStyle(hand ? Color.orange : .primary).fixedSize(horizontal: false, vertical: true).frame(minHeight: 34, alignment: .topLeading)
-            Text("Ziehe ein Feld an seinen Platz und an den blauen Punkten auf die richtige Größe. Es rastet am Seitenrand, in der Mitte und an anderen Feldern ein. Felder am Seitenrand werden randlos gedruckt." + (other ? " „Nur sichern“ ändert keine Seite, auch keinen Ausschnitt." : known ? " Andere Seiten, die dieses Layout schon benutzen, bleiben, wie sie sind." : "")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Ziehe ein Feld an seinen Platz und an den blauen Punkten auf die richtige Größe. Es rastet am \(shape == nil ? "Seitenrand" : "Rand, am Buchrücken"), in der Mitte und an anderen Feldern ein. Felder am \(shape == nil ? "Seitenrand" : "Rand") werden randlos gedruckt." + (shape == nil ? "" : " Das Feld „Titel“ gehört dem Titel und Untertitel; ihren Text und die Schrift änderst du rechts neben dem Buch.") + (other ? " „Nur sichern“ ändert \(shape == nil ? "keine Seite" : "das Cover nicht"), auch keinen Ausschnitt." : known ? " Andere \(shape == nil ? "Seiten" : "Bücher"), die dieses Layout schon benutzen, bleiben, wie sie sind." : "")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let message { Label(message, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 Spacer()
                 Button("Abbrechen", action: close).keyboardShortcut(.cancelAction)
-                if other { Button("Nur sichern") { finish(false) }.disabled(name.isEmpty || layout.cells.isEmpty).help("Das Layout ändert sich nur in der Auswahl") }
-                Button("Sichern und verwenden") { finish(true) }.keyboardShortcut(.defaultAction).disabled(name.isEmpty || layout.cells.isEmpty).help("Gilt gleich für die markierte Seite")
+                if other { Button("Nur sichern") { finish(false) }.disabled(name.isEmpty || bare).help("Das Layout ändert sich nur in der Auswahl") }
+                Button("Sichern und verwenden") { finish(true) }.keyboardShortcut(.defaultAction).disabled(name.isEmpty || bare).help(shape == nil ? "Gilt gleich für die markierte Seite" : "Gilt gleich für dieses Cover")
             }
         }.padding(24).frame(width: wide + 48).onChange(of: chosen) { _, _ in hand = false }
     }
-    /// Ein vorhandenes Layout, das die markierte Seite noch nicht hat.
-    private var other: Bool { known && sheet.own?.id != layout.id }
+    /// Eine Seite braucht mindestens ein Feld, das Cover kommt auch nur mit dem Titel aus.
+    private var bare: Bool { shape == nil && layout.cells.isEmpty }
+    /// Ein vorhandenes Layout, das die markierte Seite oder das Cover noch nicht hat.
+    private var other: Bool { known && (cover?.own ?? sheet?.own)?.id != layout.id }
+    /// Sagt über dem Cover, was wo ist.
+    private func sides(_ shape: CoverShape) -> some View {
+        HStack(spacing: 0) {
+            Text("Rückseite").frame(maxWidth: .infinity)
+            Text("Buchrücken").fixedSize().frame(width: shape.spine*k)
+            Text("Vorderseite").frame(maxWidth: .infinity)
+        }.font(.callout).foregroundStyle(.secondary).frame(width: wide)
+    }
+    /// Buchrücken und Falz als Hilfe, dazu Titel und Untertitel, wie sie gedruckt werden.
+    @ViewBuilder private func extras(_ shape: CoverShape, _ cover: BookCover) -> some View {
+        let b = shape.size.bleed, tall = size.height*k
+        Path { p in for x in [shape.middle.minX, shape.middle.maxX] { p.move(to: CGPoint(x: (x - b)*k, y: 0)); p.addLine(to: CGPoint(x: (x - b)*k, y: tall)) } }
+            .stroke(.gray, style: StrokeStyle(lineWidth: 1, dash: [4])).allowsHitTesting(false)
+        Path { p in for x in [shape.backFlat.maxX, shape.frontFlat.minX] { p.move(to: CGPoint(x: (x - b)*k, y: 0)); p.addLine(to: CGPoint(x: (x - b)*k, y: tall)) } }
+            .stroke(.gray.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [2])).allowsHitTesting(false)
+        Canvas { context, area in
+            context.withCGContext { c in c.translateBy(x: 0, y: area.height); c.scaleBy(x: k, y: -k); cover.drawText(c, shape) }
+        }.frame(width: shape.whole.width*k, height: shape.whole.height*k).offset(x: -b*k, y: -b*k).allowsHitTesting(false).accessibilityHidden(true)
+        if let box = titleBox, !hand { titleField(box) }
+    }
+    private func titleField(_ box: CGRect) -> some View {
+        let on = chosen == Self.title
+        return Rectangle().strokeBorder(on ? Color.accentColor : .orange, style: StrokeStyle(lineWidth: on ? 2 : 1.5, dash: on ? [] : [5]))
+            .overlay(alignment: .topLeading) { Text("Titel").font(.caption.bold()).foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 3).background(on ? Color.accentColor : .orange, in: Capsule()).padding(6) }
+            .frame(width: box.width*k, height: box.height*k).contentShape(Rectangle()).offset(x: box.minX*k, y: box.minY*k)
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("layout")).onChanged { v in
+                chosen = Self.title
+                if start == nil, hypot(v.translation.width, v.translation.height) < 3 { return }
+                change(Self.title) { LayoutGrid.move($0, v.translation.width/k, v.translation.height/k, others: $1, page: size, margin: format.margin) }
+            }.onEnded { _ in start = nil; guide = nil })
+            .accessibilityElement().accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton).accessibilityLabel("Feld für Titel und Untertitel").accessibilityAction { chosen = Self.title }
+    }
     private func finish(_ use: Bool) {
         var next = layout; next.name = PageLayout.clean(layout.name)
+        if let shape { next = shape.folded(next) }
         do { try save(next, cropped, use) } catch { message = error.localizedDescription }
     }
     /// Spreizen und das Mausrad zoomen das Foto unter dem Mauszeiger, zwei Finger schieben es in seinem Feld.
@@ -348,17 +419,18 @@ struct LayoutEditor: View {
     }
     /// Wo die Fotos auf der sichtbaren Seite liegen, in Millimetern.
     private func shown(_ photos: [BookPhoto?]) -> [CGRect] {
-        layout.frames(design.format, aspects: layout.cells.indices.map { i in i < photos.count ? photos[i].flatMap { design.aspect($0.file) } : nil }).map { $0.offsetBy(dx: -design.format.bleed, dy: -design.format.bleed) }
+        layout.frames(format, aspects: layout.cells.indices.map { i in i < photos.count ? photos[i].flatMap { design.aspect($0.file) } : nil }).map { $0.offsetBy(dx: -format.bleed, dy: -format.bleed) }
     }
     private var page: some View {
         let boxes = layout.boxes(size), photos = photos, shown = shown(photos)
         return ZStack(alignment: .topLeading) {
-            Color(cgColor: BookText.color(design.book.paper(sheet))).onTapGesture { chosen = nil }
+            Color(cgColor: cover?.cgColor ?? BookText.color(sheet.map(design.book.paper) ?? BookPaper.white)).onTapGesture { chosen = nil }
             // Der übliche weiße Rand als Hilfe.
-            Rectangle().stroke(.gray.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3])).padding(design.format.margin*k).allowsHitTesting(false)
+            Rectangle().stroke(.gray.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3])).padding(format.margin*k).allowsHitTesting(false)
             ForEach(boxes.indices, id: \.self) { i in field(i, boxes[i], shown[i]) }
+            if let shape, let trial { extras(shape, trial) }
             if hand, let i = chosen, boxes.indices.contains(i), let photo = photos.indices.contains(i) ? photos[i] : nil { rest(photo, shown[i]) }
-            if !hand, let i = chosen, boxes.indices.contains(i) { ForEach(LayoutGrid.Edges.all, id: \.self) { handle(i, $0, boxes[i]) } }
+            if !hand, let i = chosen, let box = i == Self.title ? titleBox : boxes.indices.contains(i) ? boxes[i] : nil { ForEach(LayoutGrid.Edges.all, id: \.self) { handle(i, $0, box) } }
             if start != nil, let guide {
                 if let x = guide.x { Rectangle().fill(.orange).frame(width: 1, height: size.height*k).offset(x: min(wide - 1, x*k)).allowsHitTesting(false) }
                 if let y = guide.y { Rectangle().fill(.orange).frame(width: wide, height: 1).offset(y: min(size.height*k - 1, y*k)).allowsHitTesting(false) }
@@ -386,7 +458,7 @@ struct LayoutEditor: View {
                 }
                 chosen = i
                 if start == nil, hypot(v.translation.width, v.translation.height) < 3 { return }
-                change(i) { LayoutGrid.move($0, v.translation.width/k, v.translation.height/k, others: $1, page: size, margin: design.format.margin) }
+                change(i) { LayoutGrid.move($0, v.translation.width/k, v.translation.height/k, others: $1, page: size, margin: format.margin) }
             }.onEnded { _ in start = nil; guide = nil; pulled = nil })
             .simultaneousGesture(TapGesture(count: 2).onEnded { if photo != nil { hand.toggle() } })
             // Dieselben Befehle für alle, die keine Gesten nutzen können oder wollen.
@@ -408,7 +480,7 @@ struct LayoutEditor: View {
         return Circle().fill(.white).overlay { Circle().strokeBorder(Color.accentColor, lineWidth: 2) }.frame(width: 11, height: 11).frame(width: 22, height: 22).contentShape(Rectangle())
             .offset(x: min(wide - 6, max(6, x)) - 11, y: min(size.height*k - 6, max(6, y)) - 11)
             .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("layout")).onChanged { v in
-                change(i) { LayoutGrid.resize($0, e, v.translation.width/k, v.translation.height/k, others: $1, page: size, margin: design.format.margin) }
+                change(i) { LayoutGrid.resize($0, e, v.translation.width/k, v.translation.height/k, others: $1, page: size, margin: format.margin) }
             }.onEnded { _ in start = nil; guide = nil }).accessibilityHidden(true)
     }
 }

@@ -12,7 +12,7 @@ struct BookGrid: Equatable {
     /// Anzahl der Doppelseiten.
     var spreads = 0
     /// Rand um alles, Abstand nebeneinander, Platz für die Seitenzahl und Abstand untereinander.
-    static let edge = 24.0, side = 28.0, label = 19.0, below = 26.0
+    static let edge = 24.0, side = 28.0, label = 33.0, below = 22.0
 
     var need: Double { width*2 + 2 + 2*Self.edge }
     var count: Int { spreads + (cover == nil ? 0 : 1) }
@@ -90,7 +90,7 @@ struct BookGrid: Equatable {
 
     static func keep(_ width: Double) -> Double { min(most, max(least, width)) }
     /// Eine Doppelseite, so groß wie sie ganz ins Fenster passt.
-    static func fit(_ size: CGSize, ratio: Double) -> Double { keep(min((size.width - 2*BookGrid.edge - 2)/2, (size.height - 2*BookGrid.edge - 20)*ratio)) }
+    static func fit(_ size: CGSize, ratio: Double) -> Double { keep(min((size.width - 2*BookGrid.edge - 2)/2, (size.height - 2*BookGrid.edge - BookGrid.label - 1)*ratio)) }
 
     /// Wird beim Zeichnen gefragt und merkt sich dabei den neuen Stand.
     func range(_ now: BookGrid) -> Range<Int> {
