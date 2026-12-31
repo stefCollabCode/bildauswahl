@@ -46,15 +46,6 @@ for arch in arm64 x86_64; do
   xcrun swiftc -O -module-cache-path "$stage/modules" -target "$arch-apple-macos14.0" App.swift AllTexts.swift BookDates.swift BookGuide.swift Analysis.swift BookCover.swift BookDesign.swift BookMove.swift BookPages.swift BookPhotos.swift BookPreview.swift BookStages.swift BookReview.swift BookShelf.swift BookText.swift BookWall.swift BookStrip.swift BookZoom.swift CaptionIdeas.swift Commands.swift CoverLayouts.swift Dates.swift Editor.swift Edits.swift ExportProgress.swift FolderCleanup.swift PageLayouts.swift PanelKit.swift FolderRename.swift Interface.swift Komoot.swift Library.swift Loading.swift MapPress.swift MapStyles.swift MapTiles.swift PhotoImport.swift PhotoNotes.swift PhotoPeriod.swift PhotoSearch.swift Places.swift Projects.swift Providers.swift Review.swift StageList.swift Stages.swift TextStyles.swift TextWriting.swift Tours.swift Welcome.swift -o "$stage/$arch"
 done
 lipo -create "$stage/arm64" "$stage/x86_64" -output "$app/Contents/MacOS/Bildauswahl"
-
-# Das Hilfsprogramm für Vorschläge zu Bildunterschriften braucht das SDK von macOS 27. Fehlt es, entsteht die App ohne diese Vorschläge.
-describe="$app/Contents/Helpers/Describe"
-mkdir -p "$app/Contents/Helpers"
-while IFS= read -r sdk; do
-  if SDKROOT="$sdk" xcrun swiftc -O -parse-as-library -module-cache-path "$stage/modules-helper" -target arm64-apple-macos27.0 helper/Describe.swift -o "$describe" >/dev/null 2>&1; then break; fi
-done < <({ find /Library/Developer/CommandLineTools/SDKs -maxdepth 1 -type d -name 'MacOSX[0-9]*.sdk' 2>/dev/null | sort -rV; env -u SDKROOT xcrun --sdk macosx --show-sdk-path 2>/dev/null; } || true)
-if [[ -x "$describe" ]]; then codesign --force --sign - "$describe"; echo "Mit Vorschlägen für Bildunterschriften"
-else rm -rf "$app/Contents/Helpers"; echo "Ohne Vorschläge für Bildunterschriften: Dafür fehlt das SDK von macOS 27."; fi
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 ditto "$app" "build/Bildauswahl.app"
