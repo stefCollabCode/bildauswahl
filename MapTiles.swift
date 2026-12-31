@@ -128,7 +128,7 @@ actor TileStore {
     }
     static let web: Fetch = { url in
         var request = URLRequest(url: url, timeoutInterval: 30)
-        request.setValue("Bildauswahl-Mac/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("Fotobuch-Mac/1.0", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let code = (response as? HTTPURLResponse)?.statusCode else { throw URLError(.badServerResponse) }
         // Wo es nichts zu zeigen gibt, fehlt die Kachel.

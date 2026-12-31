@@ -1574,7 +1574,7 @@ struct Workspace: View {
         .onChange(of:focused) { _,now in if !now { editor.showOriginal=false } }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in editor.showOriginal=false }
         .onCommand(#selector(NSResponder.selectAll(_:))) { if !confirming, !help { run(.pickAll) } }
-        .navigationTitle(design.active ? design.book.name : tour != nil ? tours[tour!]?.name ?? "Karten" : wall ? "Alle Fotobücher" : library.folder == nil ? "Bildauswahl" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
+        .navigationTitle(design.active ? design.book.name : tour != nil ? tours[tour!]?.name ?? "Karten" : wall ? "Alle Fotobücher" : library.folder == nil ? "Fotobuch" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
         .navigationSubtitle(design.active ? bookCount : tour != nil ? "Karten" : wall ? (shelf.books.count == 1 ? "1 Fotobuch" : "\(shelf.books.count) Fotobücher") : library.folder.map { sources.name($0.standardizedFileURL.path)+" · "+(items.count==1 ? "1 Foto" : "\(items.count) Fotos") } ?? "")
         .toolbar { toolbarItems }
         .modifier(OwnTitle(on:design.active && design.leaf == nil && !editor.active))
@@ -1732,7 +1732,7 @@ struct Workspace: View {
         }) {
             CommandFinder(enabled:enabled,choose:{ cmd in queued=cmd;help=false },close:{ help=false })
         }
-        .alert("Bildauswahl",isPresented:Binding(get:{library.error != nil || reviews.message != nil},set:{if !$0 {library.error=nil; reviews.message=nil}})) { Button("OK") {} } message:{ Text(library.error ?? reviews.message ?? "") }
+        .alert("Fotobuch",isPresented:Binding(get:{library.error != nil || reviews.message != nil},set:{if !$0 {library.error=nil; reviews.message=nil}})) { Button("OK") {} } message:{ Text(library.error ?? reviews.message ?? "") }
         .alert("Fotobuch",isPresented:Binding(get:{design.error != nil},set:{if !$0 {design.error=nil}})) { Button("OK") {} } message:{ Text(design.error ?? "") }
         .onAppear {
             focused=true
@@ -1753,9 +1753,9 @@ struct StatusPill: ViewModifier {
 /// Verschiebt Bilder schon beim Überfahren, so wie in der Fotos-App.
 /// Wo die Karten gerade liegen. Bewusst nicht beobachtet, damit das Merken nichts neu zeichnet.
 final class CardFrames { var rects=[URL:CGRect]() }
-@main struct BildauswahlApp: App {
+@main struct FotobuchApp: App {
     var body: some Scene {
-        Window("Bildauswahl",id:"studio") { Workspace() }.defaultSize(width:1240,height:800)
+        Window("Fotobuch",id:"studio") { Workspace() }.defaultSize(width:1240,height:800)
             .commands { AppMenus() }
         Settings { ProviderSettings() }
     }

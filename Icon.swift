@@ -2,7 +2,7 @@ import AppKit
 import ImageIO
 import SwiftUI
 
-// Bildauswahl app icon: an open book with one photo across both pages.
+// Fotobuch app icon: an open book with one photo across both pages.
 // Built like Apple's own icons: one idea, few large shapes, a plain gradient, light from above.
 // Drawn at 1024 px on Apple's icon grid (824 px body, 100 px margin).
 let size = 1024

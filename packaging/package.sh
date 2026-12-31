@@ -1,5 +1,5 @@
 #!/bin/bash
-# Packs build/Bildauswahl.app into a DMG and a ZIP for GitHub Releases.
+# Packs build/Fotobuch.app into a DMG and a ZIP for GitHub Releases.
 # Without signing secrets the app stays ad hoc signed (as built by build.sh).
 # With a Developer ID certificate in the keychain (DEVELOPER_ID_IDENTITY, or
 # found automatically when exactly one is installed), the app is re-signed with
@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-app="build/Bildauswahl.app"
+app="build/Fotobuch.app"
 out="dist"
 [[ -d "$app" ]] || { echo "Fehlt: $app (zuerst ./build.sh ausführen)" >&2; exit 1; }
 rm -rf "$out"; mkdir -p "$out"
@@ -43,7 +43,7 @@ fi
 
 if [[ -n "$identity" ]]; then
   echo "Signiere mit Developer ID: $identity"
-  codesign --force --options runtime --timestamp --entitlements packaging/Bildauswahl.entitlements --sign "$identity" "$app"
+  codesign --force --options runtime --timestamp --entitlements packaging/Fotobuch.entitlements --sign "$identity" "$app"
   codesign --verify --strict --verbose=2 "$app"
 else
   echo "Keine Developer ID gesetzt: App bleibt ad hoc signiert."
@@ -64,7 +64,7 @@ notarize_file() {
 }
 
 # ZIP: notarize the app inside a temporary ZIP, staple the app, then zip again.
-zip="$out/Bildauswahl.zip"
+zip="$out/Fotobuch.zip"
 ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
 if $notarize; then
   notarize_file "$zip"
@@ -76,10 +76,10 @@ fi
 # DMG with the app and a link to /Applications for drag-and-drop install.
 stage=$(mktemp -d)
 trap 'rm -rf "$stage" "${key_dir:-}"' EXIT
-ditto "$app" "$stage/Bildauswahl.app"
+ditto "$app" "$stage/Fotobuch.app"
 ln -s /Applications "$stage/Programme"
-dmg="$out/Bildauswahl.dmg"
-hdiutil create -volname "Bildauswahl $version" -srcfolder "$stage" -ov -format UDZO "$dmg"
+dmg="$out/Fotobuch.dmg"
+hdiutil create -volname "Fotobuch $version" -srcfolder "$stage" -ov -format UDZO "$dmg"
 if [[ -n "$identity" ]]; then
   codesign --force --timestamp --sign "$identity" "$dmg"
 fi
@@ -91,8 +91,8 @@ if $notarize; then
 fi
 
 # Versioned copies for the archive, stable names for /releases/latest/download/.
-cp "$dmg" "$out/Bildauswahl-$version.dmg"
-cp "$zip" "$out/Bildauswahl-$version.zip"
+cp "$dmg" "$out/Fotobuch-$version.dmg"
+cp "$zip" "$out/Fotobuch-$version.zip"
 (cd "$out" && shasum -a 256 *.dmg *.zip > SHA256SUMS.txt)
 echo "Fertig: $out/ (Version $version, notarisiert: $notarize)"
 ls -l "$out"

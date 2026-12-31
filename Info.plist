@@ -5,11 +5,11 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>de</string>
 	<key>CFBundleDisplayName</key>
-	<string>Bildauswahl</string>
+	<string>Fotobuch</string>
 	<key>CFBundleExecutable</key>
-	<string>Bildauswahl</string>
+	<string>Fotobuch</string>
 	<key>CFBundleIconFile</key>
-	<string>Bildauswahl</string>
+	<string>Fotobuch</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.stefcollabcode.bildauswahl</string>
 	<key>CFBundleLocalizations</key>
@@ -17,13 +17,13 @@
 		<string>de</string>
 	</array>
 	<key>CFBundleName</key>
-	<string>Bildauswahl</string>
+	<string>Fotobuch</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.16.0</string>
+	<string>1.17.0</string>
 	<key>CFBundleVersion</key>
-	<string>36</string>
+	<string>37</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.photography</string>
 	<key>LSMinimumSystemVersion</key>
@@ -31,6 +31,6 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Bildauswahl kopiert von dir gewählte Alben und Fotos in einen Ordner, damit du sie sichten kannst. Deine Mediathek wird nicht verändert.</string>
+	<string>Die App „Fotobuch“ kopiert von dir gewählte Alben und Fotos in einen Ordner, damit du sie sichten kannst. Deine Mediathek wird nicht verändert.</string>
 </dict>
 </plist>

@@ -1,6 +1,8 @@
-# Bildauswahl
+# Fotobuch
 
 Mac-App, um aus vielen Fotos die schönsten auszuwählen und daraus ein Fotobuch zu gestalten. Läuft ab macOS 14 auf Apple Silicon und Intel. Ab macOS 26 schweben Leisten und Einstellungen als Liquid Glass über den Fotos, davor steht dort das gewohnte Material.
+
+Bis Version 1.16 hieß die App „Bildauswahl“. Fotobücher, Einstellungen und Schlüssel bleiben beim Umstieg erhalten, deshalb steht der alte Name noch in der internen Kennung und den Ordnern dazu. Gibt es schon einen Ordner `Bilder/Bildauswahl`, gehen Importe weiter dorthin.
 
 ## Bauen und starten
 
@@ -9,7 +11,7 @@ Du brauchst Apples Command Line Tools oder Xcode mit dem macOS-26-SDK oder neuer
 ```sh
 xcode-select --install  # einmalig, falls die Entwicklerwerkzeuge fehlen
 ./build.sh
-open "build/Bildauswahl.app"
+open "build/Fotobuch.app"
 ```
 
 Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Programme“.
@@ -125,7 +127,7 @@ Die Originaldateien bleiben unverändert. Auch der Ausschnitt lässt sich jederz
 
 ## Fotos aus der Fotos-App
 
-Der Import kopiert die Fotos eines Albums nach `Bilder/Bildauswahl/<Albumname>` und öffnet den Ordner. Den Zielordner kannst du im Import-Fenster ändern. Bearbeitete Fotos kommen in der bearbeiteten Fassung, Videos werden übersprungen. Die Mediathek wird nur gelesen. Ein erneuter Import desselben Albums holt nur neue und geänderte Fotos, Kopien von inzwischen entfernten Fotos bleiben im Ordner.
+Der Import kopiert die Fotos eines Albums nach `Bilder/Fotobuch/<Albumname>` und öffnet den Ordner. Den Zielordner kannst du im Import-Fenster ändern. Bearbeitete Fotos kommen in der bearbeiteten Fassung, Videos werden übersprungen. Die Mediathek wird nur gelesen. Ein erneuter Import desselben Albums holt nur neue und geänderte Fotos, Kopien von inzwischen entfernten Fotos bleiben im Ordner.
 
 Statt eines Albums kannst du auch einzelne Fotos aus der ganzen Mediathek wählen oder mit „Zeitraum wählen …“ alle Fotos zwischen zwei Daten suchen und daraus auswählen. Sie sammeln sich im Ordner `Einzelne Fotos`, weitere Fotos kommen einfach dazu. Hast du einen eigenen Zielordner festgelegt, landen alle Fotos direkt darin, ohne Unterordner.
 
@@ -135,4 +137,4 @@ Apple Vision und Modelle über LM Studio laufen auf dem Mac. Wählst du OpenAI o
 
 ## Herkunft und Lizenz
 
-Bildauswahl basiert auf dem Quellcode von [Blitzbild](https://github.com/cmagnussen/blitzbild-app) (Version 3.0.0, Commit `2fce6e3`), veröffentlicht unter der [MIT-Lizenz](LICENSE). Es ist ein unabhängiges Projekt, stammt nicht von den Blitzbild-Machern und wird nicht von ihnen empfohlen.
+Fotobuch basiert auf dem Quellcode von [Blitzbild](https://github.com/cmagnussen/blitzbild-app) (Version 3.0.0, Commit `2fce6e3`), veröffentlicht unter der [MIT-Lizenz](LICENSE). Es ist ein unabhängiges Projekt, stammt nicht von den Blitzbild-Machern und wird nicht von ihnen empfohlen.

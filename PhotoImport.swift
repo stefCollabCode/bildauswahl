@@ -118,8 +118,11 @@ private final class ResourceDownload: @unchecked Sendable {
 
 enum PhotosImport {
     static let rootKey = "photosImportFolder"
-    static var defaultRoot: URL {
-        FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("Bildauswahl", isDirectory: true)
+    static var defaultRoot: URL { defaultRoot(in: FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]) }
+    /// Die App hieß früher „Bildauswahl“. Gibt es deren Ordner schon, kommen neue Fotos weiter dorthin, sonst kopierte ein erneuter Import alles doppelt.
+    static func defaultRoot(in pictures: URL) -> URL {
+        let old = pictures.appendingPathComponent("Bildauswahl", isDirectory: true)
+        return FileManager.default.fileExists(atPath: old.path) ? old : pictures.appendingPathComponent("Fotobuch", isDirectory: true)
     }
     /// Der Ordner hieß früher „Einzelne Bilder“. Gibt es ihn schon, kommen neue Fotos weiter dorthin.
     static var singlesName: String {
@@ -175,14 +178,14 @@ enum PhotosImport {
     static func run(picked ids: [String], progress: @escaping @MainActor (Int, Int) -> Void) async throws -> ImportResult {
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: imagesOnly)
         guard assets.count > 0 else {
-            throw ReviewError("Bildauswahl hat auf die gewählten Fotos keinen Zugriff. Erlaube in den Systemeinstellungen unter „Datenschutz & Sicherheit“ → „Fotos“ den vollen Zugriff.")
+            throw ReviewError("Die App „Fotobuch“ hat auf die gewählten Fotos keinen Zugriff. Erlaube in den Systemeinstellungen unter „Datenschutz & Sicherheit“ → „Fotos“ den vollen Zugriff.")
         }
         let (folder, index) = try destination(for: Album(id: "einzelne-bilder", name: singlesName, count: assets.count))
         let result = try await copy(assets, to: folder, index: index, progress: progress)
         let missing = ids.count - assets.count
         guard missing > 0 else { return result }
         return ImportResult(folder: folder, total: ids.count, failed: result.failed + missing,
-                            reason: result.reason ?? "Auf einige Fotos hat Bildauswahl keinen Zugriff.")
+                            reason: result.reason ?? "Auf einige Fotos hat die App „Fotobuch“ keinen Zugriff.")
     }
 
     /// Ein selbst gewählter Zielordner nimmt alle Bilder direkt auf, ohne Unterordner.
@@ -285,7 +288,7 @@ struct PhotosImportPanel: View {
             case .loading:
                 HStack { ProgressView().controlSize(.small); Text("Lese deine Alben …") }.frame(maxWidth: .infinity, minHeight: 200)
             case .denied:
-                Text("Bildauswahl darf nicht auf deine Fotos zugreifen. Erlaube den Zugriff in den Systemeinstellungen unter „Datenschutz & Sicherheit“ → „Fotos“ und öffne dieses Fenster dann neu.")
+                Text("Die App „Fotobuch“ darf nicht auf deine Fotos zugreifen. Erlaube den Zugriff in den Systemeinstellungen unter „Datenschutz & Sicherheit“ → „Fotos“ und öffne dieses Fenster dann neu.")
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Systemeinstellungen öffnen") {
                     if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos") { NSWorkspace.shared.open(u) }
@@ -376,7 +379,7 @@ struct PhotosImportPanel: View {
                     .lineLimit(1).truncationMode(.middle).help(targetPath)
             }
             Spacer()
-            if !customRoot.isEmpty { Button("Zurücksetzen") { customRoot = ""; message = nil }.help("Wieder den Ordner Bilder/Bildauswahl verwenden") }
+            if !customRoot.isEmpty { Button("Zurücksetzen") { customRoot = ""; message = nil }.help("Wieder den Ordner Bilder/\(PhotosImport.defaultRoot.lastPathComponent) verwenden") }
             Button("Ändern …", action: chooseTarget)
         }
     }
