@@ -162,6 +162,11 @@ struct BookLettering: Codable, Equatable, Sendable {
         func wide(_ t: String) -> Double { t.isEmpty ? 0 : CTLineGetTypographicBounds(line(t, inside: inside).line, nil, nil, nil) }
         let (l, r) = Self.edges(slot, inside: inside, format), n = wide(note); return n <= Self.share(n, wide(place ?? ""), (r - l)/BookCover.mm).note
     }
+    /// Das Zeichen einer Bildunterschrift, das `x` Millimeter hinter ihrem Anfang steht.
+    func index(_ note: String, at x: Double, inside: Bool) -> Int {
+        let line = line(note.trimmingCharacters(in: .whitespacesAndNewlines), inside: inside).line
+        return max(0, CTLineGetStringIndexForPosition(line, CGPoint(x: x/BookCover.mm, y: 0))) + BookText.lead(note)
+    }
     /// Wo Bildunterschrift und Ortsname auf der Seite stehen, zum Anklicken.
     func areas(_ text: String?, _ slot: CGRect, inside: Bool, _ format: BookFormat, note: String?) -> (note: CGRect?, place: CGRect?) {
         func wide(_ t: String?) -> Double { t.flatMap { $0.isEmpty ? nil : CTLineGetTypographicBounds(line($0, inside: inside).line, nil, nil, nil) } ?? 0 }
@@ -245,6 +250,8 @@ struct BookTextView: View {
     var frames: SlotFrames?
     @State private var draft: BookText?
     @State private var middle = (x: false, y: false)
+    /// Wo im Feld geklickt wurde, in Punkt. Dort beginnt das Schreiben.
+    @State private var start: CGPoint?
     @Environment(\.bookPlain) private var plain
     var body: some View {
         let format = design.format, now = draft ?? text, box = now.frame(format), chosen = !plain && design.page == page && design.text == text.id, writing = chosen && design.typing
@@ -265,13 +272,13 @@ struct BookTextView: View {
                         else if text.isEmpty { Rectangle().strokeBorder(.gray.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4])) }
                     }
                     .onHover { ($0 ? NSCursor.openHand : NSCursor.arrow).set() }
-                    .onTapGesture { design.pickText(page, text.id, typing: true); design.asks += 1 }
+                    .onTapGesture { p in start = CGPoint(x: (p.x/scale - now.pad)/BookCover.mm, y: (p.y/scale - now.pad)/BookCover.mm); design.pickText(page, text.id, typing: true); design.asks += 1 }
                     .highPriorityGesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("book")).onChanged { v in
                         design.pickText(page, text.id)
                         let next = text.moved(v.translation.width/scale, v.translation.height/scale, format); draft = next.text; middle = next.middle
                     }.onEnded { _ in finish() })
                     .contextMenu {
-                        Button("Bearbeiten") { design.pickText(page, text.id, typing: true); design.asks += 1 }
+                        Button("Bearbeiten") { start = nil; design.pickText(page, text.id, typing: true); design.asks += 1 }
                         Button("Kopieren") { design.takeText(page, text.id) }
                         Button("Duplizieren") { design.copyText(page, text.id) }
                         Button("Text löschen") { design.deleteText(page, text.id) }
@@ -285,7 +292,7 @@ struct BookTextView: View {
                     .frame(width: size.width, height: size.height).offset(x: box.minX*scale, y: box.minY*scale)
                 if writing {
                     let mm = BookCover.mm, inner = box.insetBy(dx: now.pad, dy: now.pad)
-                    PageWriting(text: now, size: CGSize(width: inner.width/mm, height: inner.height/mm), change: { words in design.setText(page, text.id, "words") { $0.text = words } },
+                    PageWriting(text: now, size: CGSize(width: inner.width/mm, height: inner.height/mm), start: start, change: { words in design.setText(page, text.id, "words") { $0.text = words } },
                                 done: { if design.text == text.id, design.typing { design.typing = false; design.leaveField() } },
                                 // Wurde gleich der nächste Text angeklickt, gehören ihm die Tasten.
                                 gone: { if !design.typing, design.field == nil, !(NSApp.keyWindow?.firstResponder is NSText) { design.leaveField() } })
@@ -305,6 +312,22 @@ struct BookTextView: View {
             .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("book")).onChanged { draft = text.widened($0.translation.width/scale, left: left, format) }.onEnded { _ in finish() })
             .offset(x: (left ? box.minX : box.maxX)*scale - 9, y: box.midY*scale - 9)
             .help("Breite ändern").accessibilityHidden(true)
+    }
+}
+
+extension BookText {
+    /// Leerzeichen am Anfang, die im Buch nicht mitgedruckt werden.
+    static func lead(_ text: String) -> Int { (text as NSString).length - (String(text.drop { $0.isWhitespace }) as NSString).length }
+    /// Das Zeichen an einer Stelle in einem umbrochenen Text. Alles in Punkt, gezählt ab der linken oberen Ecke.
+    static func index(_ text: NSAttributedString, width: Double, at p: CGPoint) -> Int {
+        let tall = 100000.0, frame = CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(text), CFRange(), CGPath(rect: CGRect(x: 0, y: 0, width: width, height: tall), transform: nil), nil)
+        let lines = CTFrameGetLines(frame) as! [CTLine]; guard !lines.isEmpty else { return 0 }
+        var starts = [CGPoint](repeating: .zero, count: lines.count); CTFrameGetLineOrigins(frame, CFRange(), &starts)
+        // Die erste Zeile, deren Unterlängen unter der Stelle liegen, sonst die letzte.
+        let n = lines.indices.first { i in var down: CGFloat = 0; CTLineGetTypographicBounds(lines[i], nil, &down, nil); return p.y <= tall - starts[i].y + down } ?? lines.count - 1
+        let range = CTLineGetStringRange(lines[n]), at = max(range.location, CTLineGetStringIndexForPosition(lines[n], CGPoint(x: p.x - starts[n].x, y: 0)))
+        // Hinter dem Umbruch begänne schon die nächste Zeile.
+        return n < lines.count - 1 ? min(at, range.location + range.length - 1) : at
     }
 }
 

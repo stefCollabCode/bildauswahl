@@ -139,7 +139,7 @@ struct SideField: View {
                 Text("Nichts").tag(BookDesign.Side.none); Text("Datum").tag(BookDesign.Side.date); Text("Text").tag(BookDesign.Side.text)
             }.pickerStyle(.segmented).labelsHidden().help("Steht bei dem Foto auch der Ort, kommt es nach links, sonst nach rechts.")
             if side == .text {
-                WritingField(text: Binding(get: { note.text }, set: { write($0) }), focused: { focused = $0; if !$0 { design.left(.note) } }, escape: design.leaveField, name: "Bildunterschrift", tabs: true, eager: design.field == .note).frame(height: 44).padding(2)
+                WritingField(text: Binding(get: { note.text }, set: { write($0) }), focused: { focused = $0; if !$0 { design.left(.note) } }, escape: design.leaveField, name: "Bildunterschrift", tabs: true, eager: design.field == .note, caret: design.caret).frame(height: 44).padding(2)
                     .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Color.accentColor : .gray.opacity(0.4), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
                     .overlay(alignment: .topLeading) { if note.text.isEmpty { Text("Eigener Text").foregroundStyle(.secondary).padding(.leading, 11).padding(.top, 6).allowsHitTesting(false) } }
                 if design.cutsNote(file) { PanelNote("Der Text ist zu lang für eine Zeile unter dem Foto und wird am Ende gekürzt.", warn: true) }

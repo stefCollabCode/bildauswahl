@@ -25,6 +25,8 @@ import SwiftUI
     /// Ein Feld in der Leiste, in dem gleich geschrieben wird, weil sein Text im Buch angeklickt wurde. `place` zeigt nur die Schalter zum Ort.
     enum Field: Equatable { case note, place, title, subtitle }
     @Published var field: Field?
+    /// Das angeklickte Zeichen in diesem Text. Dort steht zuerst der Cursor, ohne Angabe am Ende.
+    private(set) var caret: Int?
     /// Zählt hoch, wenn Ort oder Datum eines Fotos festgelegt wurden.
     @Published private(set) var renewed = 0
     /// Ein neuer Text wartet auf den Klick an seine Stelle.
@@ -538,10 +540,10 @@ import SwiftUI
         inspect(spot); swapping = nil; framing = next
     }
     /// Klick auf einen Text unter einem Foto oder auf dem Cover: öffnet rechts sein Feld.
-    func open(_ field: Field, page: UUID, slot: Int? = nil) {
+    func open(_ field: Field, page: UUID, slot: Int? = nil, caret: Int? = nil) {
         guard placing == nil else { return }
         self.page = page; self.slot = slot; text = nil; lastChange = nil
-        self.field = field; details += 1
+        self.caret = caret; self.field = field; details += 1
     }
     /// Das Schreiben in diesem Feld ist beendet.
     func left(_ field: Field) { if self.field == field { self.field = nil } }
@@ -785,11 +787,12 @@ private struct BookCaption: View {
 
 /// Unsichtbare Fläche über einem gezeichneten Text. Ein Klick öffnet rechts sein Feld.
 struct TextSpot: View {
-    let box: CGRect, scale: Double, name: String, open: () -> Void
+    /// `open` bekommt die angeklickte Stelle in Millimetern, gezählt ab der linken oberen Ecke von `box`.
+    let box: CGRect, scale: Double, name: String, open: (CGPoint) -> Void
     var body: some View {
         Color.clear.contentShape(Rectangle()).frame(width: box.width*scale, height: box.height*scale)
-            .onHover { ($0 ? NSCursor.pointingHand : NSCursor.arrow).set() }.onTapGesture(perform: open).help(name)
-            .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(name)
+            .onHover { ($0 ? NSCursor.pointingHand : NSCursor.arrow).set() }.onTapGesture { open(CGPoint(x: $0.x/scale, y: $0.y/scale)) }.help(name)
+            .accessibilityElement().accessibilityAddTraits(.isButton).accessibilityLabel(name).accessibilityAction { open(CGPoint(x: box.width, y: box.height)) }
             .offset(x: box.minX*scale, y: box.minY*scale)
     }
 }
@@ -822,8 +825,10 @@ struct BookPageView: View {
                     BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.inside(i, slots, format), format: format, scale: scale, lettering: design.book.lettering ?? BookLettering(), dark: BookPaper.dark(design.book.paper(sheet)), text: named[i], note: lefts[i], ask: labelled)
                     if !plain, design.swapping == nil {
                         let at = (design.book.lettering ?? BookLettering()).areas(named[i], slot, inside: sheet.inside(i, slots, format), format, note: lefts[i])
-                        if let box = at.note { TextSpot(box: box, scale: scale, name: design.book.note(photo.file) == nil ? "Datum ändern" : "Bildunterschrift ändern") { design.open(.note, page: sheet.id, slot: i) } }
-                        if let box = at.place { TextSpot(box: box, scale: scale, name: "Ortsbeschriftung ändern") { design.open(.place, page: sheet.id, slot: i) } }
+                        if let box = at.note { TextSpot(box: box, scale: scale, name: design.book.note(photo.file) == nil ? "Datum ändern" : "Bildunterschrift ändern") { p in
+                            design.open(.note, page: sheet.id, slot: i, caret: design.book.notes?[photo.file].flatMap { (design.book.lettering ?? BookLettering()).index($0.text, at: p.x, inside: sheet.inside(i, slots, format)) })
+                        } }
+                        if let box = at.place { TextSpot(box: box, scale: scale, name: "Ortsbeschriftung ändern") { _ in design.open(.place, page: sheet.id, slot: i) } }
                     }
                 }
             }

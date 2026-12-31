@@ -8,6 +8,19 @@ final class WritingView: NSTextView {
     var focused: (Bool) -> Void = { _ in }
     /// Beim Erscheinen gleich schreiben können.
     var eager = false
+    /// Wo der Cursor dann steht. Ohne Angabe am Ende.
+    var start: (WritingView) -> Int? = { _ in nil }
+    /// Übernimmt einen Text, der sich außerhalb geändert hat. Der Cursor bleibt dabei an seiner Stelle im Text.
+    func take(_ new: String) {
+        guard string != new else { return }
+        let a = string as NSString, b = new as NSString, old = selectedRange()
+        var head = 0; while head < min(a.length, b.length), a.character(at: head) == b.character(at: head) { head += 1 }
+        var tail = 0; while tail < min(a.length, b.length) - head, a.character(at: a.length - 1 - tail) == b.character(at: b.length - 1 - tail) { tail += 1 }
+        // Vor dem Einsetzen rechnen: `a` zeigt danach schon den neuen Text.
+        func moved(_ i: Int) -> Int { i < head ? i : i >= a.length - tail ? i + b.length - a.length : min(i, b.length - tail) }
+        let from = max(0, min(b.length, moved(old.location))), to = max(from, min(b.length, moved(NSMaxRange(old))))
+        string = new; setSelectedRange(NSRange(location: from, length: to - from))
+    }
     /// Baut die Ansicht auf. Das Nachschlagen übernimmt macOS auf diesem Mac.
     static func make() -> WritingView {
         let view = WritingView(frame: .zero)
@@ -28,7 +41,10 @@ final class WritingView: NSTextView {
         eager = false
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window else { return }
-            window.makeFirstResponder(self); self.setSelectedRange(NSRange(location: (self.string as NSString).length, length: 0))
+            window.makeFirstResponder(self)
+            let text = self.string as NSString, at = max(0, min(text.length, self.start(self) ?? text.length))
+            // Nie mitten in ein Zeichen, das aus mehreren Teilen besteht.
+            self.setSelectedRange(NSRange(location: at < text.length ? text.rangeOfComposedCharacterSequence(at: at).location : at, length: 0))
         }
     }
     override func becomeFirstResponder() -> Bool { let ok = super.becomeFirstResponder(); if ok { focused(true) }; return ok }
@@ -54,12 +70,12 @@ final class WritingCoordinator: NSObject, NSTextViewDelegate {
 struct WritingField: NSViewRepresentable {
     @Binding var text: String
     var focused: (Bool) -> Void = { _ in }, escape: () -> Void = {}
-    var name = "Text schreiben", tabs = false, eager = false
+    var name = "Text schreiben", tabs = false, eager = false, caret: Int?
     func makeCoordinator() -> WritingCoordinator { WritingCoordinator() }
     func makeNSView(context: Context) -> NSScrollView {
         let area = NSScrollView(), view = WritingView.make()
         view.font = .preferredFont(forTextStyle: .body); view.textColor = .labelColor; view.textContainerInset = NSSize(width: 4, height: 4)
-        view.autoresizingMask = [.width]; view.delegate = context.coordinator; view.string = text; view.eager = eager
+        view.autoresizingMask = [.width]; view.delegate = context.coordinator; view.string = text; view.eager = eager; view.start = { [caret] _ in caret }
         view.setAccessibilityLabel(name); context.coordinator.tabs = tabs
         area.documentView = view; area.hasVerticalScroller = true; area.autohidesScrollers = true; area.drawsBackground = false; area.borderType = .noBorder
         return area
@@ -69,13 +85,15 @@ struct WritingField: NSViewRepresentable {
         context.coordinator.change = { text = $0 }; view.escape = escape
         view.focused = { on in DispatchQueue.main.async { focused(on) } }
         // Während ein Akzent halb getippt ist, darf sich nichts ändern.
-        if view.string != text, !view.hasMarkedText() { view.string = text }
+        if !view.hasMarkedText() { view.take(text) }
     }
 }
 
 /// Das Schreibfeld auf der Seite. Es rechnet in Punkt wie der Druck und wird als Ganzes vergrößert, damit die Zeilen an denselben Stellen umbrechen.
 struct PageWriting: NSViewRepresentable {
     let text: BookText, size: CGSize
+    /// Die angeklickte Stelle in Punkt, dort steht zuerst der Cursor. Ohne sie am Ende.
+    var start: CGPoint?
     let change: (String) -> Void, done: () -> Void, gone: () -> Void
     final class Holder: NSView {
         let view = WritingView.make()
@@ -86,14 +104,15 @@ struct PageWriting: NSViewRepresentable {
         required init?(coder: NSCoder) { nil }
         override func setFrameSize(_ size: NSSize) { super.setFrameSize(size); fit() }
         private func fit() {
-            guard points.width > 0, points.height > 0, frame.width > 0, frame.height > 0 else { return }
-            setBoundsSize(points); view.minSize = points; view.frame = CGRect(origin: .zero, size: points)
+            guard points.width > 0, points.height > 0 else { return }
+            view.minSize = points; view.frame = CGRect(origin: .zero, size: points)
+            if frame.width > 0, frame.height > 0 { setBoundsSize(points) }
         }
     }
     func makeCoordinator() -> WritingCoordinator { WritingCoordinator() }
     func makeNSView(context: Context) -> Holder {
         let holder = Holder(), view = holder.view
-        view.string = text.text; view.eager = true; view.delegate = context.coordinator
+        view.string = text.text; view.eager = true; view.start = { [start] view in start.map(view.characterIndexForInsertion) }; view.delegate = context.coordinator
         view.setAccessibilityLabel("Text auf der Seite schreiben")
         return holder
     }
@@ -104,7 +123,7 @@ struct PageWriting: NSViewRepresentable {
         view.focused = { on in if !on { DispatchQueue.main.async { done() } } }
         holder.points = size
         guard !view.hasMarkedText() else { return }
-        if view.string != text.text { view.string = text.text }
+        view.take(text.text)
         let look = text.look
         var bare = text; bare.text = ""; bare.x = 0; bare.y = 0; bare.width = 0
         if context.coordinator.look != bare {
