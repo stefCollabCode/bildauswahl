@@ -11,23 +11,31 @@ struct BookFace: Sendable {
     private static let known: NSCache<NSString, CGImage> = { let c = NSCache<NSString, CGImage>(); c.totalCostLimit = 48*1024*1024; return c }()
 
     /// Fotos in der Reihenfolge, in der sie für die Kachel infrage kommen: vorne auf dem Cover, sonst auf dem Cover, dann das erste im Buch.
-    static func candidates(_ book: BookLayout) -> [BookPhoto] {
-        var result = [BookPhoto]()
+    /// `slot` ist die Form des Felds auf dem Cover, Breite durch Höhe.
+    static func candidates(_ book: BookLayout) -> [(photo: BookPhoto, slot: Double)] {
+        var result = [(photo: BookPhoto, slot: Double)]()
         if let cover = book.cover, let shape = CoverShape(BookFormat.find(book.format) ?? BookFormat.all[0], pages: book.pages.count) {
             func seen(_ area: CGRect) -> Double { let i = area.intersection(shape.front0); return i.isNull ? 0 : i.width*i.height }
-            result = cover.frames(shape).sorted { (seen($0.value), -$0.key) > (seen($1.value), -$1.key) }.compactMap { cover.shown($0.key) }
+            result = cover.frames(shape).sorted { (seen($0.value), -$0.key) > (seen($1.value), -$1.key) }.compactMap { i, area in cover.shown(i).map { ($0, area.width/area.height) } }
         }
-        if let first = book.pages.lazy.flatMap(\.photos).compactMap({ $0 }).first ?? book.album.first.map({ BookPhoto(file: $0) }) { result.append(first) }
+        if let first = book.pages.lazy.flatMap(\.photos).compactMap({ $0 }).first ?? book.album.first.map({ BookPhoto(file: $0) }) { result.append((BookPhoto(file: first.file), 1)) }
         return result
     }
-    /// Schneidet ein Quadrat aus, an der Stelle und in der Vergrößerung, die im Buch gewählt sind. Verzerrt wird nichts.
-    static func square(_ image: CGImage, _ photo: BookPhoto) -> CGImage? {
-        let w = Double(image.width), h = Double(image.height), crop = photo.crop(image: w/h, slot: 1), edge = min(crop.width*w, crop.height*h)
-        let side = min(Self.side, Int(edge)), k = Double(side)/edge
+    /// Der Teil des Fotos, aus dem das Quadrat kommt: das ganze Foto oder, wenn der Ausschnitt auf dem Cover von Hand gewählt ist, nur dieser. In Bildpunkten von oben links.
+    static func source(_ size: CGSize, _ photo: BookPhoto, slot: Double) -> CGRect {
+        let whole = CGRect(origin: .zero, size: size)
+        guard photo.x != 0.5 || photo.y != 0.5 || photo.zoom != 1 else { return whole }
+        let c = photo.crop(image: size.width/size.height, slot: photo.shape ?? slot)
+        return CGRect(x: c.minX*size.width, y: c.minY*size.height, width: c.width*size.width, height: c.height*size.height).integral.intersection(whole)
+    }
+    /// Schneidet ein Quadrat so aus, dass Gesichter, Menschen, Tiere und Auffälliges gut darin liegen. Verzerrt wird nichts.
+    static func square(_ image: CGImage, _ photo: BookPhoto, slot: Double) -> CGImage? {
+        guard let part = image.cropping(to: source(CGSize(width: image.width, height: image.height), photo, slot: slot)) else { return nil }
+        let crop = SmartCrop.square(part), side = min(Self.side, Int(crop.width)), k = Double(side)/crop.width
         guard side > 0, let c = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         c.interpolationQuality = .high
         // Der Ausschnitt zählt von oben, die Zeichenfläche von unten.
-        c.draw(image, in: CGRect(x: -crop.minX*w*k, y: -(1 - crop.maxY)*h*k, width: w*k, height: h*k))
+        c.draw(part, in: CGRect(x: -crop.minX*k, y: -(Double(part.height) - crop.maxY)*k, width: Double(part.width)*k, height: Double(part.height)*k))
         return c.makeImage()
     }
 
@@ -36,15 +44,15 @@ struct BookFace: Sendable {
         let photos = candidates(book)
         guard let first = photos.first else { return face }
         var edits = [URL: PhotoEdit]()
-        for url in photos.map({ BookPhoto.url($0.file) }) { try? EditStore.shared.prepare(url.deletingLastPathComponent()); edits[url] = EditStore.shared[url] }
-        let key = photos.map { p in let url = BookPhoto.url(p.file); return "\(PreviewMemory.key(url, 0, edits[url]?.key ?? ""))|\(p.x)|\(p.y)|\(p.zoom)" }.joined(separator: "|") as NSString
+        for url in photos.map({ BookPhoto.url($0.photo.file) }) { try? EditStore.shared.prepare(url.deletingLastPathComponent()); edits[url] = EditStore.shared[url] }
+        let key = photos.map { p, slot in let url = BookPhoto.url(p.file); return "\(PreviewMemory.key(url, 0, edits[url]?.key ?? ""))|\(p.x)|\(p.y)|\(p.zoom)|\(p.shape ?? slot)" }.joined(separator: "|") as NSString
         if let ready = known.object(forKey: key) { face.image = ready; return face }
         let changes = edits
-        let image = await Loading.run(BookPhoto.url(first.file)) { () -> CGImage? in
+        let image = await Loading.run(BookPhoto.url(first.photo.file)) { () -> CGImage? in
             // Fehlt ein Foto, kommt das nächste dran.
-            for photo in photos {
+            for (photo, slot) in photos {
                 let url = BookPhoto.url(photo.file)
-                if let raw = preview(url, pixels: 1600), let done = Darkroom.render(raw, changes[url] ?? PhotoEdit()), let tile = square(done, photo) { return tile }
+                if let raw = preview(url, pixels: 1600), let done = Darkroom.render(raw, changes[url] ?? PhotoEdit()), let tile = square(done, photo, slot: slot) { return tile }
             }
             return nil
         }
