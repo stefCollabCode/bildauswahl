@@ -114,22 +114,25 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
 
     /// Die Bildfelder auf der Seite. `aspects` ist Breite durch Höhe je Bild, leere Felder zählen als 3:2.
     /// Ortsnamen ändern daran nichts: Sie stehen im Abstand unter dem Foto, beim untersten im Seitenrand.
-    func frames(_ format: BookFormat, aspects: [Double?]) -> [CGRect] {
+    /// Mit `height` werden die Felder zusammen nur so hoch, damit sie zur Seite daneben passen. Abstände und Mitte bleiben.
+    func frames(_ format: BookFormat, aspects: [Double?], height: Double? = nil) -> [CGRect] {
         if let own { return own.frames(format, aspects: aspects) }
+        let height = levels ? height.map { min($0, format.inner.height) } : nil
         if style == .whole {
             var room = format.inner
             if count == 1, cells[0].width < 1 { room = CGRect(x: room.midX - Self.smallSize.width/2, y: room.midY - Self.smallSize.height/2, width: Self.smallSize.width, height: Self.smallSize.height) }
+            if let height { room = room.insetBy(dx: 0, dy: (room.height - height)/2) }
             let shapes = (0..<count).map { ($0 < aspects.count ? aspects[$0] : nil) ?? 1.5 }
             func groups(_ parts: [Int]) -> [[Double]] { var rest = shapes[...]; return parts.map { n in defer { rest = rest.dropFirst(n) }; return Array(rest.prefix(n)) } }
-            let fixed: [CGRect]?
             switch plan {
-            case .rows(let parts): fixed = Self.rows(groups(parts), room)
-            case .columns(let parts): fixed = Self.columns(groups(parts), room)
-            case nil: fixed = nil
+            case .rows(let parts): return Self.rows(groups(parts), room) ?? Self.whole(shapes, in: format.inner, low: room)
+            case .columns(let parts): return Self.columns(groups(parts), room) ?? Self.whole(shapes, in: format.inner, low: room)
+            case nil: return Self.whole(shapes, in: count == 1 ? room : format.inner, low: room)
             }
-            return fixed ?? Self.whole(shapes, in: room)
         }
-        let area = style == .bleed ? format.page : format.inner
+        var area = style == .bleed ? format.page : format.inner
+        // Gleichmäßig kleiner, damit die Fotos denselben Ausschnitt behalten.
+        if let height { let k = height/area.height; area = area.insetBy(dx: area.width*(1 - k)/2, dy: area.height*(1 - k)/2) }
         let half = (style == .bleed ? Self.bleedGap : Self.gap)/2
         return cells.map { cell in
             let left = area.minX + cell.minX*area.width + (cell.minX > 0.001 ? half : 0), right = area.minX + cell.maxX*area.width - (cell.maxX < 0.999 ? half : 0)
@@ -138,18 +141,23 @@ struct BookTemplate: Identifiable, Equatable, Sendable {
         }
     }
 
+    /// Ob sich die Höhe an die Seite daneben anpassen darf. Randlose und eigene Layouts bleiben genau, wie sie sind, das kleine Foto in der Mitte auch.
+    var levels: Bool { own == nil && (style == .margin || style == .whole && cells.first?.width == 1) }
+
     /// Sucht die Aufteilung in Zeilen oder Spalten, in der die unbeschnittenen Bilder am größten werden.
-    private static func whole(_ aspects: [Double], in area: CGRect) -> [CGRect] {
+    /// Gezeichnet wird sie in `low`. So bleibt die Aufteilung gleich, auch wenn die Seite etwas niedriger wird.
+    private static func whole(_ aspects: [Double], in area: CGRect, low: CGRect) -> [CGRect] {
         var best = [CGRect](), top = -1.0
         for cut in 0..<(1 << (aspects.count - 1)) {
             var groups = [[Double]]()
             for (i, a) in aspects.enumerated() {
                 if i == 0 || cut & (1 << (i - 1)) != 0 { groups.append([a]) } else { groups[groups.count - 1].append(a) }
             }
-            for found in [rows(groups, area), columns(groups, area)].compactMap({ $0 }) {
+            for arrange in [rows, columns] {
+                guard let found = arrange(groups, area) else { continue }
                 // Die Wurzel bevorzugt ausgeglichene Größen vor einem riesigen und lauter winzigen Bildern.
                 let score = found.reduce(0) { $0 + ($1.width*$1.height).squareRoot() }
-                if score > top + 0.001 { top = score; best = found }
+                if score > top + 0.001 { top = score; best = low == area ? found : arrange(groups, low) ?? found }
             }
         }
         return best
@@ -251,14 +259,21 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     /// Ob sich die Felder nach der Form der Fotos richten.
     var adapts: Bool { layout.style == .whole || own?.whole == true }
     /// Die Fotofelder. Ein Foto, das beim Tauschen seinen Ausschnitt behalten hat, liegt so groß wie möglich in der Mitte seines Felds.
-    func slots(_ format: BookFormat, aspects: [Double?]) -> [CGRect] {
+    func slots(_ format: BookFormat, aspects: [Double?], height: Double? = nil) -> [CGRect] {
         let shapes = photos.map { $0?.shape }, shown = aspects.enumerated().map { i, a in (i < shapes.count ? shapes[i] : nil) ?? a }
         let held = held
-        return layout.frames(format, aspects: held ?? shown).enumerated().map { i, box in
+        return layout.frames(format, aspects: held ?? shown, height: height).enumerated().map { i, box in
             guard let s = held != nil ? (i < shown.count ? shown[i] : nil) : !adapts && i < shapes.count ? shapes[i] : nil, s > 0 else { return box }
             let w = min(box.width, box.height*s), h = w/s
             return CGRect(x: box.midX - w/2, y: box.midY - h/2, width: w, height: h)
         }
+    }
+    /// Oberkante und Unterkante aller Felder zusammen, nil ohne Fotos.
+    func extent(_ format: BookFormat, aspects: [Double?]) -> (top: Double, bottom: Double)? {
+        guard map == nil, photos.contains(where: { $0 != nil }) else { return nil }
+        let shown = photos.indices.map { photos[$0]?.shape ?? (aspects.indices.contains($0) ? aspects[$0] : nil) }, boxes = layout.frames(format, aspects: held ?? shown)
+        guard let top = boxes.map(\.minY).min(), let bottom = boxes.map(\.maxY).max() else { return nil }
+        return (top, bottom)
     }
     /// Alle Fotos füllen ihr Feld wieder, und die Felder richten sich wieder nach den Fotos.
     mutating func fill() { forms = nil; for i in photos.indices { photos[i]?.shape = nil } }
@@ -273,11 +288,11 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     /// Die Fotofelder und die Ortsnamen, die dabei stehen. `place` liefert den Ort eines Fotos.
     /// Das Land steht nur bei Fotos aus `countries`, denn in einem Reisebuch ist es fast immer dasselbe.
     /// Sind alle Fotos einer Seite am selben Ort, steht er nur einmal da, beim Foto unten rechts. Sind dort einzelne ausgeschaltet, steht er bei jedem übrigen.
-    func placed(_ format: BookFormat, aspects: [Double?], captions: Bool, own: [String: Bool]? = nil, countries: [String]?, place: (String) -> Place?) -> (frames: [CGRect], named: [Int: String]) {
+    func placed(_ format: BookFormat, aspects: [Double?], height: Double? = nil, captions: Bool, own: [String: Bool]? = nil, countries: [String]?, place: (String) -> Place?) -> (frames: [CGRect], named: [Int: String]) {
         let used = photos.indices.filter { photos[$0] != nil }
         var texts = [Int: String]()
         if captions || own != nil { for i in used { if let file = photos[i]?.file, own?[file] ?? captions, let text = place(file)?.text(country: countries?.contains(file) ?? false), !text.isEmpty { texts[i] = text } } }
-        let frames = slots(format, aspects: aspects)
+        let frames = slots(format, aspects: aspects, height: height)
         guard !texts.isEmpty else { return (frames, [:]) }
         // Verglichen wird ohne Land. Ist es bei einem der Fotos eingeschaltet, steht es auch beim gemeinsamen Namen.
         let same = Set(used.map { photos[$0].flatMap { place($0.file) } })
@@ -356,6 +371,23 @@ struct BookLayout: Codable, Equatable, Sendable {
             if page == BookCover.id { if cover?.photos.indices.contains(slot) == true { cover?.photos[slot] = newValue } }
             else if let i = pages.firstIndex(where: { $0.id == page }), pages[i].photos.indices.contains(slot) { pages[i].photos[slot] = newValue }
         }
+    }
+    /// Bis zu diesem Anteil der Höhe werden zwei Seiten nebeneinander gleich hoch. Bei einer vollen Seite ist das je 1 cm oben und unten.
+    static let near = 1.0/9
+    /// Die Seite, die im aufgeschlagenen Buch daneben liegt. Seite 1 liegt allein rechts.
+    func beside(_ page: UUID) -> BookSheet? {
+        guard let i = pages.firstIndex(where: { $0.id == page }), i > 0 else { return nil }
+        let k = i % 2 == 1 ? i + 1 : i - 1; return pages.indices.contains(k) ? pages[k] : nil
+    }
+    /// Höhe, auf die eine Seite kleiner wird, damit sie mit der Seite daneben oben und unten übereinstimmt. nil heißt: Sie bleibt, wie sie ist.
+    func level(_ sheet: BookSheet, _ format: BookFormat, aspect: (String) -> Double?) -> Double? {
+        guard sheet.layout.levels, let other = beside(sheet.id) else { return nil }
+        func extent(_ s: BookSheet) -> (top: Double, bottom: Double)? { s.extent(format, aspects: s.photos.map { $0.flatMap { aspect($0.file) } }) }
+        guard let mine = extent(sheet), let its = extent(other) else { return nil }
+        let high = mine.bottom - mine.top, low = its.bottom - its.top
+        // Felder eines eigenen Layouts können außerhalb der Mitte liegen. Dann würde gleiche Höhe nichts angleichen.
+        guard high - low > 0.01, high - low <= high*Self.near, abs((its.top + its.bottom)/2 - format.inner.midY) < 0.5 else { return nil }
+        return low
     }
     func slots(_ page: UUID) -> Int { page == BookCover.id ? cover?.photos.count ?? 0 : pages.first { $0.id == page }?.photos.count ?? 0 }
     func has(_ page: UUID) -> Bool { page == BookCover.id ? cover != nil : pages.contains { $0.id == page } }
@@ -494,7 +526,7 @@ enum BookPrint {
         guard CGImageDestinationFinalize(output) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden. Ist genug Speicherplatz frei?") }
     }
 
-    static func render(_ page: BookSheet, format: BookFormat, captions: Bool, own: [String: Bool]? = nil, countries: [String]? = nil, lettering: BookLettering = BookLettering(), edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil, table: StageTable? = nil, paper: Int = BookPaper.white, notes: [String: BookNote]? = nil) throws -> CGImage {
+    static func render(_ page: BookSheet, format: BookFormat, height: Double? = nil, captions: Bool, own: [String: Bool]? = nil, countries: [String]? = nil, lettering: BookLettering = BookLettering(), edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil, table: StageTable? = nil, paper: Int = BookPaper.white, notes: [String: BookNote]? = nil) throws -> CGImage {
         if page.map != nil {
             guard let image = map?.map.image(map!.data, width: Int((format.width*dpi/25.4).rounded())) else { throw ReviewError("Eine Karte konnte nicht gezeichnet werden.") }
             guard page.hasText else { return image }
@@ -510,7 +542,7 @@ enum BookPrint {
             return size
         }
         let k = dpi/25.4, c = try canvas(format.width, format.height, BookText.color(paper)), h = c.height
-        let (slots, named) = page.placed(format, aspects: sizes.map { $0.map { $0.width/$0.height } }, captions: captions, own: own, countries: countries) { labels[BookPhoto.url($0)] }
+        let (slots, named) = page.placed(format, aspects: sizes.map { $0.map { $0.width/$0.height } }, height: height, captions: captions, own: own, countries: countries) { labels[BookPhoto.url($0)] }
         for (i, (slot, (entry, size))) in zip(slots, zip(photos, sizes)).enumerated() {
             guard let (photo, url) = entry, let size else { continue }
             try autoreleasepool {
@@ -542,11 +574,16 @@ enum BookPrint {
         dates.locale = Locale(identifier: "en_US_POSIX"); dates.dateFormat = "yyyy:MM:dd HH:mm:ss"
         // Auch einzelne Seiten behalten ihre Nummer im Buch.
         let wanted = only ?? ExportPages(book)
-        var count = 0
+        var count = 0, known = [String: Double?]()
+        func aspect(_ file: String) -> Double? {
+            if let old = known[file] { return old }
+            let url = BookPhoto.url(file), new = autoreleasepool { photoSize(url, edits[url] ?? PhotoEdit()).map { Double($0.width/$0.height) } }
+            known[file] = .some(new); return new
+        }
         for (i, page) in book.pages.enumerated() where wanted.pages.contains(i) {
             try Task.checkCancellation()
             try autoreleasepool {
-                let image = try render(page, format: format, captions: book.captions, own: book.own, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id], table: tables[page.id], paper: book.paper(page), notes: book.notes)
+                let image = try render(page, format: format, height: book.level(page, format, aspect: aspect), captions: book.captions, own: book.own, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id], table: tables[page.id], paper: book.paper(page), notes: book.notes)
                 let file = stage.appendingPathComponent(String(format: "Seite %03d.jpg", i + 1))
                 try save(image, file, dates.string(from: start.addingTimeInterval(Double(i)*60)))
             }

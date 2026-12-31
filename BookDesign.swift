@@ -99,7 +99,7 @@ import SwiftUI
     func placed(_ sheet: BookSheet) -> (frames: [CGRect], named: [Int: String]) {
         guard sheet.map == nil else { return ([], [:]) }
         let places = PlaceNames.shared, ready = sheet.photos.contains { $0.map { book.labels($0.file) } ?? false } && (places.problem || sheet.photos.allSatisfy { $0.map { places.knows(url($0.file)) } ?? true })
-        return sheet.placed(format, aspects: sheet.photos.map { $0.flatMap { aspect($0.file) } }, captions: ready && book.captions, own: ready ? book.own : nil, countries: book.countries) { places.places[url($0)] }
+        return sheet.placed(format, aspects: sheet.photos.map { $0.flatMap { aspect($0.file) } }, height: book.level(sheet, format, aspect: aspect), captions: ready && book.captions, own: ready ? book.own : nil, countries: book.countries) { places.places[url($0)] }
     }
     /// Zu wenig Bildpunkte für einen scharfen Druck in dieser Größe.
     func coarse(_ photo: BookPhoto, _ frame: CGRect) -> Bool { sizes[photo.file].map { BookPrint.resolution($0, photo, frame) < BookPrint.least } ?? false }
