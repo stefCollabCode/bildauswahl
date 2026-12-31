@@ -318,6 +318,8 @@ struct BookTexts: View {
                 if design.placing != nil { placing }
                 else if let page = design.page, let text = design.words { TextPanel(design: design, page: page, text: text, ask: { task = $0 }).id(text.id) }
                 else {
+                    AllTextsPanel(design: design)
+                    Divider()
                     captions
                     Divider()
                     PanelHead("Freie Texte")
@@ -383,8 +385,9 @@ struct TextPanel: View {
             .overlay(alignment: .topLeading) { if text.text.isEmpty { Text("Hier oder auf der Seite schreiben").foregroundStyle(.secondary).padding(.leading, 6).padding(.top, 6).allowsHitTesting(false) } }
         if !text.fits(design.format) { Label("Der Text ist zu lang für die Seite, das Ende fehlt. Kürze ihn, nimm eine kleinere Schrift oder mach das Feld breiter.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         PanelPart("Schrift")
-        TextStyleRow(styles: design.styles, text: text, choose: { style in set { style.assign(to: &$0) } }, ask: ask)
+        TextStyleRow(styles: design.styles, text: text, choose: { style in let style = style.id == TextStyle.none.id ? design.bareStyle : style; set { style.assign(to: &$0) } }, ask: ask)
         TextLook(style: Binding(get: { TextStyle(name: "", from: text) }, set: { style in set(style.ink == text.ink ? nil : "ink") { style.apply(to: &$0) } }))
+        Button("Alle Texte im Buch ändern …") { design.text = nil; design.leaveField() }.controlSize(.small).help("Schriftart und Farbe für alle Texte auf einmal wählen")
         PanelPart("Mittig auf die Seite setzen")
         HStack { Button("Waagerecht") { center(true) }; Button("Senkrecht") { center(false) } }.controlSize(.small)
         Text("Klicke auf der Seite auf den Text, um dort zu schreiben. Rot unterstrichene Wörter kennt die Rechtschreibprüfung nicht, ein Rechtsklick zeigt Vorschläge. Mit Escape bist du fertig und kannst den Text an seinen Platz ziehen. Mit den Punkten links und rechts änderst du die Breite. ⌘C kopiert ihn. Klicke danach auf eine andere Seite und füge ihn mit ⌘V ein.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

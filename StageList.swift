@@ -178,7 +178,7 @@ extension BookDesign {
     func addList() {
         guard let page, page != BookCover.id, current?.map == nil, let empty = BookTemplate.find(BookTemplate.empty), let tour = tourForList(page) else { return }
         // Hat das Buch schon eine Liste, sieht die neue genauso aus.
-        var list = book.pages.lazy.compactMap(\.list).first ?? StageList(tour: tour.id); list.tour = tour.id
+        var list = book.pages.lazy.compactMap(\.list).first ?? { var l = StageList(tour: tour.id); book.basis?.font(&l); l.ink = book.basis?.ink; return l }(); list.tour = tour.id
         edit(page) { $0 = Self.trial($0, empty); $0.list = list }
     }
     /// Zurück zu eigenen Fotos und Texten. Die Seite ist dann leer, bis ein Layout gewählt ist. Texte bleiben.

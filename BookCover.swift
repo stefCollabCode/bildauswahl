@@ -333,10 +333,12 @@ private struct CoverIcon: View {
 /// Liste der Schriften, jede in ihrem eigenen Aussehen.
 struct FontChooser: View {
     let family: String?, face: BookCover.Face
+    /// Steht statt der Schriftart da, solange noch keine gewählt ist.
+    var empty: String?
     /// Familie und Grundschrift; nil bei der Grundschrift lässt sie, wie sie ist.
     let choose: (String?, BookCover.Face?) -> Void
     @State private var open = false
-    private var title: String { family ?? face.title }
+    private var title: String { empty ?? family ?? face.title }
     private var missing: Bool { family.map { BookCover.font($0, 12, .regular) == nil } ?? false }
     var body: some View {
         PanelRow("Schriftart") {
@@ -346,7 +348,7 @@ struct FontChooser: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(BookCover.Face.allCases, id: \.self) { face in
-                                row(face.title, .system(size: 16, design: face == .classic ? .serif : .default), family == nil && self.face == face, nil, face)
+                                row(face.title, .system(size: 16, design: face == .classic ? .serif : .default), empty == nil && family == nil && self.face == face, nil, face)
                             }
                             ForEach(BookCover.families, id: \.self) { named($0) }
                             Divider().padding(.vertical, 6)

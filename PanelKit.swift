@@ -166,6 +166,8 @@ struct ColorRows: View {
     let chosen: Int?
     /// Was die automatische Farbe gerade ist.
     var plain = 0x404040
+    /// Was ohne gewählte Farbe dasteht.
+    var blank = "Automatisch"
     /// Zurück zur automatischen Farbe, wo es eine gibt.
     var reset: (() -> Void)?
     /// `live` ist wahr, solange im Farbwähler gezogen wird.
@@ -174,7 +176,7 @@ struct ColorRows: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(title); Spacer()
-                Text(chosen.map(Palette.name) ?? "Automatisch").foregroundStyle(.secondary)
+                Text(chosen.map(Palette.name) ?? blank).foregroundStyle(.secondary)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(26), spacing: 8), count: 7), alignment: .leading, spacing: 6) {
                 ForEach(Palette.colors, id: \.0) { value, name in

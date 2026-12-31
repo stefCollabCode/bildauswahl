@@ -318,6 +318,8 @@ struct BookLayout: Codable, Equatable, Sendable {
     var countries: [String]?
     /// Schrift der Ortsnamen; nil heißt Grundschrift in 10 Punkt.
     var lettering: BookLettering?
+    /// Schriftart und Farbe, die zuletzt für alle Texte gewählt wurden.
+    var basis: BookBasis?
     /// Schrift und Farben der Karten; nil sind die Voreinstellungen.
     var signs: MapLettering?
     /// Hintergrundfarbe aller Seiten ohne eigene; nil heißt weiß.
@@ -417,6 +419,7 @@ extension BookLayout {
         wanted = try c.decodeIfPresent(Int.self, forKey: .wanted)
         countries = try c.decodeIfPresent([String].self, forKey: .countries); own = try c.decodeIfPresent([String: Bool].self, forKey: .own); notes = try c.decodeIfPresent([String: BookNote].self, forKey: .notes)
         lettering = try c.decodeIfPresent(BookLettering.self, forKey: .lettering); signs = try c.decodeIfPresent(MapLettering.self, forKey: .signs); paper = try c.decodeIfPresent(Int.self, forKey: .paper)
+        basis = try c.decodeIfPresent(BookBasis.self, forKey: .basis)
     }
 }
 

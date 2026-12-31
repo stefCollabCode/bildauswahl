@@ -270,6 +270,8 @@ import SwiftUI
         guard target != nil || canAddText, let home = target ?? current?.id ?? book.pages.first?.id, let sheet = book.pages.first(where: { $0.id == home }) else { return }
         // Neue Texte sehen aus wie der letzte im Buch, damit alles zusammenpasst.
         var new = book.pages.flatMap(\.words).last ?? BookText()
+        // Die Wahl für alle Texte gilt auch für neue, selbst wenn der letzte einzeln geändert wurde.
+        if let basis = book.basis { basis.font(&new); if let ink = basis.ink { new.ink = ink } }
         style?.assign(to: &new)
         new.id = UUID(); new.text = ""; new.width = min(new.width, 110)
         let area = format.trim, tall = new.frame(format).height
@@ -348,7 +350,7 @@ import SwiftUI
     /// Beginnt mit dem Namen des Buchs und dem ersten Foto, das vorne scharf genug wird.
     func addCover() {
         guard book.cover == nil, let shape else { return }
-        var cover = BookCover(title: book.name)
+        var cover = BookCover(title: book.name); book.basis?.font(&cover); cover.ink = book.basis?.ink
         // Zuerst Fotos ohne Platz, dann von Seiten mit mehreren, damit möglichst keine Seite leer wird.
         let filled = book.pages.filter { !$0.photos.compactMap { $0 }.isEmpty }, many = filled.filter { $0.photos.compactMap { $0 }.count > 1 }, few = filled.filter { $0.photos.compactMap { $0 }.count == 1 }
         let candidates = unplaced + (many + few).flatMap { $0.photos.compactMap { $0?.file } }
