@@ -222,7 +222,7 @@ struct NewPhotosPanel: View {
                 Image(systemName: icon).font(.title2).frame(width: 34).foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 2) { Text(title).font(.headline); Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
-            }.padding(12).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
+            }.padding(12).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous)).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
 }

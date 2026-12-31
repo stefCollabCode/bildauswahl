@@ -175,8 +175,6 @@ struct ExportCard: View {
             }
         }
         .padding(16).frame(width: 340)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator))
-        .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
+        .glassPanel()
     }
 }

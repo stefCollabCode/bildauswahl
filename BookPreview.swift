@@ -291,8 +291,7 @@ struct BookPreview: View {
                         .offset(x: lens.x*geo.size.width, y: lens.y*geo.size.height).allowsHitTesting(false)
                     BookTouch(design: design).accessibilityHidden(true)
                 }.frame(width: geo.size.width, height: geo.size.height)
-            }.background(Color(nsColor: .underPageBackgroundColor)).clipped()
-            Divider()
+            }
             HStack(spacing: 12) {
                 Button { design.turn(-1) } label: { Image(systemName: "chevron.left") }.disabled(at == 0).help("Zurückblättern (Pfeil links)").accessibilityLabel("Zurückblättern")
                 Slider(value: Binding(get: { Double(at) }, set: { let n = Int($0.rounded()); if n != at { design.turn(to: n) } }), in: 0...Double(max(1, last)))
@@ -303,8 +302,10 @@ struct BookPreview: View {
                 Button { design.lens.step(-1) } label: { Image(systemName: "minus.magnifyingglass") }.disabled(!design.lens.active).keyboardShortcut("-").help("Verkleinern (−)").accessibilityLabel("Verkleinern")
                 Button { design.lens = BookLens() } label: { Text("\(Int((design.lens.zoom*100).rounded())) %").monospacedDigit().frame(width: 46) }.disabled(!design.lens.active).help("Ganzes Buch zeigen (0)").accessibilityLabel("Ganzes Buch zeigen")
                 Button { design.lens.step(1) } label: { Image(systemName: "plus.magnifyingglass") }.disabled(design.lens.zoom >= BookLens.most).keyboardShortcut("+").help("Vergrößern (+)").accessibilityLabel("Vergrößern")
-            }.padding(.horizontal, 16).frame(height: 44).frame(maxWidth: .infinity)
+            }.padding(.horizontal, 18).frame(height: 44).onGlass(Capsule()).padding(.horizontal, 12).padding(.bottom, 12).frame(maxWidth: .infinity)
         }
+        // Das vergrößerte Buch reicht bis unter die Leiste.
+        .background(Color(nsColor: .underPageBackgroundColor)).clipped()
         .onChange(of: design.leaf) { old, new in
             guard let new else { return }
             // Nur beim Blättern Seite für Seite bewegt sich etwas, der Schieber springt.

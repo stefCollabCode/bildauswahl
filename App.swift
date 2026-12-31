@@ -1195,6 +1195,9 @@ struct Workspace: View {
         ToolbarItemGroup(placement:.primaryAction) {
             Button("Zurück zum Original") { editor.resetFrame(); editor.edit=PhotoEdit() }
                 .disabled(editor.edit.isNeutral).help("Alle Bearbeitungen dieses Fotos entfernen")
+        }
+        gap
+        ToolbarItemGroup(placement:.primaryAction) {
             Button {} label:{ Label("Original zeigen",systemImage:"square.split.2x1").labelStyle(.iconOnly) }
                 .buttonStyle(HoldStyle { editor.showOriginal=$0 }).help("Gedrückt halten, um das Original zu sehen · M")
             Toggle(isOn:Binding(get:{ editor.edit.wandOn },set:{ _ in editor.wave() })) { Label("Automatisch verbessern",systemImage:"wand.and.stars") }
@@ -1214,10 +1217,15 @@ struct Workspace: View {
             ToolbarItemGroup(placement:.primaryAction) {
                 Button { step(-1) } label:{ Label("Voriges Foto",systemImage:"arrow.left") }.disabled(items.first==u).help("Voriges Foto · ←")
                 Button { step(1) } label:{ Label("Nächstes Foto",systemImage:"arrow.right") }.disabled(items.last==u).help("Nächstes Foto · →")
+            }
+            gap
+            ToolbarItem(placement:.primaryAction) {
                 Button("Bearbeiten") { run(.edit) }.disabled(!enabled(.edit)).help("Foto bearbeiten · ↩")
             }
+            gap
         }
         ToolbarItemGroup(placement:.primaryAction) { pickMenu; sortMenu; viewMenu; rateMenu }
+        gap
         ToolbarItem(placement:.primaryAction) {
             // Mit Beschriftung, weil das Symbol allein leicht übersehen wird.
             Toggle(isOn:Binding(get:{ showPlaces },set:{ _ in run(.places) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
@@ -1233,6 +1241,7 @@ struct Workspace: View {
             } label:{ Label("Fotobuch",systemImage:"book.closed").labelStyle(.titleAndIcon) }
                 .help("Deine Auswahl in ein Fotobuch übernehmen")
         }
+        gap
         ToolbarItem(placement:.primaryAction) {
             Button(action:export) { Label("Exportieren",systemImage:"square.and.arrow.up") }
                 .help("Auswahl in deiner Reihenfolge in einen neuen Ordner kopieren · E").disabled(!enabled(.export))
@@ -1241,6 +1250,7 @@ struct Workspace: View {
             Button { showInfo.toggle() } label:{ Label("Informationen",systemImage:"info.circle") }.help("Informationen ein- oder ausblenden · I")
         }
         if detail == nil {
+            gap
             ToolbarItem(placement:.primaryAction) {
                 SearchField(search:search,leave:refocus).frame(minWidth:120,idealWidth:170,maxWidth:200).disabled(library.folder==nil)
             }
@@ -1254,7 +1264,7 @@ struct Workspace: View {
             Photograph(url:u,pixels:800,guide:guide,turns:(rotations[u] ?? 0)+(inverted ? 2 : 0),places:showPlaces,backdrop:Color.primary.opacity(0.05))
                 // Die Vorschau enthält einen Scrollbereich, der sonst Mausbewegungen abfängt.
                 .allowsHitTesting(false)
-                .aspectRatio(1.4,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:8))
+                .aspectRatio(1.4,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:12,style:.continuous))
                 .overlay(alignment:.topLeading) {
                     if manualSequence, let i=library.pickPositions[u] {
                         Text("\(i+1)").font(.callout.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
@@ -1272,7 +1282,7 @@ struct Workspace: View {
                     }
                 }
                 .padding(3)
-                .overlay { RoundedRectangle(cornerRadius:11).strokeBorder(active ? Color.accentColor : .clear,lineWidth:3) }
+                .overlay { RoundedRectangle(cornerRadius:15,style:.continuous).strokeBorder(active ? Color.accentColor : .clear,lineWidth:3) }
             HStack(spacing:5) {
                 if library.best==u { Image(systemName:"star.fill").foregroundStyle(.yellow).accessibilityLabel("Best Shot") }
                 if variants.contains(u) { Image(systemName:"square.stack.fill").foregroundStyle(.secondary).accessibilityLabel("Zum Vergleich markiert") }
@@ -1361,7 +1371,7 @@ struct Workspace: View {
             .onChange(of:dragging) { _,active in if !active, dragged != nil { dragged=nil; library.save(); refocus() } }
             .onChange(of:cursor) { _,u in if let u { reader.scrollTo(u) } }
             .onChange(of:detail) { _,u in if u==nil,let cursor { reader.scrollTo(cursor) } }
-        }.safeAreaInset(edge:.top,spacing:0) { searchPlaces }
+        }.floatingBar(.top) { searchPlaces }.clearTopEdge()
         .overlay { if library.folder == nil { WelcomeView(choose:choose,photos:{ photosPanel=true }) } else if items.isEmpty { emptyState } }
     }
     @ViewBuilder var searchPlaces: some View {
@@ -1437,7 +1447,7 @@ struct Workspace: View {
                 VStack(alignment:.leading,spacing:14) {
                     if detail==nil {
                         Photograph(url:u,pixels:800,guide:.off,turns:(rotations[u] ?? 0)+(inverted ? 2 : 0),backdrop:.clear)
-                            .aspectRatio(1.4,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:8)).accessibilityHidden(true)
+                            .aspectRatio(1.4,contentMode:.fit).clipShape(RoundedRectangle(cornerRadius:12,style:.continuous)).accessibilityHidden(true)
                     }
                     VStack(alignment:.leading,spacing:3) {
                         Text(u.deletingPathExtension().lastPathComponent).font(.headline).lineLimit(2).textSelection(.enabled)
@@ -1502,11 +1512,17 @@ struct Workspace: View {
             if batch { Button("Stopp") { reviews.stop() } }
         }
     }
+    /// Links ein Hinweis oder der Fortschritt, rechts die Größe der Fotos. Beides schwebt über den Fotos.
     var statusBar: some View {
+        GlassGroup { HStack(spacing:12) {
+            if reviews.running || (library.busy && library.useVision) { progress.modifier(StatusPill()) }
+            else if !statusText.isEmpty { Text(statusText).lineLimit(1).modifier(StatusPill()) }
+            Spacer(minLength:0)
+            statusTools.modifier(StatusPill()).layoutPriority(1)
+        } }.font(.callout).controlSize(.small).padding(.horizontal,12).padding(.top,6).padding(.bottom,10)
+    }
+    private var statusTools: some View {
         HStack(spacing:12) {
-            if reviews.running || (library.busy && library.useVision) { progress }
-            else { Text(statusText).foregroundStyle(.secondary).lineLimit(1) }
-            Spacer(minLength:8)
             if !variants.isEmpty {
                 Button("\(variants.count) vergleichen …") { run(.compareVariants) }.disabled(!enabled(.compareVariants)).help("Markierte Varianten vergleichen · C")
                 Button { variants=[] } label:{ Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(.secondary).help("Alle Vergleichsmarken lösen").accessibilityLabel("Alle Vergleichsmarken lösen")
@@ -1520,14 +1536,16 @@ struct Workspace: View {
                 Text("\(Int(zoom*100)) %").monospacedDigit()
                 Button { adjust(1) } label:{ Image(systemName:"plus.magnifyingglass") }.disabled(zoom>=4).help("Vergrößern · +").accessibilityLabel("Vergrößern")
             }
-        }.font(.callout).controlSize(.small).padding(.horizontal,14).padding(.vertical,7).background(.bar)
+        }
     }
 
     // MARK: Fenster
+    /// Etwas anderes liegt über der Übersicht. Sie bleibt dann nur im Hintergrund bereit.
+    private var covered: Bool { detail != nil || editor.active || design.active || tour != nil || wall }
     var content: some View {
         VStack(spacing:0) {
             ZStack {
-                grid.opacity(detail==nil ? 1 : 0).allowsHitTesting(detail==nil).accessibilityHidden(detail != nil)
+                grid.opacity(covered ? 0 : 1).allowsHitTesting(!covered).accessibilityHidden(covered)
                 if let u=detail { viewer(u).background(Color(nsColor:.windowBackgroundColor)) }
                 if editor.active { EditorView(session:editor).background(Color(nsColor:.windowBackgroundColor)) }
                 if design.active, design.leaf == nil { BookDesignView(design:design,width:bookPageWidth,resize:{ bookPageWidth=$0 },offers:design.picks.isEmpty ? bookOffers : [],fill:{ fillBook($0) }).background(Color(nsColor:.windowBackgroundColor)) }
@@ -1539,11 +1557,10 @@ struct Workspace: View {
             }.overlay(alignment:.bottom) {
                 if exporter.running { ExportCard(job:exporter).padding(20) }
                 else if let notice {
-                    Text(notice).font(.callout.weight(.medium)).multilineTextAlignment(.center).frame(maxWidth:notice.count > 60 ? 560 : nil).fixedSize(horizontal:false,vertical:true).padding(.horizontal,16).padding(.vertical,9).background(.regularMaterial,in:Capsule()).shadow(radius:5,y:2).padding(20)
+                    Text(notice).font(.callout.weight(.medium)).multilineTextAlignment(.center).frame(maxWidth:notice.count > 60 ? 560 : nil).fixedSize(horizontal:false,vertical:true).padding(.horizontal,16).padding(.vertical,9).onGlass(Capsule()).padding(20)
                         .task(id:notice) { try? await Task.sleep(for:.seconds(notice.count > 60 ? 9 : 3)); if !Task.isCancelled { self.notice=nil } }
                 }
-            }
-            if library.folder != nil, !editor.active, !design.active, tour == nil, !wall { Divider(); statusBar }
+            }.floatingBar(.bottom) { if library.folder != nil, !editor.active, !design.active, tour == nil, !wall { statusBar } }
         }.frame(minWidth:380,minHeight:320).focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(phases:.down,action:handle)
         // M zeigt das Original nur, solange die Taste unten ist.
@@ -1728,6 +1745,10 @@ struct Workspace: View {
             if !args.contains("--folder"), !shelf.books.isEmpty { wall=true }
         }
     }
+}
+/// Kleine Glasfläche am unteren Rand der Fotos.
+struct StatusPill: ViewModifier {
+    func body(content: Content) -> some View { content.padding(.horizontal,14).frame(minHeight:30).onGlass(Capsule()) }
 }
 /// Verschiebt Bilder schon beim Überfahren, so wie in der Fotos-App.
 /// Wo die Karten gerade liegen. Bewusst nicht beobachtet, damit das Merken nichts neu zeichnet.

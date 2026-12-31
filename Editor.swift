@@ -247,8 +247,7 @@ struct EditorView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            canvas.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(nsColor: .underPageBackgroundColor))
-            Divider()
+            canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
             ScrollView {
                 Group {
                     switch session.tab {
@@ -257,8 +256,8 @@ struct EditorView: View {
                     case .crop: CropPanel(session: session)
                     }
                 }.padding(14)
-            }.frame(width: 270).background(.bar)
-        }
+            }.frame(width: 270).glassPanel().padding([.vertical, .trailing], Glass.gap)
+        }.background(Color(nsColor: .underPageBackgroundColor))
     }
     private var canvas: some View {
         GeometryReader { geo in
@@ -276,13 +275,13 @@ struct EditorView: View {
                         Image(decorative: image, scale: 1).resizable()
                             .frame(width: size.width*session.zoom, height: size.height*session.zoom)
                             .frame(minWidth: geo.size.width, minHeight: geo.size.height)
-                    }.scrollDisabled(session.zoom == 1)
+                    }.scrollDisabled(session.zoom == 1).scrollClipDisabled()
                 }
             } else if session.failed {
                 ContentUnavailableView("Dieses Foto lässt sich nicht bearbeiten", systemImage: "photo.badge.exclamationmark")
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }.overlay(alignment: .top) {
-            if session.showOriginal { Text("Original").font(.callout.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 5).background(.regularMaterial, in: Capsule()).padding(12) }
+            if session.showOriginal { Text("Original").font(.callout.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 5).onGlass(Capsule()).padding(12) }
         }
     }
 }
@@ -312,7 +311,7 @@ struct HoldStyle: ButtonStyle {
     let changed: (Bool) -> Void
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(configuration.isPressed ? 0.15 : 0)))
+            .background(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.15 : 0)))
             .onChange(of: configuration.isPressed) { _, down in changed(down) }
     }
 }

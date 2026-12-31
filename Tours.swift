@@ -277,22 +277,21 @@ struct TourView: View {
 
     var body: some View {
         if let tour = shelf[id] {
-            VStack(spacing: 0) {
-                bar(tour); Divider()
+            ZStack {
                 if tour.stages.isEmpty { empty } else if !single { overview(tour) } else {
                     HStack(spacing: 0) {
                         list(tour).frame(width: 250); Divider()
                         if chosen == tour.id, tour.stages.count > 1, let whole = shelf.overview(tour, format) {
-                            preview(tour.map(whole, format)); Divider()
-                            wholeDetails(tour).frame(width: 260)
+                            preview(tour.map(whole, format))
+                            wholeDetails(tour).frame(width: 260).glassPanel().padding([.vertical, .trailing], Glass.gap)
                         } else if let stage = tour.stages.first(where: { $0.id == chosen }) ?? tour.stages.first {
                             let map = tour.map(stage, format)
-                            preview(map); Divider()
-                            details(tour, stage, map).frame(width: 260).id(stage.id)
+                            preview(map)
+                            details(tour, stage, map).frame(width: 260).glassPanel().padding([.vertical, .trailing], Glass.gap).id(stage.id)
                         }
-                    }
+                    }.background(Color(nsColor: .underPageBackgroundColor))
                 }
-            }
+            }.floatingBar(.top) { bar(tour) }.clearTopEdge()
             .dropDestination(for: URL.self) { urls, _ in
                 let files = urls.filter { $0.pathExtension.lowercased() == "gpx" }
                 guard !files.isEmpty else { return false }; add(files); return true
@@ -345,7 +344,7 @@ struct TourView: View {
                 }.fixedSize().help("Gilt für alle Karten dieser Tour, außer für Etappen mit eigenem Maßstab. Automatisch heißt: so genau wie möglich, ohne dass eine Etappe über die Seite hinausragt.")
                 bookMenu(tour.stages.count == 1 ? "Karte ins Fotobuch" : "Alle \(tour.cards.count) ins Fotobuch", tour.cards).fixedSize()
             }
-        }.lineLimit(1).padding(.horizontal, 14).padding(.vertical, 9).background(.bar)
+        }.lineLimit(1).padding(.horizontal, 14).padding(.vertical, 9)
     }
     private var empty: some View {
         ContentUnavailableView {

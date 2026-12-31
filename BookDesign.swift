@@ -938,12 +938,13 @@ struct BookDesignView: View {
                 if design.loading { ProgressView("Fotobuch wird geöffnet …").frame(maxWidth: .infinity, maxHeight: .infinity) }
                 else if design.book.pages.isEmpty { empty.frame(maxWidth: .infinity, maxHeight: .infinity) } else { pages }
                 // In sehr niedrigen Fenstern zählt der Platz für die Seite.
-                if !design.loading, !design.book.pages.isEmpty, tall > 460 { Divider(); BookStrip(design: design, place: zoom.place) { zoom.reveal($0) } }
-                if !design.loading { Divider(); status }
+                if !design.loading, !design.book.pages.isEmpty, tall > 460 {
+                    VStack(spacing: 0) { BookStrip(design: design, place: zoom.place) { zoom.reveal($0) }; Divider().padding(.horizontal, 14); status }.glassPanel().padding(Glass.gap)
+                } else if !design.loading { status.glassPanel().padding(Glass.gap) }
             }.onGeometryChange(for: Double.self) { $0.size.height } action: { tall = $0 }
-            Divider()
-            BookSide(design: design) { name in AnyGesture(drag(name) { design.bring(name, to: $0) }) }.frame(width: 270)
+            BookSide(design: design) { name in AnyGesture(drag(name) { design.bring(name, to: $0) }) }.frame(width: 270).glassPanel().padding([.vertical, .trailing], Glass.gap)
         }
+        .background(Color(nsColor: .underPageBackgroundColor))
         .coordinateSpace(name: "book")
         .overlay(alignment: .topLeading) {
             // Zeigt beim Ziehen, wo das Foto landet.
@@ -1008,6 +1009,8 @@ struct BookDesignView: View {
                     if let at = framed(grid) { HiddenPart(url: design.url(at.photo.file), part: at.photo.crop(image: design.aspect(at.photo.file) ?? at.slot.width/at.slot.height, slot: at.slot.width/at.slot.height), slot: at.slot, seen: at.seen) }
                 }.frame(width: grid.size.width, height: grid.size.height, alignment: .topLeading)
             }.scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            // Die Seiten laufen unter den Glasflächen weiter.
+            .scrollClipDisabled()
             .background { GeometryReader { geo in
                 let area = geo.frame(in: .named("book"))
                 Color.clear.onAppear { slots.visible = area; zoom.visible = area }.onChange(of: area) { _, now in slots.visible = now; zoom.visible = now }
@@ -1028,7 +1031,7 @@ struct BookDesignView: View {
             }
         }
         // Der schmale Rand hält die Seiten neben der Seitenleiste. Sonst reichen sie unter sie, und die Mitte stimmt nicht.
-        .padding(.leading, 1).background(Color(nsColor: .underPageBackgroundColor))
+        .padding(.leading, 1)
     }
     /// Zoom über Tasten und Lupen. Die gewählte Seite bleibt an ihrem Platz, ohne Auswahl die Mitte. nil zeigt eine Doppelseite ganz.
     private func magnify(_ factor: Double?, live: Bool) {
@@ -1155,7 +1158,7 @@ struct BookDesignView: View {
                 }
             }
                 .frame(maxWidth: .infinity, alignment: .trailing)
-        }.font(.callout).padding(.horizontal, 14).padding(.vertical, 7).background(.bar)
+        }.font(.callout).padding(.horizontal, 14).padding(.vertical, 9)
     }
 }
 

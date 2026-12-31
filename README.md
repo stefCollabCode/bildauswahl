@@ -1,10 +1,10 @@
 # Bildauswahl
 
-Mac-App, um aus vielen Fotos die schönsten auszuwählen und daraus ein Fotobuch zu gestalten. Läuft ab macOS 14 auf Apple Silicon und Intel.
+Mac-App, um aus vielen Fotos die schönsten auszuwählen und daraus ein Fotobuch zu gestalten. Läuft ab macOS 14 auf Apple Silicon und Intel. Ab macOS 26 schweben Leisten und Einstellungen als Liquid Glass über den Fotos, davor steht dort das gewohnte Material.
 
 ## Bauen und starten
 
-Du brauchst Apples Command Line Tools oder Xcode mit dem macOS-15-SDK oder neuer.
+Du brauchst Apples Command Line Tools oder Xcode mit dem macOS-26-SDK oder neuer.
 
 ```sh
 xcode-select --install  # einmalig, falls die Entwicklerwerkzeuge fehlen

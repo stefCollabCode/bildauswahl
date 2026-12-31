@@ -104,7 +104,7 @@ struct SearchPlaces: View {
                     ForEach(folders, id: \.path) { folder in Button { openFolder(folder.path) } label: { Label(folder.name, systemImage: "folder") }.help(folder.path) }
                     ForEach(books) { book in Button { openBook(book.id) } label: { Label(book.name, systemImage: "book.closed") }.help("Fotobuch öffnen") }
                 }.font(.callout).controlSize(.small).padding(.horizontal, 16).padding(.vertical, 8)
-            }.background(.bar)
+            }
         }
     }
 }

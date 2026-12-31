@@ -98,8 +98,8 @@ struct BookCell: View {
     var body: some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 10) {
-                tile.aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
+                tile.aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.12), lineWidth: 0.5) }
                     .shadow(color: .black.opacity(over ? 0.28 : 0.12), radius: over ? 9 : 3, x: 0, y: over ? 5 : 1)
                     .offset(y: over && !reducedMotion ? -3 : 0)
                 VStack(alignment: .leading, spacing: 2) {

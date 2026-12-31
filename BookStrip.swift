@@ -119,7 +119,7 @@ struct BookStrip: View {
                 }
             }
         }
-        .frame(height: Self.height).background(.bar).onChange(of: dragging) { _, on in if !on { held = nil } }
+        .frame(height: Self.height).onChange(of: dragging) { _, on in if !on { held = nil } }
         .accessibilityElement(children: .contain).accessibilityLabel("Alle Seiten")
     }
     private func pair(_ n: Int) -> [UUID]? {

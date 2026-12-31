@@ -105,7 +105,7 @@ struct CommandFinder:View {
                             Button { choose(cmd) } label:{
                                 HStack { Text(cmd.title);Spacer();Keycap(key:cmd.key) }
                                     .padding(.horizontal,10).padding(.vertical,6).contentShape(Rectangle())
-                                    .background(i==index && enabled(cmd) ? Color.accentColor.opacity(0.15) : .clear,in:RoundedRectangle(cornerRadius:5))
+                                    .background(i==index && enabled(cmd) ? Color.accentColor.opacity(0.15) : .clear,in:RoundedRectangle(cornerRadius:8,style:.continuous))
                             }.buttonStyle(.plain).disabled(!enabled(cmd)).id(cmd)
                         }
                         if matches.isEmpty { Text("Kein passender Befehl").foregroundStyle(.secondary).padding() }
