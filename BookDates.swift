@@ -143,6 +143,7 @@ struct SideField: View {
                     .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Color.accentColor : .gray.opacity(0.4), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
                     .overlay(alignment: .topLeading) { if note.text.isEmpty { Text("Eigener Text").foregroundStyle(.secondary).padding(.leading, 11).padding(.top, 6).allowsHitTesting(false) } }
                 if design.cutsNote(file) { PanelNote("Der Text ist zu lang für eine Zeile unter dem Foto und wird am Ende gekürzt.", warn: true) }
+                CaptionIdeasView(file: design.url(file), edit: EditStore.shared[design.url(file)], text: note.text) { idea in design.leaveField(); design.setNote(file) { $0.text = idea } }.id(file)
             } else {
                 if design.book.dates(file), design.knowsDate(file), design.date(file) == nil { PanelNote("Zu diesem Foto ist kein Aufnahmedatum bekannt. Mit „Ort und Datum festlegen …“ trägst du es ein.") }
                 else if design.oneDate(file) { PanelNote("Alle Fotos dieser Seite sind vom selben Tag. Das Datum steht deshalb nur einmal da, " + (side == .date ? "bei diesem Foto." : "bei einem anderen Foto. Wählst du es hier, wandert es zu diesem.")) }
