@@ -1288,7 +1288,7 @@ struct PhotoDetails: View {
                 else if photo.x != 0.5 || photo.y != 0.5 || photo.zoom != 1 { Button("Zurücksetzen") { design.adjust { $0.x = 0.5; $0.y = 0.5; $0.zoom = 1 } }.help("Ausschnitt zurücksetzen") }
             }
         }.controlSize(.small)
-        if design.framing { Text("Auf dem Foto zwei Finger spreizen zum Zoomen und mit zwei Fingern schieben. Mit der Maus: ⌘ und Mausrad zum Zoomen, ziehen zum Verschieben. Ganz fein zoomst du mit den Tasten + und −. Ein Doppelklick oder Escape beendet das.").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+        if design.framing { Text("Auf dem Foto zwei Finger spreizen zum Zoomen und mit zwei Fingern schieben. Mit der Maus: Mausrad zum Zoomen, ziehen zum Verschieben. Ganz fein zoomst du mit den Tasten + und −. Ein Doppelklick oder Escape beendet das.").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         // Das Cover hat feste Felder, dort füllen Fotos sie immer.
         if design.page != BookCover.id { Toggle("Beim Tauschen Felder ausfüllen", isOn: $fills).font(.callout).help("Aus: Beim Tauschen bleiben alle Felder stehen, und jedes Foto behält seinen Ausschnitt. Hat das neue Feld eine andere Form, bleibt daneben etwas Rand frei. Ein: Die Fotos füllen das neue Feld ganz und werden dafür anders angeschnitten. Auf Seiten mit ganzen Fotos ordnen sich die Felder neu an.") }
         if design.swapping != nil { Text("Klicke jetzt auf das Foto, mit dem du tauschen willst.").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }

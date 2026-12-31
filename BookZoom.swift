@@ -268,13 +268,11 @@ struct BookGrid: Equatable {
             guard area.bounds.contains(p) else { return e }
             let at = CGPoint(x: zoom.visible.minX + p.x, y: zoom.visible.minY + (area.isFlipped ? p.y : area.bounds.height - p.y))
             if e.type == .magnify { if zoom.photo(.zoom(1 + e.magnification), at) { return nil }; zoom.scale(1 + e.magnification, at: at); if e.phase == .ended || e.phase == .cancelled { zoom.commit() }; return nil }
-            guard e.modifierFlags.contains(.command) else {
-                let k = e.hasPreciseScrollingDeltas ? 1.0 : 10
-                if zoom.photo(.shift(CGSize(width: e.scrollingDeltaX*k, height: e.scrollingDeltaY*k)), at) { return nil }
-                zoom.release(); return e
-            }
-            let factor = exp(e.scrollingDeltaY*(e.hasPreciseScrollingDeltas ? 1 : 10)*0.005)
-            if !zoom.photo(.zoom(factor), at) { zoom.scale(factor, at: at) }
+            let move = PhotoGestures.Move(e)
+            if zoom.photo(move, at) { return nil }
+            // Ohne ⌘ blättert auch das Mausrad durch die Seiten.
+            guard e.modifierFlags.contains(.command) else { zoom.release(); return e }
+            if case .zoom(let factor) = move { zoom.scale(factor, at: at) }
             return nil
         }
         /// Verschiebt die Seiten. (0, 0) ist ganz oben links.

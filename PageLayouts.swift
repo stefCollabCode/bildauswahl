@@ -105,11 +105,14 @@ enum LayoutGrid {
     @Published private(set) var list = [PageLayout]()
     private let file: URL
     private var broken = false
-    init(root: URL? = nil) {
+    static let exactKey = "layoutsExact"
+    init(root: URL? = nil, marks: UserDefaults = .standard) {
         file = (root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "io.github.stefcollabcode.bildauswahl")).appendingPathComponent("Layouts.json")
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
-        do { list = try JSONDecoder().decode([PageLayout].self, from: Data(contentsOf: file)) } catch { broken = true }
+        guard FileManager.default.fileExists(atPath: file.path) else { marks.set(true, forKey: Self.exactKey); return }
+        do { list = try JSONDecoder().decode([PageLayout].self, from: Data(contentsOf: file)) } catch { broken = true; return }
+        // Bis Version 1.5 war „Ganz zeigen“ voreingestellt, und die Felder lagen auf der Seite anders als gezogen. Das wird einmal berichtigt.
+        if !marks.bool(forKey: Self.exactKey), (try? set(list.map { var l = $0; l.whole = false; return l })) != nil { marks.set(true, forKey: Self.exactKey) }
     }
     private func set(_ next: [PageLayout]) throws {
         if broken { throw ReviewError("Die Datei mit deinen Layouts lässt sich nicht lesen. Damit nichts verloren geht, wird sie nicht überschrieben.") }
@@ -207,9 +210,7 @@ struct OwnLayouts: View {
             }.controlSize(.small)
         }
         .sheet(item: $editing, onDismiss: { design.leaveField() }) { own in
-            LayoutEditor(design: design, sheet: sheet, layout: own, known: layouts.list.contains { $0.id == own.id }, crops: sheet.own?.id == own.id || !layouts.list.contains { $0.id == own.id }, save: { next, crops in
-                // Ein neues Layout gilt gleich für diese Seite. Ein bearbeitetes nur, wenn sie es schon hat.
-                let use = sheet.own?.id == own.id || !layouts.list.contains { $0.id == own.id }
+            LayoutEditor(design: design, sheet: sheet, layout: own, known: layouts.list.contains { $0.id == own.id }, save: { next, crops, use in
                 try layouts.save(next)
                 if use { design.apply(BookTemplate(own: next), crops: crops) }
                 editing = nil
@@ -225,7 +226,16 @@ struct OwnLayouts: View {
 
 /// Liegt unsichtbar hinter der Seite im Layoutfenster und fängt Spreizen und Scrollen ab.
 struct PhotoGestures: NSViewRepresentable {
-    enum Move { case zoom(Double), shift(CGSize) }
+    enum Move: Equatable {
+        case zoom(Double), shift(CGSize)
+        /// Das Mausrad zoomt immer, nach vorn gedreht wird es größer. Zwei Finger auf dem Trackpad schieben und zoomen nur mit ⌘.
+        init(_ e: NSEvent) {
+            let k = e.hasPreciseScrollingDeltas ? 1.0 : 10, x = Double(e.scrollingDeltaX)*k, y = Double(e.scrollingDeltaY)*k
+            // Nur Trackpad und Magic Mouse melden Anfang und Ende einer Bewegung.
+            if e.phase.isEmpty, e.momentumPhase.isEmpty, y != 0 { self = .zoom(exp(max(-40, min(40, e.isDirectionInvertedFromDevice ? -y : y))*0.005)) }
+            else { self = e.modifierFlags.contains(.command) ? .zoom(exp(y*0.005)) : .shift(CGSize(width: x, height: y)) }
+        }
+    }
     /// Die Stelle zählt ab der linken oberen Ecke. true heißt: erledigt.
     let move: (Move, CGPoint) -> Bool, escape: () -> Bool
     func makeNSView(context: Context) -> Pad { let pad = Pad(); pad.move = move; pad.escape = escape; return pad }
@@ -249,9 +259,7 @@ struct PhotoGestures: NSViewRepresentable {
             let p = convert(e.locationInWindow, from: nil)
             guard bounds.contains(p) else { return e }
             if e.type == .magnify { return move(.zoom(1 + e.magnification), p) ? nil : e }
-            let k = e.hasPreciseScrollingDeltas ? 1.0 : 10
-            let done = e.modifierFlags.contains(.command) ? move(.zoom(exp(e.scrollingDeltaY*k*0.005)), p) : move(.shift(CGSize(width: e.scrollingDeltaX*k, height: e.scrollingDeltaY*k)), p)
-            return done ? nil : e
+            return move(Move(e), p) ? nil : e
         }
     }
 }
@@ -260,9 +268,8 @@ struct PhotoGestures: NSViewRepresentable {
 struct LayoutEditor: View {
     @ObservedObject var design: BookDesign
     let sheet: BookSheet, known: Bool
-    /// Ob sich hier auch der Ausschnitt der Fotos wählen lässt. Gehört das Layout nicht zu dieser Seite, bleiben ihre Fotos, wie sie sind.
-    let crops: Bool
-    let save: (PageLayout, [String: BookPhoto]) throws -> Void, close: () -> Void
+    /// Layout, gewählte Ausschnitte und ob beides gleich für diese Seite gelten soll.
+    let save: (PageLayout, [String: BookPhoto], Bool) throws -> Void, close: () -> Void
     @State private var layout: PageLayout
     @State private var chosen: Int?
     @State private var start: CGRect?
@@ -274,8 +281,8 @@ struct LayoutEditor: View {
     @State private var hand = false
     @State private var pulled: BookPhoto?
     private let wide = 560.0
-    init(design: BookDesign, sheet: BookSheet, layout: PageLayout, known: Bool, crops: Bool = true, chosen: Int? = nil, hand: Bool = false, save: @escaping (PageLayout, [String: BookPhoto]) throws -> Void, close: @escaping () -> Void) {
-        self.design = design; self.sheet = sheet; self.known = known; self.crops = crops; self.save = save; self.close = close
+    init(design: BookDesign, sheet: BookSheet, layout: PageLayout, known: Bool, chosen: Int? = nil, hand: Bool = false, save: @escaping (PageLayout, [String: BookPhoto], Bool) throws -> Void, close: @escaping () -> Void) {
+        self.design = design; self.sheet = sheet; self.known = known; self.save = save; self.close = close
         _layout = State(initialValue: layout); _chosen = State(initialValue: chosen ?? (layout.cells.isEmpty ? nil : 0)); _hand = State(initialValue: hand)
     }
     private var size: CGSize { design.format.trim.size }
@@ -298,7 +305,6 @@ struct LayoutEditor: View {
             Text(known ? "Layout bearbeiten" : "Neues Layout").font(.title2.bold())
             TextField("Name", text: $layout.name, prompt: Text("zum Beispiel Drei kleine rechts")).textFieldStyle(.roundedBorder)
             page
-            if !crops { Text("Ausschnitte wählst du hier, wenn die markierte Seite dieses Layout schon benutzt.").font(.callout).foregroundStyle(.secondary) }
             HStack {
                 Button { var boxes = layout.boxes(size); boxes.append(LayoutGrid.room(boxes, page: size, margin: design.format.margin)); layout.set(boxes, size); chosen = boxes.count - 1 } label: { Label("Feld hinzufügen", systemImage: "plus") }.disabled(layout.cells.count >= PageLayout.most)
                 Button { if let i = chosen { layout.cells.remove(at: i); chosen = layout.cells.isEmpty ? nil : min(i, layout.cells.count - 1) } } label: { Label("Feld löschen", systemImage: "trash") }.disabled(chosen == nil)
@@ -306,27 +312,29 @@ struct LayoutEditor: View {
                 Picker("Fotos", selection: $layout.whole) { Text("Feld füllen").tag(false); Text("Ganz zeigen").tag(true) }.pickerStyle(.segmented).fixedSize()
                     .help("„Feld füllen“ nutzt das Feld genau so, wie du es ziehst. „Ganz zeigen“ schneidet nichts ab, dafür bleibt im Feld oft Rand frei.")
             }
-            if crops {
-                Text(hand ? "Ziehe jetzt das Foto in seinem Feld. Ein Doppelklick oder Escape beendet das." : "Ausschnitt wählen: Auf dem Foto zwei Finger spreizen zum Zoomen, mit zwei Fingern schieben. Mit der Maus: ⌘ und Mausrad zum Zoomen, Doppelklick und dann ziehen zum Verschieben.")
-                    .font(.callout).foregroundStyle(hand ? Color.orange : .primary).fixedSize(horizontal: false, vertical: true).frame(minHeight: 34, alignment: .topLeading)
-            }
-            Text("Ziehe ein Feld an seinen Platz und an den blauen Punkten auf die richtige Größe. Es rastet am Seitenrand, in der Mitte und an anderen Feldern ein. Felder am Seitenrand werden randlos gedruckt." + (known ? " Andere Seiten, die dieses Layout schon benutzen, bleiben, wie sie sind." : "")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(hand ? "Ziehe jetzt das Foto in seinem Feld. Ein Doppelklick oder Escape beendet das." : "Ausschnitt wählen: Auf dem Foto zwei Finger spreizen zum Zoomen, mit zwei Fingern schieben. Mit der Maus: Mausrad zum Zoomen, Doppelklick und dann ziehen zum Verschieben.")
+                .font(.callout).foregroundStyle(hand ? Color.orange : .primary).fixedSize(horizontal: false, vertical: true).frame(minHeight: 34, alignment: .topLeading)
+            Text("Ziehe ein Feld an seinen Platz und an den blauen Punkten auf die richtige Größe. Es rastet am Seitenrand, in der Mitte und an anderen Feldern ein. Felder am Seitenrand werden randlos gedruckt." + (other ? " „Nur sichern“ ändert keine Seite, auch keinen Ausschnitt." : known ? " Andere Seiten, die dieses Layout schon benutzen, bleiben, wie sie sind." : "")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let message { Label(message, systemImage: "exclamationmark.triangle").font(.callout).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 Spacer()
                 Button("Abbrechen", action: close).keyboardShortcut(.cancelAction)
-                Button(known ? "Sichern" : "Sichern und verwenden") {
-                    var next = layout; next.name = name
-                    do { try save(next, cropped) } catch { message = error.localizedDescription }
-                }.keyboardShortcut(.defaultAction).disabled(name.isEmpty || layout.cells.isEmpty)
+                if other { Button("Nur sichern") { finish(false) }.disabled(name.isEmpty || layout.cells.isEmpty).help("Das Layout ändert sich nur in der Auswahl") }
+                Button("Sichern und verwenden") { finish(true) }.keyboardShortcut(.defaultAction).disabled(name.isEmpty || layout.cells.isEmpty).help("Gilt gleich für die markierte Seite")
             }
         }.padding(24).frame(width: wide + 48).onChange(of: chosen) { _, _ in hand = false }
     }
-    /// Spreizen zoomt das Foto unter dem Mauszeiger, zwei Finger oder das Mausrad schieben es in seinem Feld.
+    /// Ein vorhandenes Layout, das die markierte Seite noch nicht hat.
+    private var other: Bool { known && sheet.own?.id != layout.id }
+    private func finish(_ use: Bool) {
+        var next = layout; next.name = PageLayout.clean(layout.name)
+        do { try save(next, cropped, use) } catch { message = error.localizedDescription }
+    }
+    /// Spreizen und das Mausrad zoomen das Foto unter dem Mauszeiger, zwei Finger schieben es in seinem Feld.
     private func gesture(_ move: PhotoGestures.Move, at p: CGPoint) -> Bool {
         let boxes = layout.boxes(size), at = CGPoint(x: p.x/k, y: p.y/k)
         // Ein Foto, das gerade verschoben wird, geht vor. Sonst zählt das oberste Feld.
-        guard crops, let i = hand ? chosen : boxes.lastIndex(where: { $0.contains(at) }), let photo = photos.indices.contains(i) ? photos[i] : nil else { return false }
+        guard let i = hand ? chosen : boxes.lastIndex(where: { $0.contains(at) }), let photo = photos.indices.contains(i) ? photos[i] : nil else { return false }
         let r = shown(photos)[i]; guard r.width > 0, r.height > 0 else { return false }
         if chosen != i { chosen = i }
         let image = design.aspect(photo.file) ?? r.width/r.height
@@ -380,16 +388,16 @@ struct LayoutEditor: View {
                 if start == nil, hypot(v.translation.width, v.translation.height) < 3 { return }
                 change(i) { LayoutGrid.move($0, v.translation.width/k, v.translation.height/k, others: $1, page: size, margin: design.format.margin) }
             }.onEnded { _ in start = nil; guide = nil; pulled = nil })
-            .simultaneousGesture(TapGesture(count: 2).onEnded { if crops, photo != nil { hand.toggle() } })
+            .simultaneousGesture(TapGesture(count: 2).onEnded { if photo != nil { hand.toggle() } })
             // Dieselben Befehle für alle, die keine Gesten nutzen können oder wollen.
-            .contextMenu { if crops, let photo {
+            .contextMenu { if let photo {
                 Button("Foto größer") { chosen = i; adjust(i) { $0.zoom *= 1.1 } }.disabled(photo.zoom >= 3)
                 Button("Foto kleiner") { chosen = i; adjust(i) { $0.zoom /= 1.1 } }.disabled(photo.zoom <= 1)
                 Button(hand && on ? "Ausschnitt fertig" : "Ausschnitt verschieben") { let next = !(hand && on); chosen = i; DispatchQueue.main.async { hand = next } }
                 Button("Ausschnitt zurücksetzen") { adjust(i) { $0.x = 0.5; $0.y = 0.5; $0.zoom = 1 } }.disabled(photo.x == 0.5 && photo.y == 0.5 && photo.zoom == 1)
             } }
             .accessibilityElement().accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton).accessibilityLabel("Feld \(i + 1)").accessibilityValue(photo.map { "Foto \(Int(($0.zoom*100).rounded())) Prozent" } ?? "leer").accessibilityAction { chosen = i }
-            .accessibilityAdjustableAction { way in if crops { adjust(i) { $0.zoom *= way == .increment ? 1.1 : 1/1.1 } } }
+            .accessibilityAdjustableAction { way in adjust(i) { $0.zoom *= way == .increment ? 1.1 : 1/1.1 } }
     }
     private func rest(_ photo: BookPhoto, _ shown: CGRect) -> some View {
         let slot = CGRect(x: shown.minX*k, y: shown.minY*k, width: shown.width*k, height: shown.height*k)

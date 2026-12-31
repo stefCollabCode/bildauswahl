@@ -49,9 +49,10 @@ struct BookTouch: NSViewRepresentable {
         override func magnify(with e: NSEvent) { guard let design else { return }; design.lens.set(design.lens.zoom*(1 + e.magnification), at: spot(e)) }
         override func scrollWheel(with e: NSEvent) {
             guard let design else { return }
-            let k = e.hasPreciseScrollingDeltas ? 1.0 : 10
-            if e.modifierFlags.contains(.command) { design.lens.set(design.lens.zoom*exp(e.scrollingDeltaY*k*0.005), at: spot(e)) }
-            else if design.lens.active { move(e.scrollingDeltaX*k, e.scrollingDeltaY*k) }
+            switch PhotoGestures.Move(e) {
+            case .zoom(let factor): design.lens.set(design.lens.zoom*factor, at: spot(e))
+            case .shift(let way): if design.lens.active { move(way.width, way.height) }
+            }
         }
         override func mouseDown(with e: NSEvent) { last = convert(e.locationInWindow, from: nil); dragged = false }
         override func mouseDragged(with e: NSEvent) {
