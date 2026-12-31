@@ -7,19 +7,19 @@ import SwiftUI
 
 /// Etwas auf der Karte an der Stelle des Fotos.
 struct Sight: Equatable, Sendable {
-    /// `named` nennt Apple für genau diese Stelle, `sight` ist eine Sehenswürdigkeit, `nature` ein See, Berg oder eine Brücke ohne Einordnung.
-    enum Kind: Sendable { case named, sight, nature }
+    /// `named` nennt Apple für genau diese Stelle, `sight` ist eine Sehenswürdigkeit, `nature` ein See, Berg oder eine Brücke ohne Einordnung. Dazu Campingplätze und Cafés.
+    enum Kind: Sendable { case named, sight, nature, camp, cafe }
     var name: String, kind: Kind, place: CLLocationCoordinate2D? = nil
     static func == (a: Sight, b: Sight) -> Bool { a.name == b.name && a.kind == b.kind }
-    /// Nur was unmittelbar beim Foto liegt, in Metern. Der Name eines Sees oder Bergs steht auf der Karte oft etwas daneben.
-    var reach: Double { kind == .nature ? 200 : 100 }
+    /// Nur was unmittelbar beim Foto liegt, in Metern. Der Name eines Sees oder Bergs steht auf der Karte oft etwas daneben, und ein Campingplatz ist groß.
+    var reach: Double { switch kind { case .camp: 300; case .nature: 200; default: 100 } }
 }
 
 enum SightFinder {
     /// Auf etwa zehn Meter gerundet.
     static func cell(_ c: CLLocationCoordinate2D) -> CLLocationCoordinate2D { .init(latitude: (c.latitude*10000).rounded()/10000, longitude: (c.longitude*10000).rounded()/10000) }
     static func key(_ c: CLLocationCoordinate2D) -> String { String(format: "%.4f,%.4f", cell(c).latitude, cell(c).longitude) }
-    /// Zuerst, was genau hier ist, dann das Nächste. Weiter Entferntes fällt weg.
+    /// Zuerst, was genau hier ist, dann der nächste Campingplatz und das nächste Café, danach alles nach Entfernung. Weiter Entferntes fällt weg.
     static func order(_ all: [Sight], from spot: CLLocationCoordinate2D) -> [String] {
         let here = CLLocation(latitude: spot.latitude, longitude: spot.longitude)
         let near = all.compactMap { s -> (Double, Sight)? in
@@ -29,17 +29,22 @@ enum SightFinder {
             let far = here.distance(from: CLLocation(latitude: p.latitude, longitude: p.longitude))
             return far <= s.reach ? (far, s) : nil
         }
+        var sorted = near.enumerated().sorted { $0.element.0 == $1.element.0 ? $0.offset < $1.offset : $0.element.0 < $1.element.0 }.map { $0.element.1 }
+        // Beide stehen gleich bei den ersten drei Vorschlägen, sonst gingen sie in der Stadt unter.
+        var place = sorted.first?.kind == .named ? 1 : 0
+        for kind in [Sight.Kind.camp, .cafe] { if let i = sorted.firstIndex(where: { $0.kind == kind }) { sorted.insert(sorted.remove(at: i), at: place); place += 1 } }
         var seen = Set<String>(), names = [String]()
-        for (_, s) in near.enumerated().sorted(by: { $0.element.0 == $1.element.0 ? $0.offset < $1.offset : $0.element.0 < $1.element.0 }).map({ $0.element }) {
-            guard let name = clean(s.name) else { continue }
+        for s in sorted {
+            // Cafés schreiben sich oft klein.
+            guard let name = clean(s.name, small: s.kind == .cafe || s.kind == .camp) else { continue }
             if seen.insert(name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)).inserted { names.append(name) }
         }
-        return Array(names.prefix(9))
+        return Array(names.prefix(15))
     }
     /// Zusätze in Klammern fallen weg, nichtssagende Namen ganz.
-    static func clean(_ name: String) -> String? {
+    static func clean(_ name: String, small: Bool = false) -> String? {
         let t = name.replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = t.first, !first.isLowercase, t.count <= 60, t.rangeOfCharacter(from: .letters) != nil else { return nil }
+        guard let first = t.first, small || !first.isLowercase, t.count <= 60, t.rangeOfCharacter(from: .letters) != nil else { return nil }
         let empty = ["aussichtspunkt", "view point", "viewpoint", "standpunkt", "panoramablick", "toilette", "wc", "parkplatz", "spielplatz", "infotafel", "wanderparkplatz", "insel"]
         return empty.contains(t.lowercased()) ? nil : t
     }
@@ -66,8 +71,15 @@ enum SightFinder {
         var kinds: [MKPointOfInterestCategory] = [.museum, .nationalPark, .park, .beach, .marina, .zoo, .aquarium, .theater, .stadium, .amusementPark, MKPointOfInterestCategory(rawValue: "MKPOICategoryScenicView")]
         if #available(macOS 15, *) { kinds += [.landmark, .castle, .fortress, .nationalMonument, .planetarium] }
         let filter = MKPointOfInterestFilter(including: kinds)
-        async let sights = ask(c, 100, filter), rest = ask(c, 200, nil)
-        return try await sights.map { Sight(name: $0.0, kind: .sight, place: $0.2) } + rest.filter { $0.1 == nil && natural($0.0) }.map { Sight(name: $0.0, kind: .nature, place: $0.2) }
+        // Apple lässt am Rand des Umkreises manches weg. Deshalb weiter fragen, `order` misst dann selbst nach.
+        async let sights = ask(c, 300, filter), rest = ask(c, 600, nil), stops = stops(c)
+        return try await sights.map { Sight(name: $0.0, kind: .sight, place: $0.2) } + rest.filter { $0.1 == nil && natural($0.0) }.map { Sight(name: $0.0, kind: .nature, place: $0.2) } + stops
+    }
+    /// Eigene Abfrage, damit sie zwischen den Sehenswürdigkeiten nicht fehlen.
+    private static func stops(_ c: CLLocationCoordinate2D) async throws -> [Sight] {
+        var camps: [MKPointOfInterestCategory] = [.campground]
+        if #available(macOS 15, *) { camps.append(.rvPark) }
+        return try await ask(c, 900, MKPointOfInterestFilter(including: camps + [.cafe])).map { Sight(name: $0.0, kind: $0.1 == .cafe ? .cafe : .camp, place: $0.2) }
     }
     private static func ask(_ c: CLLocationCoordinate2D, _ radius: Double, _ filter: MKPointOfInterestFilter?) async throws -> [(String, MKPointOfInterestCategory?, CLLocationCoordinate2D)] {
         let request = MKLocalPointsOfInterestRequest(center: c, radius: radius)
