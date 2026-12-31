@@ -85,6 +85,8 @@ struct BookCover: Codable, Equatable, Sendable {
     var title = "", subtitle = ""
     /// Titel auch auf den Buchrücken schreiben.
     var spine = true
+    /// Wo der Titel auf dem Rücken steht. Er liest sich von unten nach oben, links ist also unten; nil heißt Mitte.
+    var spineAlign: BookText.Align?
     var face = Face.modern
     /// Eine Schriftfamilie dieses Macs. Fehlt sie, gilt `face`, so bleiben ältere Bücher unverändert.
     var family: String?
@@ -277,11 +279,12 @@ struct BookCover: Codable, Equatable, Sendable {
         if CTLineGetTypographicBounds(line, nil, nil, nil) > room {
             line = CTLineCreateTruncatedLine(line, room, .end, CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: style))) ?? line
         }
+        let free = room - CTLineGetTypographicBounds(line, nil, nil, nil), start = spineAlign == .left ? 0 : spineAlign == .right ? free : free/2
         c.saveGState()
         if wrapped { shadow(size*Self.mm, true) }
         // Von unten nach oben zu lesen, wie bei deutschen Büchern üblich.
         c.scaleBy(x: Self.mm, y: Self.mm)
-        c.translateBy(x: shape.middle.midX/Self.mm + size*0.35, y: shape.size.height/2/Self.mm - CTLineGetTypographicBounds(line, nil, nil, nil)/2)
+        c.translateBy(x: shape.middle.midX/Self.mm + size*0.35, y: shape.size.height/2/Self.mm - room/2 + start)
         c.rotate(by: .pi/2); c.textMatrix = .identity; c.textPosition = .zero
         CTLineDraw(line, c); c.restoreGState()
     }
@@ -470,7 +473,8 @@ struct CoverPanel: View {
         Divider()
         PanelHead("Buchrücken")
         Toggle("Titel auf den Buchrücken", isOn: bind(\.spine, "spine"))
-        PanelNote((shape.roomForTitle ? "Der Titel steht dort in derselben Schriftart. Der" : "Der Titel steht dort erst, wenn der Buchrücken mindestens 5 mm breit ist. Vorher wäre er kaum zu lesen. Der") + " Buchrücken ist bei \(design.book.pages.count) Seiten \(shape.spine.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "de_DE")))) mm breit. Ändert sich die Seitenzahl, passt sich das Cover an.")
+        AlignRow(align: cover.spineAlign ?? .center) { v in design.setCover { $0.spineAlign = v == .center ? nil : v } }.disabled(!cover.spine || !shape.roomForTitle)
+        PanelNote((shape.roomForTitle ? "Der Titel steht dort in derselben Schriftart und liest sich von unten nach oben: Links ist unten am Buch, rechts ist oben. Der" : "Der Titel steht dort erst, wenn der Buchrücken mindestens 5 mm breit ist. Vorher wäre er kaum zu lesen. Der") + " Buchrücken ist bei \(design.book.pages.count) Seiten \(shape.spine.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "de_DE")))) mm breit. Ändert sich die Seitenzahl, passt sich das Cover an.")
     }
     private func chooser(_ slot: Int, _ title: String) -> some View {
         HStack {
