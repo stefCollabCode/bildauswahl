@@ -548,25 +548,31 @@ import SwiftUI
     func left(_ field: Field) { if self.field == field { self.field = nil } }
     func swap(_ a: Spot, _ b: Spot) {
         guard a != b, book.has(b.page), b.slot < book.slots(b.page) else { return }
+        // Die Felder beider Seiten bleiben beim Tauschen stehen, außer es ist anders eingestellt.
+        let stay = !swapFills, sizes = aspects
+        func each(_ book: inout BookLayout, _ body: (inout BookSheet) -> Void) { for i in book.pages.indices where book.pages[i].id == a.page || book.pages[i].id == b.page { body(&book.pages[i]) } }
+        func look(_ sheet: BookSheet) -> [Double?] { sheet.photos.map { $0.flatMap { sizes[$0.file] } } }
         if (a.page == BookCover.id) != (b.page == BookCover.id) {
             let front = a.page == BookCover.id ? a : b, inner = a.page == BookCover.id ? b : a
             change { book in
                 guard inner.slot < book.slots(inner.page), front.slot < book.slots(front.page) else { return }
+                each(&book) { if stay { $0.hold(look($0)) } else { $0.forms = nil } }
                 let up = book[inner.page, inner.slot], down = book[front.page, front.slot]
                 // Der Ausschnitt gilt nur für das alte Feld, im neuen beginnt er wieder in der Mitte.
                 book[front.page, front.slot] = up.map { BookPhoto(file: $0.file) }
                 book[inner.page, inner.slot] = nil
                 if let down, !book.used.contains(down.file), down.file != up?.file { book[inner.page, inner.slot] = BookPhoto(file: down.file) }
                 else if up != nil { book.takeOut(inner.page, inner.slot) }
+                each(&book) { $0.settle(look($0)) }
             }
             page = b.page; slot = b.slot; checkSelection()
             return
         }
-        // Nur wenn wirklich zwei Fotos tauschen. In einem leeren Feld füllt ein Foto wie sonst das ganze Feld.
-        let keep = !swapFills && a.page != BookCover.id && book[a.page, a.slot] != nil && book[b.page, b.slot] != nil
+        let keep = stay && a.page != BookCover.id
         let first = section(a), second = section(b)
         change { book in
             guard a.slot < book.slots(a.page), b.slot < book.slots(b.page) else { return }
+            each(&book) { if stay { $0.hold(look($0)) } else { $0.forms = nil } }
             let old = book[a.page, a.slot]
             book[a.page, a.slot] = book[b.page, b.slot]; book[b.page, b.slot] = old
             for (spot, form) in [(a, second), (b, first)] {
@@ -574,9 +580,16 @@ import SwiftUI
                 photo.shape = keep ? form.flatMap { form in book.pages.first { $0.id == spot.page }.flatMap { shape(form, photo, $0, spot.slot) } } : nil
                 book[spot.page, spot.slot] = photo
             }
+            each(&book) { $0.settle(look($0)) }
         }
         page = b.page; slot = b.slot
     }
+    /// Form des Felds, in dem das markierte Foto liegt, wenn die Felder der Seite nach einem Tausch stehen geblieben sind.
+    var heldForm: Double? {
+        guard let slot, let held = book.pages.first(where: { $0.id == page })?.held, held.indices.contains(slot) else { return nil }
+        return held[slot]
+    }
+    private var aspects: [String: Double] { self.sizes.mapValues { $0.width/$0.height } }
     /// Ob Fotos nach dem Tauschen ihr neues Feld ausfüllen und dafür anders angeschnitten werden. Sonst behalten sie ihren Ausschnitt.
     static let swapFillsKey = "bookSwapFills"
     private var swapFills: Bool { UserDefaults.standard.bool(forKey: Self.swapFillsKey) }
@@ -1266,13 +1279,16 @@ struct PhotoDetails: View {
         HStack {
             Button(design.framing ? "Ausschnitt fertig" : "Ausschnitt ändern") { design.swapping = nil; design.framing.toggle() }.help("Oder doppelt auf das Foto klicken")
             if let photo = design.photo {
-                if photo.shape != nil { Button("Feld füllen") { design.adjust { $0.shape = nil } }.help("Das Foto füllt sein Feld wieder ganz und wird dafür angeschnitten") }
+                let own = design.aspect(photo.file)
+                if let form = design.heldForm, abs((photo.shape ?? own ?? form)/form - 1) > 0.01 { Button("Feld füllen") { design.adjust { $0.shape = form } }.help("Das Foto füllt sein Feld ganz und wird dafür angeschnitten") }
+                else if design.heldForm != nil, photo.shape != nil { Button("Ganz zeigen") { design.adjust { $0.shape = nil; $0.x = 0.5; $0.y = 0.5; $0.zoom = 1 } }.help("Das Foto ist wieder ohne Zuschnitt zu sehen") }
+                else if photo.shape != nil { Button("Feld füllen") { design.adjust { $0.shape = nil } }.help("Das Foto füllt sein Feld wieder ganz und wird dafür angeschnitten") }
                 else if photo.x != 0.5 || photo.y != 0.5 || photo.zoom != 1 { Button("Zurücksetzen") { design.adjust { $0.x = 0.5; $0.y = 0.5; $0.zoom = 1 } }.help("Ausschnitt zurücksetzen") }
             }
         }.controlSize(.small)
         if design.framing { Text("Auf dem Foto zwei Finger spreizen zum Zoomen und mit zwei Fingern schieben. Mit der Maus: ⌘ und Mausrad zum Zoomen, ziehen zum Verschieben. Ganz fein zoomst du mit den Tasten + und −. Ein Doppelklick oder Escape beendet das.").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         // Das Cover hat feste Felder, dort füllen Fotos sie immer.
-        if design.page != BookCover.id { Toggle("Beim Tauschen Felder ausfüllen", isOn: $fills).font(.callout).help("Aus: Jedes Foto behält beim Tauschen seinen Ausschnitt. Hat das neue Feld eine andere Form, bleibt daneben etwas Rand frei. Ein: Die Fotos füllen das neue Feld ganz und werden dafür anders angeschnitten.") }
+        if design.page != BookCover.id { Toggle("Beim Tauschen Felder ausfüllen", isOn: $fills).font(.callout).help("Aus: Beim Tauschen bleiben alle Felder stehen, und jedes Foto behält seinen Ausschnitt. Hat das neue Feld eine andere Form, bleibt daneben etwas Rand frei. Ein: Die Fotos füllen das neue Feld ganz und werden dafür anders angeschnitten. Auf Seiten mit ganzen Fotos ordnen sich die Felder neu an.") }
         if design.swapping != nil { Text("Klicke jetzt auf das Foto, mit dem du tauschen willst.").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
     }
     static let room = CGSize(width: 240, height: 190)

@@ -240,6 +240,8 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     var own: PageLayout?
     /// Hintergrundfarbe; nil heißt wie im übrigen Buch.
     var paper: Int?
+    /// Breite durch Höhe jedes Felds, wenn die Felder nach einem Tausch stehen geblieben sind. nil heißt: Sie richten sich nach den Fotos.
+    var forms: [Double]?
     static func blank() -> BookSheet { BookSheet(template: BookTemplate.whole(1).id, photos: [nil]) }
     /// Mit Absicht leer. Solche Seiten räumt die App nicht weg und füllt sie nicht mit Fotos.
     var open: Bool { map == nil && template == BookTemplate.empty }
@@ -251,14 +253,23 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     /// Die Fotofelder. Ein Foto, das beim Tauschen seinen Ausschnitt behalten hat, liegt so groß wie möglich in der Mitte seines Felds.
     func slots(_ format: BookFormat, aspects: [Double?]) -> [CGRect] {
         let shapes = photos.map { $0?.shape }, shown = aspects.enumerated().map { i, a in (i < shapes.count ? shapes[i] : nil) ?? a }
-        return layout.frames(format, aspects: shown).enumerated().map { i, box in
-            guard !adapts, i < shapes.count, let s = shapes[i], s > 0 else { return box }
+        let held = held
+        return layout.frames(format, aspects: held ?? shown).enumerated().map { i, box in
+            guard let s = held != nil ? (i < shown.count ? shown[i] : nil) : !adapts && i < shapes.count ? shapes[i] : nil, s > 0 else { return box }
             let w = min(box.width, box.height*s), h = w/s
             return CGRect(x: box.midX - w/2, y: box.midY - h/2, width: w, height: h)
         }
     }
-    /// Alle Fotos füllen ihr Feld wieder.
-    mutating func fill() { for i in photos.indices { photos[i]?.shape = nil } }
+    /// Alle Fotos füllen ihr Feld wieder, und die Felder richten sich wieder nach den Fotos.
+    mutating func fill() { forms = nil; for i in photos.indices { photos[i]?.shape = nil } }
+    /// Nur wo sich die Felder gegenseitig verschieben können, müssen sie festgehalten werden. Ein einzelnes Foto darf die ganze Seite nutzen.
+    private var movable: Bool { own == nil && layout.style == .whole && photos.count > 1 }
+    var held: [Double]? { movable && forms?.count == photos.count ? forms : nil }
+    private func natural(_ aspects: [Double?]) -> [Double] { photos.indices.map { i in photos[i]?.shape ?? (i < aspects.count ? aspects[i] : nil) ?? 1.5 } }
+    /// Vor dem Tauschen: Die Felder bleiben, wie sie sind.
+    mutating func hold(_ aspects: [Double?]) { if movable, held == nil { forms = natural(aspects) } }
+    /// Nach dem Tauschen: Passen alle Fotos genau in ihre Felder, muss sich die Seite nichts merken.
+    mutating func settle(_ aspects: [Double?]) { if held.map({ zip($0, natural(aspects)).allSatisfy { abs($0/$1 - 1) < 0.001 } }) ?? true { forms = nil } }
     /// Die Fotofelder und die Ortsnamen, die dabei stehen. `place` liefert den Ort eines Fotos.
     /// Das Land steht nur bei Fotos aus `countries`, denn in einem Reisebuch ist es fast immer dasselbe.
     /// Sind alle Fotos einer Seite am selben Ort, steht er nur einmal da, beim Foto unten rechts. Sind dort einzelne ausgeschaltet, steht er bei jedem übrigen.
@@ -329,7 +340,7 @@ struct BookLayout: Codable, Equatable, Sendable {
         // Ein eigenes Layout behält sein leeres Feld.
         if pages[i].own != nil { return }
         let rest = pages[i].photos.compactMap { $0 }
-        if !rest.isEmpty { pages[i].photos = rest; pages[i].template = BookTemplate.whole(rest.count).id }
+        if !rest.isEmpty { pages[i].photos = rest; pages[i].forms = nil; pages[i].template = BookTemplate.whole(rest.count).id }
     }
     /// Alle Fotos, die gedruckt werden, auch die auf dem Cover.
     var printed: Set<String> { used.union(cover?.files ?? []) }
