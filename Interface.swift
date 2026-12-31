@@ -156,7 +156,7 @@ struct AppMenus: Commands {
             item(.pickNext); item(.pick); item(.best)
             Divider()
             // ⌘A gehört schon zu „Bearbeiten > Alles auswählen“ und wirkt dort auch auf Bilder.
-            item(.pickAll); item(.pickDates)
+            item(.pickAll); item(.pickDates); item(.series)
             item(.pickNone, plain: true).keyboardShortcut("a", modifiers: [.command, .shift])
             item(.pickUndo, plain: true).keyboardShortcut("a", modifiers: [.command, .option])
             Divider()

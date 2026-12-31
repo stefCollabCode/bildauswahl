@@ -100,6 +100,8 @@ struct Workspace: View {
     @StateObject private var editor = EditSession()
     @ObservedObject private var edits = EditStore.shared
     @State private var datePanel = false
+    @StateObject private var sense = PhotoSense()
+    @State private var seriesPanel = false
     @StateObject private var sources = Sources()
     @ObservedObject private var projects = Projects.shared
     /// Das aufgeklappte Projekt, siehe `ProjectGroup.key`.
@@ -134,7 +136,7 @@ struct Workspace: View {
     @State private var requested = [URL]()
     private var confirming: Bool { sheetOpen || editor.active || design.active || tour != nil || wall }
     /// Ein Fenster liegt gerade über der Ansicht.
-    var sheetOpen: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || cleanup != nil || deleting != nil || variantPanel || photosPanel || datePanel || newTour || komoot != nil || newProject || sortingProjects || bookTips || finished != nil || noting != nil || help }
+    var sheetOpen: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || cleanup != nil || deleting != nil || variantPanel || photosPanel || datePanel || seriesPanel || newTour || komoot != nil || newProject || sortingProjects || bookTips || finished != nil || noting != nil || help }
     @State private var variants=[URL]()
     @State private var variantPanel=false
     @State private var photosPanel=false
@@ -169,6 +171,7 @@ struct Workspace: View {
     @State private var asksPropose = false
     @State private var noting: PhotoNoteRequest?
     @State private var asksExport = false
+    @State private var checksBook = false
     @State private var notice: String?
     @State private var sourcePanel = false
     /// Nächster Schritt nach „Neue Fotos“, sobald das Fenster zu ist.
@@ -381,6 +384,13 @@ struct Workspace: View {
             if hovered == u { hovered=nil }
         }
     }
+    /// Sortiert mehrere Fotos aus. Das Fenster bleibt offen, damit danach die übrigen in die Auswahl können.
+    func discardAll(_ photos:[URL]) {
+        for u in photos { library.reject(u) }
+        sortFiles()
+        if let cursor, !items.contains(cursor) { pinCursor(items.first) }
+        notice=(photos.count == 1 ? "1 Foto" : "\(photos.count) Fotos")+" aussortiert. Unter „Aussortiert“ holst du sie zurück."
+    }
     /// Schon gewählte Bilder behalten ihre Reihenfolge, die übrigen kommen in der angezeigten Sortierung dahinter.
     func pickAll() { add(search.filter(ordered)) }
     func add(_ photos:[URL]) {
@@ -434,7 +444,7 @@ struct Workspace: View {
         case .export: return !library.picks.isEmpty && !exporter.running
         case .finder: return library.exportFolder != nil
         case .manual,.vision,.openAI,.lm,.claude: return library.folder != nil && !reviews.running
-        case .pickDates: return section != .rejected && !ordered.isEmpty
+        case .pickDates,.series: return section != .rejected && !ordered.isEmpty
         case .places,.rank,.name,.dateOrder,.selection,.allPhotos,.pickedPhotos,.rejectedPhotos: return library.folder != nil
         default: return true
         }
@@ -485,6 +495,7 @@ struct Workspace: View {
         case .pasteEdits: if let u { pasteEdits([u]) }
         case .pickAll: pickAll()
         case .pickDates: dates.load(library.files); datePanel=true
+        case .series: seriesPanel=true
         case .dateOrder: selectOrder(.date)
         case .pickNone: changePicks { library.replacePicks([],best:nil) }; notice="Auswahl aufgehoben. Mit ⌥⌘A holst du sie zurück."
         case .pickUndo: changePicks { library.restorePicks() }
@@ -854,6 +865,12 @@ struct Workspace: View {
         ToolbarItemGroup(placement:.primaryAction) {
             Button { design.undo() } label:{ Label("Rückgängig",systemImage:"arrow.uturn.backward") }.disabled(design.past.isEmpty).help("Letzte Änderung am Buch zurücknehmen (⌘Z)")
             Button { design.redo() } label:{ Label("Wiederholen",systemImage:"arrow.uturn.forward") }.disabled(design.future.isEmpty).help("Zurückgenommene Änderung wiederholen (⇧⌘Z)")
+        }
+        gap
+        ToolbarItem(placement:.primaryAction) {
+            Button { checksBook=true } label: { Label("Buch prüfen",systemImage:"checklist").labelStyle(.iconOnly) }
+                .disabled(design.loading || design.book.pages.isEmpty).help("Buch prüfen: leere Felder, zu grobe oder fehlende Fotos, Tippfehler und mehr finden, bevor du es drucken lässt")
+                .popover(isPresented:$checksBook,arrowEdge:.bottom) { BookCheckPanel(design:design) { checksBook=false; refocus() } }
         }
         gap
         ToolbarItem(placement:.primaryAction) {
@@ -1227,6 +1244,10 @@ struct Workspace: View {
         ToolbarItemGroup(placement:.primaryAction) { pickMenu; sortMenu; viewMenu; rateMenu }
         gap
         ToolbarItem(placement:.primaryAction) {
+            Button { run(.series) } label:{ Label("Serien",systemImage:"square.stack.3d.up").labelStyle(.titleAndIcon) }
+                .disabled(!enabled(.series)).help("Fast gleiche und unscharfe Fotos durchsehen. Alles bleibt auf diesem Mac. · W")
+        }
+        ToolbarItem(placement:.primaryAction) {
             // Mit Beschriftung, weil das Symbol allein leicht übersehen wird.
             Toggle(isOn:Binding(get:{ showPlaces },set:{ _ in run(.places) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
                 .disabled(!enabled(.places)).help(showPlaces ? "Ortsnamen auf den Fotos ausblenden · O" : "Ortsnamen auf den Fotos anzeigen und mit exportieren · O")
@@ -1288,6 +1309,7 @@ struct Workspace: View {
                 if variants.contains(u) { Image(systemName:"square.stack.fill").foregroundStyle(.secondary).accessibilityLabel("Zum Vergleich markiert") }
                 if library.protectedNames.contains(u.lastPathComponent) { Image(systemName:"lock.fill").foregroundStyle(.secondary).accessibilityLabel("Ohne KI") }
                 if edits.isEdited(u) { Image(systemName:"slider.horizontal.3").foregroundStyle(.secondary).accessibilityLabel("Bearbeitet") }
+                if sense.blurry(u) { Image(systemName:"eye.trianglebadge.exclamationmark").foregroundStyle(.secondary).help("Vielleicht unscharf").accessibilityLabel("Vielleicht unscharf") }
                 Text(u.deletingPathExtension().lastPathComponent).lineLimit(1).truncationMode(.middle).accessibilityValue(active ? "Markiert" : "")
                 if let s=score(u), order == .local || order == .ai, !manualSequence { Text("\(s)").monospacedDigit().foregroundStyle(.secondary) }
             }.font(.callout)
@@ -1392,7 +1414,7 @@ struct Workspace: View {
             ContentUnavailableView {
                 Label("Keine Fotos gefunden",systemImage:"magnifyingglass")
             } description:{
-                Text("Unter „\(section.title)“ passt nichts zu „\(search.text)“. Gesucht wird nach Dateiname und nach Orten, die die App schon kennt. Mit „Orte“ in der Leiste lernt sie weitere.")
+                Text("Unter „\(section.title)“ passt nichts zu „\(search.text)“. Gesucht wird nach Dateiname, nach Inhalten wie „Strand“ oder „Hund“ und nach Orten, die die App schon kennt. Mit „Orte“ in der Leiste lernt sie weitere."+(sense.running ? " Die Inhalte werden gerade noch erkannt, bisher bei \(sense.done) von \(sense.total) Fotos." : ""))
             } actions:{ Button("Suche löschen") { search.text=""; refocus() } }
         } else { emptySection }
     }
@@ -1491,6 +1513,7 @@ struct Workspace: View {
     // MARK: Statusleiste
     var statusText: String {
         if showPlaces && placeNames.problem { return "Die Ortsnamen sind gerade nicht abrufbar. Die App versucht es gleich noch einmal." }
+        if search.active && sense.running { return "Inhalte werden erkannt · \(sense.done) von \(sense.total) Fotos. Alles bleibt auf diesem Mac." }
         if section == .rejected { return "Die Dateien bleiben im Ordner. Z holt ein Foto zurück." }
         if manualSequence && !library.picks.isEmpty { return "Fotos ziehen, um die Reihenfolge zu ändern. Oder mit ⌥← und ⌥→ verschieben." }
         if order == .ai { return "\(provider.rawValue) · \(reviews.values.count) bewertet" }
@@ -1588,8 +1611,11 @@ struct Workspace: View {
         return NavigationSplitView(columnVisibility:$sidebarShown) { sidebar.disabled(editor.active) } detail:{ content }
         .focusedSceneValue(\.windowActions,WindowActions(enabled:available,run:{ run($0) },search:openCommands,find:find,tips:{ if !sheetOpen, !editor.active { bookTips=true } }))
         .onChange(of:placeNames.names) { _,names in search.see(names) }
-        .onChange(of:library.files) { _,files in search.use(files); if order == .date { dates.load(files) }; if online { reviews.load(library.allowed(files)) }; sortFiles() }
+        .onChange(of:library.files) { _,files in search.use(files); sense.use(files,locked:library.protectedNames); if search.active { sense.start() }; if order == .date { dates.load(files) }; if online { reviews.load(library.allowed(files)) }; sortFiles() }
         .onChange(of:library.scores) { _,_ in sortFiles() }
+        // Erst wer sucht, braucht die Inhalte.
+        .onChange(of:search.active) { _,on in if on { sense.start() } }
+        .onChange(of:sense.looks) { _,looks in search.know(looks) }
         .onChange(of:order) { _,_ in sortFiles() }
         .onChange(of:dates.values) { _,_ in if order == .date { sortFiles() } }
         .onChange(of:dates.loading) { _,on in if !on, order == .date { sortFiles(); applyOrder() } }
@@ -1599,7 +1625,7 @@ struct Workspace: View {
         .onChange(of:tours.tours.map(\.id)) { _,_ in adopt() }
         .onChange(of:shelf.books.map(\.id)) { _,_ in adopt() }
         .onChange(of:library.rejected) { _,_ in variants=library.allowed(variants) }
-        .onChange(of:library.protectedNames) { _,_ in variants=library.allowed(variants) }
+        .onChange(of:library.protectedNames) { _,names in variants=library.allowed(variants); sense.use(library.files,locked:names); if search.active { sense.start() } }
     }
     var body:some View {
         workspace
@@ -1702,6 +1728,10 @@ struct Workspace: View {
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)) { _ in finishEditing(); design.flush() }
         .sheet(isPresented:$datePanel,onDismiss:{focused=true}) {
             DatePanel(dates:dates,photos:library.visibleFiles,picked:{ library.pickPositions[$0] != nil },accept:{ add($0); datePanel=false },close:{ datePanel=false })
+        }
+        .sheet(isPresented:$seriesPanel,onDismiss:{focused=true}) {
+            SeriesPanel(sense:sense,photos:library.visibleFiles,picked:{ library.pickPositions[$0] != nil },
+                        add:{ u in add(u); seriesPanel=false; notice=(u.count == 1 ? "1 Foto" : "\(u.count) Fotos")+" zur Auswahl hinzugefügt" },drop:discardAll,close:{ seriesPanel=false })
         }
         .sheet(isPresented:$variantPanel,onDismiss:{focused=true}) {
             VariantPanel(library:library,photos:library.allowed(variants),accept:{ u in

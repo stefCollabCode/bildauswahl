@@ -1,15 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// Suche im geöffneten Ordner nach Dateiname und Ort. Fragt nie im Internet nach,
-/// sondern nutzt nur Orte, die die App schon einmal ermittelt hat.
+/// Suche im geöffneten Ordner nach Dateiname, Ort und dem, was auf den Fotos zu sehen ist. Fragt nie im Internet nach,
+/// sondern nutzt nur Orte, die die App schon einmal ermittelt hat. Die Inhalte erkennt `PhotoSense` auf diesem Mac.
 @MainActor final class PhotoSearch: ObservableObject {
     @Published var text = "" { didSet { if text != oldValue { refresh(); if active { learnPlaces() } } } }
     /// Passende Fotos; nil, solange nicht gesucht wird.
     @Published private(set) var hits: Set<URL>?
     /// Setzt den Cursor in das Suchfeld, sobald es zu sehen ist.
     @Published var wantsFocus = false
-    private var files = [URL](), places = [URL: String](), shown = [URL: String]()
+    private var files = [URL](), places = [URL: String](), shown = [URL: String](), contents = [URL: Set<String>]()
     private var worker: Task<Void, Never>?
     private let book: PlaceBook
     init(book: PlaceBook = .shared) { self.book = book }
@@ -36,9 +36,19 @@ import SwiftUI
         shown.merge(names) { _, new in new }
         if active { refresh() }
     }
+    /// Was auf den Fotos zu sehen ist, soweit schon erkannt.
+    func know(_ looks: [URL: PhotoLook]) {
+        contents = looks.mapValues { Set($0.labels) }
+        if active { refresh() }
+    }
     private func refresh() {
         guard active else { if hits != nil { hits = nil }; return }
-        let next = Set(files.filter { matches([$0.lastPathComponent, places[$0], shown[$0]].compactMap { $0 }.joined(separator: "\n")) })
+        // Jedes Wort darf woanders stehen: „Strand Norwegen“ findet Strandfotos aus Norwegen.
+        let words = words.map { ($0, PhotoWords.labels($0)) }
+        let next = Set(files.filter { url in
+            let text = [url.lastPathComponent, places[url], shown[url]].compactMap { $0 }.joined(separator: "\n"), seen = contents[url] ?? []
+            return words.allSatisfy { word, labels in text.localizedStandardContains(word) || !seen.isDisjoint(with: labels) }
+        })
         if next != hits { hits = next }
     }
     /// Liest einmal je Ordner die Aufnahmeorte aus den Dateien und schlägt sie im Gedächtnis der App nach.
@@ -69,7 +79,7 @@ struct SearchField: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
         field.placeholderString = "Suchen"; field.sendsSearchStringImmediately = true; field.delegate = context.coordinator
-        field.setAccessibilityLabel("Fotos suchen"); field.toolTip = "Nach Dateiname oder Ort suchen · ⌘F"
+        field.setAccessibilityLabel("Fotos suchen"); field.toolTip = "Nach Dateiname, Ort oder Inhalt suchen, zum Beispiel „Strand“ · ⌘F"
         return field
     }
     func updateNSView(_ field: NSSearchField, context: Context) {

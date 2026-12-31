@@ -18,6 +18,7 @@ extension BookLayout {
     /// Was neben dem Ort steht, für jedes Feld: ein eigener Text oder das Datum.
     /// Sind alle Fotos vom selben Tag, steht er nur einmal da, beim untersten rechten der Fotos mit Datum.
     func lefts(_ sheet: BookSheet, _ frames: [CGRect], date: (String) -> Date?) -> [Int: String] {
+        if sheet.span?.right == false { return [:] }
         var result = [Int: String](), days = [Int: String]()
         for (i, photo) in sheet.photos.enumerated() {
             guard let file = photo?.file, i < frames.count else { continue }
@@ -35,7 +36,10 @@ extension BookDesign {
     /// Die Seite eines Fotos. Steht es auf mehreren, zählt die gewählte.
     func home(_ file: String) -> BookSheet? {
         func holds(_ sheet: BookSheet) -> Bool { sheet.photos.contains { $0?.file == file } }
-        return current.flatMap { holds($0) ? $0 : nil } ?? book.pages.first(where: holds)
+        let found = current.flatMap { holds($0) ? $0 : nil } ?? book.pages.first(where: holds)
+        // Die Beschriftung eines Fotos über zwei Seiten steht auf der rechten.
+        guard let span = found?.span, !span.right else { return found }
+        return book.pages.first { $0.id == span.other } ?? found
     }
     private func files(_ sheet: BookSheet) -> [String] { sheet.photos.compactMap { $0?.file } }
     /// Liest die Aufnahmedaten einer Seite, sobald dort ein Datum stehen soll.

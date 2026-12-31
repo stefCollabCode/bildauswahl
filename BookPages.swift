@@ -252,9 +252,13 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     var forms: [Double]?
     /// Ob gleiche Orte und Tage hier bei jedem Foto stehen; nil heißt wie im übrigen Buch.
     var repeats: Bool?
+    /// Gesetzt, wenn das Foto dieser Seite über die Seite daneben weitergeht, siehe `BookSpan.swift`.
+    var span: BookSpan?
     static func blank() -> BookSheet { BookSheet(template: BookTemplate.whole(1).id, photos: [nil]) }
     /// Mit Absicht leer. Solche Seiten räumt die App nicht weg und füllt sie nicht mit Fotos.
     var open: Bool { map == nil && template == BookTemplate.empty }
+    /// Leere Felder. Ein Feld über zwei Seiten zählt nur links.
+    var gaps: Int { span?.right == true ? 0 : photos.filter { $0 == nil }.count }
     /// Eine übrige Seite, die noch Fotos aufnehmen kann.
     var isBlank: Bool { map == nil && !open && !hasText && photos.allSatisfy { $0 == nil } }
     var layout: BookTemplate { own.map(BookTemplate.init(own:)) ?? BookTemplate.find(template) ?? BookTemplate.all[0] }
@@ -262,6 +266,7 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     var adapts: Bool { layout.style == .whole || own?.whole == true }
     /// Die Fotofelder. Ein Foto, das beim Tauschen seinen Ausschnitt behalten hat, liegt so groß wie möglich in der Mitte seines Felds.
     func slots(_ format: BookFormat, aspects: [Double?], height: Double? = nil) -> [CGRect] {
+        if let span { return [span.frame(format)] }
         let shapes = photos.map { $0?.shape }, shown = aspects.enumerated().map { i, a in (i < shapes.count ? shapes[i] : nil) ?? a }
         let held = held
         return layout.frames(format, aspects: held ?? shown, height: height).enumerated().map { i, box in
@@ -295,7 +300,8 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
         var texts = [Int: String]()
         if captions || own != nil { for i in used { if let file = photos[i]?.file, own?[file] ?? captions, let text = place(file)?.text(country: countries?.contains(file) ?? false), !text.isEmpty { texts[i] = text } } }
         let frames = slots(format, aspects: aspects, height: height)
-        guard !texts.isEmpty else { return (frames, [:]) }
+        // Über zwei Seiten steht die Beschriftung nur einmal da, rechts unten.
+        guard !texts.isEmpty, span?.right != false else { return (frames, [:]) }
         // Verglichen wird ohne Land. Ist es bei einem der Fotos eingeschaltet, steht es auch beim gemeinsamen Namen.
         let same = Set(used.map { photos[$0].flatMap { place($0.file) } })
         guard !repeats, used.count > 1, texts.count == used.count, same.count == 1, let text = texts.values.max(by: { $0.count < $1.count }) else { return (frames, texts) }
@@ -411,7 +417,7 @@ struct BookLayout: Codable, Equatable, Sendable {
     var cards: Int { pages.filter { $0.map != nil }.count }
     /// Karten und reine Textseiten zusammen.
     var kept: Int { pages.filter(\.fixed).count }
-    var empty: Int { pages.filter { !$0.solo }.reduce(0) { $0 + $1.photos.filter { $0 == nil }.count } }
+    var empty: Int { pages.filter { !$0.solo }.reduce(0) { $0 + $1.gaps } }
 
     /// Verteilt Bilder der Reihe nach auf Seiten. Die Felder richten sich nach den Fotos, damit nichts abgeschnitten wird.
     /// `count` legt die Seitenzahl fest. Dann bleiben bei zu vielen Fotos welche übrig, bei zu wenigen sind die letzten Seiten leer.

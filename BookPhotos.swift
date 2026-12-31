@@ -9,7 +9,7 @@ extension BookDesign {
     /// Alle Plätze jedes Fotos, innen in der Reihenfolge der Seiten, danach das Cover mit der Nummer 0.
     var homes: [String: [Home]] {
         var found = [String: [Home]]()
-        for (i, p) in book.pages.enumerated() { for (s, photo) in p.photos.enumerated() { if let name = photo?.file { found[name, default: []].append(Home(spot: Spot(page: p.id, slot: s), number: i + 1)) } } }
+        for (i, p) in book.pages.enumerated() where p.span?.right != true { for (s, photo) in p.photos.enumerated() { if let name = photo?.file { found[name, default: []].append(Home(spot: Spot(page: p.id, slot: s), number: i + 1)) } } }
         for s in book.cover?.photos.indices ?? 0..<0 { if let name = book.cover?.shown(s)?.file { found[name, default: []].append(Home(spot: Spot(page: BookCover.id, slot: s), number: 0)) } }
         return found
     }

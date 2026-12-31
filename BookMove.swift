@@ -128,8 +128,8 @@ struct PageMoveButtons: View {
         let i = design.book.pages.firstIndex { $0.id == design.page }
         HStack(spacing: 6) {
             if named { Text("Seite verschieben").font(.body.weight(.medium)).fixedSize().foregroundStyle(i == nil ? .secondary : .primary) }
-            button("arrow.left", "Seite nach vorn", -1, i.map { $0 > 0 } ?? false)
-            button("arrow.right", "Seite nach hinten", 1, i.map { $0 < design.book.pages.count - 1 } ?? false)
+            button("arrow.left", "Seite nach vorn", -1, design.target(design.page, -1) != nil)
+            button("arrow.right", "Seite nach hinten", 1, design.target(design.page, 1) != nil)
         }.controlSize(.large)
     }
     private func button(_ icon: String, _ name: String, _ step: Int, _ can: Bool) -> some View {
@@ -152,6 +152,6 @@ struct PageDeleteButton: View {
             if named { Label(name, systemImage: "trash").font(.body.weight(.medium)) } else { Image(systemName: "trash").font(.body.weight(.medium)) }
         }
         .controlSize(.large).fixedSize().disabled(!can).accessibilityLabel(name)
-        .help(!can ? "Klicke zuerst auf eine Seite" : cover ? "Cover löschen. Seine Fotos stehen danach unter „Nicht platziert“." : "Seite \((i ?? 0) + 1) löschen. Ihre Fotos bleiben im Fotobuch.")
+        .help(!can ? "Klicke zuerst auf eine Seite" : cover ? "Cover löschen. Seine Fotos stehen danach unter „Nicht platziert“." : (design.page.flatMap(design.halves) == nil ? "Seite \((i ?? 0) + 1) löschen. Ihre Fotos bleiben im Fotobuch." : "Beide Seiten löschen, über die dieses Foto reicht. Das Foto bleibt im Fotobuch."))
     }
 }

@@ -41,7 +41,7 @@ extension BookTemplate {
     init(own: PageLayout) { self.init(id: "eigen", name: own.name, style: .own, cells: own.cells, own: own) }
 }
 extension BookSheet {
-    mutating func use(_ t: BookTemplate) { template = t.id; own = t.own }
+    mutating func use(_ t: BookTemplate) { template = t.id; own = t.own; span = nil }
     /// Ob der Ortsname im Foto steht statt darunter, weil dort kein Platz ist.
     func inside(_ i: Int, _ frames: [CGRect], _ format: BookFormat) -> Bool {
         if layout.style == .bleed { return true }
