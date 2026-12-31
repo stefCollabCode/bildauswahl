@@ -1,6 +1,6 @@
 # Bildauswahl
 
-Mac-App, um einen Ordner mit Fotos per Tastatur zu sichten, die besten auszuwählen und ähnliche Aufnahmen zu vergleichen. Läuft ab macOS 14 auf Apple Silicon und Intel.
+Mac-App, um aus vielen Fotos die schönsten auszuwählen und daraus ein Fotobuch zu gestalten. Läuft ab macOS 14 auf Apple Silicon und Intel.
 
 ## Bauen und starten
 
@@ -13,6 +13,14 @@ open "build/Bildauswahl.app"
 ```
 
 Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Programme“.
+
+## In drei Schritten zum Fotobuch
+
+1. **Fotos öffnen:** aus einem Ordner oder der Fotos-App. Deine Originale bleiben unverändert.
+2. **Lieblinge auswählen:** Klicke bei jedem Foto, das ins Buch soll, auf den Kreis, oder drücke P.
+3. **Buch gestalten:** Klicke oben auf „Fotobuch“ und dann auf „Neues Fotobuch …“. Die App schlägt den Namen vor, verteilt die Fotos auf Seiten und legt ein Cover mit Titel an. Danach änderst du, was du möchtest. Ohne Auswahl nimmt sie auf Wunsch alle Fotos des Ordners.
+
+Beim ersten Fotobuch zeigt eine kurze Übersicht die wichtigsten Handgriffe. Du findest sie später im Menü „Hilfe“ unter „So gestaltest du dein Fotobuch“. Ist ein Buch noch leer, füllst du es mit einem Klick auf den Knopf in der Mitte. Nach dem Export des ganzen Buchs steht da, wie du die Dateien bei myposter einsetzt.
 
 ## Die wichtigsten Tasten
 

@@ -132,7 +132,9 @@ struct Workspace: View {
     @State private var pending: Provider?
     @State private var scope="Auswahl"
     @State private var requested = [URL]()
-    private var confirming: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || cleanup != nil || deleting != nil || variantPanel || photosPanel || datePanel || editor.active || design.active || tour != nil || newTour || komoot != nil || newProject || sortingProjects }
+    private var confirming: Bool { sheetOpen || editor.active || design.active || tour != nil }
+    /// Ein Fenster liegt gerade über der Ansicht.
+    var sheetOpen: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || cleanup != nil || deleting != nil || variantPanel || photosPanel || datePanel || newTour || komoot != nil || newProject || sortingProjects || bookTips || finished != nil || noting != nil || help }
     @State private var variants=[URL]()
     @State private var variantPanel=false
     @State private var photosPanel=false
@@ -146,6 +148,10 @@ struct Workspace: View {
     @State private var renaming: Renaming?
     @State private var cleanup: FolderCleanup?
     @State private var newBook: NewBook?
+    /// Kurze Anleitung zum Gestalten; `tipsNext` wartet, bis das Fenster „Neues Fotobuch“ zu ist.
+    @State private var bookTips = false
+    @State private var tipsNext = false
+    @State private var finished: FinishedBook?
     @State private var deleting: BookShelf.Info?
     // MARK: Karten
     @ObservedObject private var tours = TourShelf.shared
@@ -433,7 +439,7 @@ struct Workspace: View {
         guard enabled(cmd) else { return }
         let u=target
         switch cmd {
-        case .book: newBook=NewBook(photos:bookPaths(pickSequence),open:true)
+        case .book: newBook=freshBook()
         case .compareVariants: variantPanel=true
         case .markVariant:
             if let u {
@@ -544,20 +550,52 @@ struct Workspace: View {
         design.askNote={ noting=$0 }
         design.leaveField={ refocus() }
         design.askCleanup={ askBookCleanup() }
+        design.covers=true
         design.open(id) { edits[$0] }
         refocus()
     }
     func addToBook(_ photos:[URL],_ id:UUID) {
         let paths=bookPaths(photos), name=shelf.books.first { $0.id == id }?.name ?? ""
+        // Ein offenes Buch ohne Inhalt bekommt gleich Seiten, statt leer zu bleiben.
+        if design.id == id, design.picks.isEmpty, design.book.pages.isEmpty, !design.loading, !paths.isEmpty { fillBook(paths); return }
         guard !paths.isEmpty, let added=design.id == id ? design.add(paths,edits:{ edits[$0] }) : shelf.add(paths,to:id) else { return }
         let known=paths.count-added
         notice=added == 0 ? (known == 1 ? "Das Foto ist schon in „\(name)“" : "Alle Fotos sind schon in „\(name)“")
             : (added == 1 ? "1 Foto" : "\(added) Fotos")+" zu „\(name)“ hinzugefügt"+(known > 0 ? ", \(known) schon vorhanden" : "")
         refocus()
     }
+    /// Vorschlag für den Namen: das Projekt, sonst der Ordner. Gibt es schon ein Buch so, bleibt das Feld leer.
+    var bookTitle: String {
+        let name=homeGroup.project.flatMap { projects[$0]?.name } ?? currentPath.map(sources.name) ?? ""
+        return shelf.books.contains { $0.name == name } ? "" : name
+    }
+    /// Ohne Auswahl bietet das Fenster alle Fotos des Ordners an.
+    func freshBook() -> NewBook {
+        let all=library.picks.isEmpty
+        return NewBook(photos:bookPaths(all ? ordered : pickSequence),open:true,name:bookTitle,all:all)
+    }
+    /// Womit sich ein leeres Buch auf einen Klick füllen lässt.
+    var bookOffers: [BookOffer] {
+        var offers=[BookOffer](), all=bookPaths(ordered)
+        if !library.picks.isEmpty { offers.append(BookOffer(title:library.picks.count == 1 ? "Ausgewähltes Foto einfügen" : "\(library.picks.count) ausgewählte Fotos einfügen",photos:bookPaths(library.picks))) }
+        if library.picks.count == all.count { all=[] }
+        if !all.isEmpty { offers.append(BookOffer(title:all.count == 1 ? "Das Foto aus dem Ordner einfügen" : "Alle \(all.count) Fotos des Ordners einfügen",photos:all)) }
+        return offers
+    }
+    /// Füllt das offene, noch leere Buch und verteilt die Fotos gleich auf Seiten.
+    func fillBook(_ photos:[String]) {
+        guard let id=design.id else { return }
+        design.close()
+        _ = shelf.add(photos,to:id)
+        openBook(id)
+    }
     func createBook(_ request:NewBook,_ name:String,_ format:String,_ photos:[String],_ pages:Int?) {
         newBook=nil
         guard let id=shelf.create(name,photos:photos,format:format,captions:showPlaces,pages:pages) else { return }
+        // Die Anleitung kommt einmal, beim ersten Buch überhaupt.
+        if !UserDefaults.standard.bool(forKey:BookTips.seenKey) {
+            if shelf.books.count > 1 { UserDefaults.standard.set(true,forKey:BookTips.seenKey) } else if request.open { tipsNext=true }
+        }
         if request.open { openBook(id) } else { notice="Fotobuch „\(name)“ angelegt" }
     }
     /// Untermenü wie „Zu Album hinzufügen“ in der Fotos-App.
@@ -565,7 +603,7 @@ struct Workspace: View {
         Menu(title) {
             ForEach(nearBooks) { book in Button(book.name) { addToBook(photos,book.id) } }
             if !shelf.books.isEmpty { Divider() }
-            Button("Neues Fotobuch …") { newBook=NewBook(photos:bookPaths(photos),open:false) }
+            Button("Neues Fotobuch …") { newBook=NewBook(photos:bookPaths(photos),open:false,name:bookTitle) }
         }
     }
     // MARK: Karten
@@ -738,7 +776,9 @@ struct Workspace: View {
             do {
                 let destination=Self.freeURL(chosen)
                 guard try await exporter.run(book:book,to:destination,edits:changes,places:.shared,maps:maps,tables:tables,only:pages) else { return }
-                NSWorkspace.shared.open(destination)
+                // Nach dem ganzen Buch steht da, wie es weitergeht. Einzelne Seiten und Exporte neben einem offenen Fenster zeigen nur den Ordner.
+                if pages == ExportPages(book), !sheetOpen, let format=BookFormat.find(book.format) { finished=FinishedBook(book,format,folder:destination) }
+                else { NSWorkspace.shared.open(destination) }
             } catch { library.error=error.localizedDescription }
         }
     }
@@ -1005,7 +1045,7 @@ struct Workspace: View {
                 Button("Fotos …") { photoSource=nil; sourcePanel=true }
                 Button("Karten aus komoot laden …") { komoot=KomootRun() }
                 Button("Neue Tour mit Karten …") { newTour=true }
-                Button("Neues Fotobuch …") { newBook=NewBook(photos:bookPaths(pickSequence),open:true) }
+                Button("Neues Fotobuch …") { newBook=freshBook() }
             } label:{ Label("Hinzufügen …",systemImage:"plus") }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).selectionDisabled().padding(.leading,14).help("Fotos, Karten oder ein Fotobuch hinzufügen")
         }
@@ -1186,11 +1226,11 @@ struct Workspace: View {
                     }
                 }
                 .overlay(alignment:.topTrailing) {
-                    if section != .rejected && (picked || hovered==u) {
+                    if section != .rejected {
                         Button { toggle(u); refocus() } label:{
                             Image(systemName:picked ? "checkmark.circle.fill" : "circle").font(.title2)
                                 .symbolRenderingMode(.palette).foregroundStyle(.white,picked ? Color.accentColor : .white)
-                                .background(Circle().fill(.black.opacity(0.35)).padding(2))
+                                .background(Circle().fill(.black.opacity(0.35)).padding(2)).opacity(picked || hovered==u ? 1 : 0.65)
                         }.buttonStyle(.plain).padding(7).help(picked ? "Aus der Auswahl entfernen · X" : "Auswählen · X")
                             .accessibilityLabel(picked ? "Aus Auswahl entfernen" : "Auswählen")
                     }
@@ -1321,7 +1361,7 @@ struct Workspace: View {
         case .picks:
             ContentUnavailableView {
                 Label("Noch nichts ausgewählt",systemImage:"checkmark.circle")
-            } description:{ Text("Markiere Fotos mit P oder X. Hier bringst du sie dann in deine Reihenfolge.") } actions:{
+            } description:{ Text("Klicke unter „Alle Fotos“ bei deinen Lieblingen auf den Kreis, oder drücke P. Hier bringst du sie dann in deine Reihenfolge.") } actions:{
                 if let old=library.earlierPicks.first {
                     Button("Vorherige Auswahl wiederherstellen (\(old.names.count == 1 ? "1 Foto" : "\(old.names.count) Fotos"))") { run(.pickUndo) }.buttonStyle(.borderedProminent)
                 }
@@ -1408,7 +1448,11 @@ struct Workspace: View {
         if section == .rejected { return "Die Dateien bleiben im Ordner. Z holt ein Foto zurück." }
         if manualSequence && !library.picks.isEmpty { return "Fotos ziehen, um die Reihenfolge zu ändern. Oder mit ⌥← und ⌥→ verschieben." }
         if order == .ai { return "\(provider.rawValue) · \(reviews.values.count) bewertet" }
-        return library.useVision ? "Apple Vision · "+library.status : ""
+        if library.useVision { return "Apple Vision · "+library.status }
+        // Der nächste Schritt auf dem Weg zum Buch.
+        guard section == .all, !library.busy, !library.files.isEmpty else { return "" }
+        let n=library.picks.count
+        return n == 0 ? "Klicke bei deinen Lieblingen auf den Kreis, um sie auszuwählen." : (n == 1 ? "1 Foto" : "\(n) Fotos")+" ausgewählt. Weiter geht es oben mit „Fotobuch“."
     }
     var progress: some View {
         let batch=reviews.running
@@ -1450,7 +1494,7 @@ struct Workspace: View {
                 grid.opacity(detail==nil ? 1 : 0).allowsHitTesting(detail==nil).accessibilityHidden(detail != nil)
                 if let u=detail { viewer(u).background(Color(nsColor:.windowBackgroundColor)) }
                 if editor.active { EditorView(session:editor).background(Color(nsColor:.windowBackgroundColor)) }
-                if design.active, design.leaf == nil { BookDesignView(design:design,width:bookPageWidth,resize:{ bookPageWidth=$0 }).background(Color(nsColor:.windowBackgroundColor)) }
+                if design.active, design.leaf == nil { BookDesignView(design:design,width:bookPageWidth,resize:{ bookPageWidth=$0 },offers:design.picks.isEmpty ? bookOffers : [],fill:{ fillBook($0) }).background(Color(nsColor:.windowBackgroundColor)) }
                 if design.leaf != nil { BookPreview(design:design).background(Color(nsColor:.windowBackgroundColor)) }
                 if let tour {
                     TourView(shelf:tours,id:tour,books:nearBooks,insert:addMaps,komoot:{ komoot=KomootRun(into:tour) }).id(tour).background(Color(nsColor:.windowBackgroundColor))
@@ -1488,7 +1532,7 @@ struct Workspace: View {
         let t=target
         let available=confirming || help ? [] : Set(SheetCommand.allCases.filter { enabled($0,t) })
         return NavigationSplitView(columnVisibility:$sidebarShown) { sidebar.disabled(editor.active) } detail:{ content }
-        .focusedSceneValue(\.windowActions,WindowActions(enabled:available,run:{ run($0) },search:openCommands,find:find))
+        .focusedSceneValue(\.windowActions,WindowActions(enabled:available,run:{ run($0) },search:openCommands,find:find,tips:{ if !sheetOpen, !editor.active { bookTips=true } }))
         .onChange(of:placeNames.names) { _,names in search.see(names) }
         .onChange(of:library.files) { _,files in search.use(files); if order == .date { dates.load(files) }; if online { reviews.load(library.allowed(files)) }; sortFiles() }
         .onChange(of:library.scores) { _,_ in sortFiles() }
@@ -1512,7 +1556,16 @@ struct Workspace: View {
                 if result.failed>0 { library.error="\(result.failed) von \(result.total) Fotos konnten nicht kopiert werden. Du kannst den Import noch einmal versuchen.\n\n"+(result.reason ?? "") }
             },close:{ photosPanel=false })
         }
-        .sheet(item:$newBook,onDismiss:{focused=true}) { request in
+        .sheet(isPresented:$bookTips,onDismiss:{focused=true}) {
+            BookTips { bookTips=false }
+        }
+        .sheet(item:$finished,onDismiss:{focused=true}) { book in
+            FinishedPanel(book:book,show:{ finished=nil; NSWorkspace.shared.open(book.folder) },close:{ finished=nil })
+        }
+        .sheet(item:$newBook,onDismiss:{
+            focused=true
+            if tipsNext { tipsNext=false; UserDefaults.standard.set(true,forKey:BookTips.seenKey); DispatchQueue.main.async { bookTips=true } }
+        }) { request in
             NewBookPanel(request:request,create:{ createBook(request,$0,$1,$2,$3) },close:{ newBook=nil })
         }
         .sheet(isPresented:$sourcePanel,onDismiss:{

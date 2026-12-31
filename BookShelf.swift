@@ -137,6 +137,12 @@ struct NewBook: Identifiable {
     let photos: [String]
     /// Nach dem Anlegen gleich öffnen, statt bei den Fotos zu bleiben.
     let open: Bool
+    /// Vorgeschlagener Name.
+    var name = ""
+    /// Nichts war ausgewählt, `photos` sind deshalb alle Fotos des Ordners.
+    var all = false
+    /// So viele Fotos eines Ordners kommen ohne eigene Auswahl von selbst ins Buch. Darüber lohnt es sich, erst auszuwählen.
+    static let many = 200
 }
 struct NewBookPanel: View {
     let request: NewBook
@@ -148,6 +154,21 @@ struct NewBookPanel: View {
     @State private var fill = true
     @State private var fixed = false
     @State private var count = BookFormat.all[0].pages.lowerBound
+    init(request: NewBook, create: @escaping (String, String, [String], Int?) -> Void, close: @escaping () -> Void) {
+        self.request = request; self.create = create; self.close = close
+        _name = State(initialValue: request.name); _fill = State(initialValue: !request.all || request.photos.count <= NewBook.many)
+    }
+    private var source: String {
+        let n = request.photos.count
+        if request.all { return n == 1 ? "Das Foto aus dem Ordner gleich einfügen" : "Alle \(n) Fotos des Ordners gleich einfügen" }
+        return n == 1 ? "Das Foto gleich einfügen" : "Die \(n) ausgewählten Fotos gleich einfügen"
+    }
+    /// Sagt vorher, wenn die Fotos allein nicht für das kleinste Buch reichen.
+    private var short: String? {
+        let n = request.photos.count
+        guard !fixed, fill, n > 0, BookLayout.suggest(Array(repeating: ("", 1.5), count: min(n, 500)), format: chosen).count < chosen.pages.lowerBound else { return nil }
+        return "Drucken lässt sich das Buch ab \(chosen.pages.lowerBound) Seiten. Was fehlt, füllst du später mit weiteren Fotos, Texten oder Karten, oder du wählst oben „Feste Anzahl“."
+    }
     private var chosen: BookFormat { BookFormat.find(format) ?? BookFormat.all[0] }
     private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
@@ -164,9 +185,13 @@ struct NewBookPanel: View {
                 }
             }
             if fixed { Text(PageCountField.hint(fill ? request.photos.count : 0, chosen.allowed(count))).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if let short { Text(short).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             if request.photos.isEmpty {
-                Text("Das Buch ist zuerst leer. Fotos fügst du später mit der rechten Maustaste über „Zu Fotobuch hinzufügen“ ein.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else { Toggle(request.photos.count == 1 ? "Das Foto gleich einfügen" : "Die \(request.photos.count) ausgewählten Fotos gleich einfügen", isOn: $fill) }
+                Text("Das Buch ist zuerst leer. Sobald du Fotos geöffnet hast, fügst du sie mit einem Klick ein.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Toggle(source, isOn: $fill)
+                if request.all { Text("Möchtest du nur bestimmte Fotos? Brich ab und klicke zuerst bei deinen Lieblingen auf den Kreis.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            }
             HStack {
                 Spacer()
                 Button("Abbrechen", action: close).keyboardShortcut(.cancelAction)

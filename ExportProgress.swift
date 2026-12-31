@@ -169,7 +169,7 @@ struct ExportCard: View {
                 if job.total > 1 { ProgressView(value: Double(min(job.done, job.total)), total: Double(job.total)) } else { ProgressView() }
             }.progressViewStyle(.linear).accessibilityLabel("Exportfortschritt").accessibilityValue("\(job.done) von \(job.total)")
             HStack {
-                Text("Danach öffnet sich der neue Ordner.").font(.callout).foregroundStyle(.secondary)
+                Text(job.paging ? "Gleich geht es weiter." : "Danach öffnet sich der neue Ordner.").font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button("Abbrechen") { job.stop() }.disabled(job.stopping)
             }

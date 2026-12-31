@@ -89,7 +89,7 @@ struct BookPhotos: View {
             }.padding(.horizontal, 14).padding(.vertical, 10)
             if names.isEmpty {
                 ContentUnavailableView(design.picks.isEmpty ? "Noch keine Fotos" : "Alle Fotos sind platziert", systemImage: design.picks.isEmpty ? "photo.on.rectangle" : "checkmark.circle",
-                                       description: Text(design.picks.isEmpty ? "Fotos fügst du mit der rechten Maustaste über „Zu Fotobuch hinzufügen“ ein." : "Unter „Alle“ findest du sie weiterhin."))
+                                       description: Text(design.picks.isEmpty ? "Hier erscheinen alle Fotos, die du in das Buch einfügst." : "Unter „Alle“ findest du sie weiterhin."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { reader in ScrollView {

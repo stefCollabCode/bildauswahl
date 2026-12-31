@@ -39,6 +39,8 @@ import SwiftUI
     @Published private(set) var copied = false
     var board = NSPasteboard.general { didSet { copied = board.data(forType: Self.textType) != nil } }
     static let textType = NSPasteboard.PasteboardType("io.github.stefcollabcode.bildauswahl.text")
+    /// Ein neues Buch bekommt mit dem ersten Vorschlag auch ein Cover.
+    var covers = false
     /// Das Buch wurde gerade geöffnet und noch nicht gezeigt.
     var opened = false
     /// Gibt die Tasten nach dem Schreiben an das Buch zurück.
@@ -160,7 +162,11 @@ import SwiftUI
             // Nur ein Buch ohne Seiten bekommt einen Vorschlag. Alles andere bleibt, wie es gespeichert wurde.
             if book.bare, !book.album.isEmpty {
                 if book.kept > 0 { await learnDates(book.album); guard !Task.isCancelled else { return } }
+                // Erst das Cover, damit sein Foto innen nicht noch einmal vorkommt.
+                let first = covers && book.pages.isEmpty && picks.count > 1 && book.cover == nil
+                if first { addCover() }
                 propose(); past = []; future = []
+                if first, book.cover != nil { page = BookCover.id; return }
             }
             start()
         }
@@ -896,11 +902,17 @@ final class SlotFrames {
     func spot(at p: CGPoint) -> BookDesign.Spot? { visible.contains(p) ? rects.filter { $0.value.contains(p) }.keys.max { $0.slot < $1.slot } : nil }
 }
 
+/// Fotos, die ein leeres Buch auf einen Klick füllen.
+struct BookOffer: Identifiable { let title: String, photos: [String]; var id: String { title } }
+
 struct BookDesignView: View {
     @ObservedObject var design: BookDesign
     let width: Double
     /// Ändert die Seitenbreite beim Zoomen.
     var resize: (Double) -> Void = { _ in }
+    /// Womit sich ein leeres Buch füllen lässt.
+    var offers = [BookOffer]()
+    var fill: ([String]) -> Void = { _ in }
     @State private var slots = SlotFrames()
     @State private var zoom = BookZoom()
     /// Zählt hoch, sobald beim Scrollen andere Seiten ins Bild kommen.
@@ -958,8 +970,13 @@ struct BookDesignView: View {
         ContentUnavailableView {
             Label(design.picks.isEmpty ? "Dieses Fotobuch ist noch leer" : "Noch keine Seiten", systemImage: "book.pages")
         } description: {
-            Text(design.picks.isEmpty ? "Öffne links deine Fotos, klicke ein Foto oder deine Auswahl mit der rechten Maustaste an und wähle „Zu Fotobuch hinzufügen“." : "Die App kann die Fotos dieses Buchs automatisch auf Seiten verteilen.")
-        } actions: { if !design.picks.isEmpty { Button("Vorschlag erstellen") { design.propose() } } }
+            Text(design.picks.isEmpty ? offers.isEmpty ? "Öffne links einen Ordner mit Fotos und komm dann hierher zurück." : "Wähle, welche Fotos hinein sollen. Die App verteilt sie gleich auf Seiten, und du kannst danach alles ändern." : "Die App kann die Fotos dieses Buchs automatisch auf Seiten verteilen.")
+        } actions: {
+            if !design.picks.isEmpty { Button("Fotos auf Seiten verteilen") { design.propose() }.buttonStyle(.borderedProminent).controlSize(.large) }
+            else { ForEach(offers) { offer in
+                if offer.id == offers.first?.id { Button(offer.title) { fill(offer.photos) }.buttonStyle(.borderedProminent).controlSize(.large) } else { Button(offer.title) { fill(offer.photos) } }
+            } }
+        }
     }
     private var pages: some View {
         GeometryReader { room in
@@ -1203,7 +1220,7 @@ struct BookPanel: View {
                         }
                     }
                     Text("Hellgrau: Die Fotos bleiben ganz. Dunkelgrau: Sie füllen das Feld und werden dafür angeschnitten.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) } }
-                } else { Text("Klicke auf eine Seite, um ihre Vorlage zu ändern, oder doppelt auf ein Foto, um seine Eigenschaften zu sehen.").foregroundStyle(.secondary) }
+                } else { Text(design.book.pages.isEmpty ? "Sobald Fotos im Buch sind, wählst du hier, wie jede Seite aussieht." : "Klicke auf eine Seite, um ihr Layout zu ändern, oder doppelt auf ein Foto, um seine Eigenschaften zu sehen.").foregroundStyle(.secondary) }
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
         }
         // Wer auf den Text unter einem Foto klickt, sieht gleich die Einstellungen dazu.

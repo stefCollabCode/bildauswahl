@@ -108,6 +108,8 @@ struct WindowActions: Equatable {
     let search: () -> Void
     /// Cursor in das Suchfeld für Fotos setzen.
     let find: () -> Void
+    /// Kurze Anleitung zum Fotobuch.
+    var tips: () -> Void = {}
     static func == (a: Self, b: Self) -> Bool { a.enabled == b.enabled }
 }
 private struct WindowActionsKey: FocusedValueKey { typealias Value = WindowActions }
@@ -180,6 +182,7 @@ struct AppMenus: Commands {
             item(.markVariant); item(.compareVariants)
         }
         CommandGroup(replacing: .help) {
+            Button("So gestaltest du dein Fotobuch") { actions?.tips() }.disabled(actions == nil)
             Button("Befehle und Tasten suchen") { actions?.search() }.keyboardShortcut("k").disabled(actions == nil)
         }
     }
