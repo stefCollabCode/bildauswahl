@@ -343,22 +343,31 @@ struct BookTexts: View {
         Button("Abbrechen") { design.placing = nil }
     }
     @ViewBuilder private var captions: some View {
-        let now = design.book.lettering ?? BookLettering(), own = design.book.own?.count ?? 0
-        PanelHead("Ortsbeschriftung")
+        let now = design.book.lettering ?? BookLettering(), own = design.book.own?.count ?? 0, days = design.book.days?.count ?? 0
+        PanelHead("Unter den Fotos")
+        PanelPart("Ort")
         HStack {
             Button("Alle ein") { design.setCaptions(true) }.disabled(design.book.captions && own == 0).help("Bei allen Fotos den Ortsnamen zeigen. Dafür gehen die Koordinaten der Fotos an Apple.")
             Button("Alle aus") { design.setCaptions(false) }.disabled(!design.book.labelled).help("Bei keinem Foto den Ortsnamen zeigen")
         }
         if own > 0 { Text((own == 1 ? "Bei 1 Foto hast du es" : "Bei \(own) Fotos hast du es") + " einzeln anders eingestellt. „Alle ein“ und „Alle aus“ heben das auf.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-        if design.book.labelled || design.book.noted {
+        PanelPart("Datum")
+        HStack {
+            Button("Alle ein") { design.setDates(true) }.disabled(design.book.dated == true && days == 0).help("Bei allen Fotos das Aufnahmedatum zeigen. Deine eigenen Bildunterschriften bleiben stehen.")
+            Button("Alle aus") { design.setDates(false) }.disabled(!design.book.datesAny).help("Bei keinem Foto das Datum zeigen")
+        }
+        if days > 0 { PanelNote((days == 1 ? "Bei 1 Foto hast du es" : "Bei \(days) Fotos hast du es") + " einzeln anders eingestellt. „Alle ein“ und „Alle aus“ heben das auf.") }
+        Toggle("Bei jedem Foto wiederholen", isOn: Binding(get: { design.book.repeats == true }, set: { design.setRepeats($0) })).disabled(!design.book.labelled && !design.book.datesAny)
+        PanelNote("Sind alle Fotos einer Seite am selben Ort oder vom selben Tag, steht das sonst nur einmal da, unten rechts. Für eine einzelne Seite stellst du es nach einem Doppelklick auf ein Foto ein.")
+        if design.book.labelled || design.book.noted || design.book.datesAny {
             PanelPart("Schrift unter den Fotos")
             FontChooser(family: now.family, face: now.face) { family, face in design.setLettering { $0.family = family; if let face { $0.face = face } } }
             SizeRow(sizes: BookLettering.sizes, points: now.points) { v in design.setLettering { $0.points = v } }
             ColorRows(title: "Textfarbe", chosen: now.ink, plain: BookLettering.plain, reset: { design.setLettering { $0.ink = nil } }) { v, live in design.setLettering(live ? "ink" : nil) { $0.ink = v } }
             if design.book.lettering != nil { Button("Zurücksetzen") { design.setLettering { $0 = BookLettering() } }.controlSize(.small).help("Wieder „Modern“ in 10 pt mit automatischer Farbe") }
-            Text("Die Schrift gilt für alle Ortsnamen und Bildunterschriften in diesem Buch. Klicke im Buch darauf, um sie zu ändern. Einzeln schaltest du sie nach einem Doppelklick auf das Foto ein und aus, dort steht auch „Land zum Ort schreiben“. Bei randlosen Fotos stehen sie im Foto und bleiben weiß, damit sie lesbar sind.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Die Schrift gilt für Ort, Datum und eigene Texte unter allen Fotos in diesem Buch. Klicke im Buch darauf, um sie zu ändern. Einzeln schaltest du sie nach einem Doppelklick auf das Foto ein und aus, dort steht auch „Land zum Ort schreiben“. Bei randlosen Fotos stehen sie im Foto und bleiben weiß, damit sie lesbar sind.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
-            Text("Unter den Fotos steht dann, wo sie aufgenommen wurden. Für ein einzelnes Foto: Doppelklick darauf und „Ortsbeschriftung zeigen“ wählen.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Unter den Fotos steht dann, wo oder wann sie aufgenommen wurden. Für ein einzelnes Foto: Doppelklick darauf und rechts wählen.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

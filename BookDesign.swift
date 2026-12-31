@@ -77,7 +77,8 @@ import SwiftUI
     @Published private(set) var sorting = false
     private var sorter: Task<Void, Never>?
     /// Aufnahmedaten der Fotos, soweit schon gelesen.
-    private var taken = [String: Date](), asked = Set<String>()
+    @Published private(set) var taken = [String: Date]()
+    private(set) var asked = Set<String>()
 
     init(shelf: BookShelf) { self.shelf = shelf }
     var format: BookFormat { BookFormat.find(book.format) ?? BookFormat.all[0] }
@@ -99,7 +100,7 @@ import SwiftUI
     func placed(_ sheet: BookSheet) -> (frames: [CGRect], named: [Int: String]) {
         guard sheet.map == nil else { return ([], [:]) }
         let places = PlaceNames.shared, ready = sheet.photos.contains { $0.map { book.labels($0.file) } ?? false } && (places.problem || sheet.photos.allSatisfy { $0.map { places.knows(url($0.file)) } ?? true })
-        return sheet.placed(format, aspects: sheet.photos.map { $0.flatMap { aspect($0.file) } }, height: book.level(sheet, format, aspect: aspect), captions: ready && book.captions, own: ready ? book.own : nil, countries: book.countries) { places.places[url($0)] }
+        return sheet.placed(format, aspects: sheet.photos.map { $0.flatMap { aspect($0.file) } }, height: book.level(sheet, format, aspect: aspect), captions: ready && book.captions, own: ready ? book.own : nil, countries: book.countries, repeats: book.repeats(sheet)) { places.places[url($0)] }
     }
     /// Zu wenig Bildpunkte für einen scharfen Druck in dieser Größe.
     func coarse(_ photo: BookPhoto, _ frame: CGRect) -> Bool { sizes[photo.file].map { BookPrint.resolution($0, photo, frame) < BookPrint.least } ?? false }
@@ -197,7 +198,7 @@ import SwiftUI
     }
     func remove(_ name: String) {
         change { b in
-            b.album.removeAll { $0 == name }; b.countries?.removeAll { $0 == name }; b.own?[name] = nil; b.notes?[name] = nil
+            b.album.removeAll { $0 == name }; b.countries?.removeAll { $0 == name }; b.own?[name] = nil; b.notes?[name] = nil; b.days?[name] = nil
             for s in 0..<b.slots(BookCover.id) where b[BookCover.id, s]?.file == name { b[BookCover.id, s] = nil }
             for i in b.pages.indices { for s in b.pages[i].photos.indices where b.pages[i].photos[s]?.file == name { b.pages[i].photos[s] = nil } }
         }
@@ -224,7 +225,7 @@ import SwiftUI
 
     // MARK: Ändern
     /// `same` fasst fortlaufende Änderungen, etwa beim Ziehen, zu einem Schritt für „Rückgängig“ zusammen.
-    private func change(_ same: String? = nil, _ edit: (inout BookLayout) -> Void) {
+    func change(_ same: String? = nil, _ edit: (inout BookLayout) -> Void) {
         var next = book; edit(&next)
         guard next != book else { return }
         if same == nil || same != lastChange { past.append(book); if past.count > 60 { past.removeFirst() } }
@@ -427,7 +428,7 @@ import SwiftUI
     private func sharing(_ file: String, shown: Bool = true) -> [String] {
         guard let sheet = book.pages.first(where: { $0.photos.contains { $0?.file == file } }) else { return [file] }
         let files = sheet.photos.compactMap { $0?.file }, places = files.map { PlaceNames.shared.places[url($0)] }
-        guard files.count > 1, !shown || files.allSatisfy(book.labels), let first = places[0], places.allSatisfy({ $0 == first }) else { return [file] }
+        guard files.count > 1, !book.repeats(sheet), !shown || files.allSatisfy(book.labels), let first = places[0], places.allSatisfy({ $0 == first }) else { return [file] }
         return files
     }
     func sharesCaption(_ file: String) -> Bool { sharing(file).count > 1 }
@@ -651,7 +652,7 @@ import SwiftUI
             return tour.stages.filter { used.contains($0.id) && $0.date != nil }.min { $0.date! < $1.date! }.map { ($0.id, tour.id) }
         }, uniquingKeysWith: { a, _ in a })
     }
-    private func learnDates(_ names: [String]) async {
+    func learnDates(_ names: [String]) async {
         let open = names.filter { !asked.contains($0) }.map { ($0, url($0)) }
         guard !open.isEmpty else { return }
         let reader = Task.detached(priority: .userInitiated) {
@@ -661,7 +662,7 @@ import SwiftUI
         }
         let found = await withTaskCancellationHandler { await reader.value } onCancel: { reader.cancel() }
         guard !Task.isCancelled else { return }
-        taken.merge(found) { _, new in new }; asked.formUnion(open.map(\.0))
+        asked.formUnion(open.map(\.0)); taken.merge(found) { _, new in new }
     }
     /// Bereitet etwas im Hintergrund vor und führt es aus, wenn dasselbe Buch dann noch offen ist.
     private func sort(_ prepare: @escaping () async -> () -> Void) {
@@ -805,6 +806,7 @@ struct BookPageView: View {
     var body: some View {
         let format = design.format, scale = width/format.trim.width, (slots, named) = design.placed(sheet)
         let labelled = sheet.photos.contains { $0.map { design.book.labels($0.file) } ?? false }
+        let lefts = design.lefts(sheet, slots)
         ZStack(alignment: .topLeading) {
             Color(cgColor: BookText.color(design.book.paper(sheet))).contentShape(Rectangle()).onTapGesture { design.page = sheet.id; design.slot = nil; design.text = nil; design.swapping = nil }
                 .contextMenu { if design.copied { Button("Text einfügen") { design.pasteText(sheet.id) } } }
@@ -818,11 +820,11 @@ struct BookPageView: View {
                         Color.clear.onAppear { frames.rects[spot] = frame }.onDisappear { frames.rects[spot] = nil }.onChange(of: frame) { _, now in frames.rects[spot] = now }
                     } } }
                     .offset(x: slot.minX*scale, y: slot.minY*scale)
-                if i < sheet.photos.count, let photo = sheet.photos[i], labelled || design.book.note(photo.file) != nil {
-                    BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.inside(i, slots, format), format: format, scale: scale, lettering: design.book.lettering ?? BookLettering(), dark: BookPaper.dark(design.book.paper(sheet)), text: named[i], note: design.book.note(photo.file), ask: labelled)
+                if i < sheet.photos.count, let photo = sheet.photos[i], labelled || lefts[i] != nil {
+                    BookCaption(url: design.url(photo.file), slot: slot, inside: sheet.inside(i, slots, format), format: format, scale: scale, lettering: design.book.lettering ?? BookLettering(), dark: BookPaper.dark(design.book.paper(sheet)), text: named[i], note: lefts[i], ask: labelled)
                     if !plain, design.swapping == nil {
-                        let at = (design.book.lettering ?? BookLettering()).areas(named[i], slot, inside: sheet.inside(i, slots, format), format, note: design.book.note(photo.file))
-                        if let box = at.note { TextSpot(box: box, scale: scale, name: "Bildunterschrift ändern") { design.open(.note, page: sheet.id, slot: i) } }
+                        let at = (design.book.lettering ?? BookLettering()).areas(named[i], slot, inside: sheet.inside(i, slots, format), format, note: lefts[i])
+                        if let box = at.note { TextSpot(box: box, scale: scale, name: design.book.note(photo.file) == nil ? "Datum ändern" : "Bildunterschrift ändern") { design.open(.note, page: sheet.id, slot: i) } }
                         if let box = at.place { TextSpot(box: box, scale: scale, name: "Ortsbeschriftung ändern") { design.open(.place, page: sheet.id, slot: i) } }
                     }
                 }
@@ -839,6 +841,7 @@ struct BookPageView: View {
         .offset(x: -format.bleed*scale, y: -format.bleed*scale)
         .frame(width: width, height: format.trim.height*scale, alignment: .topLeading).clipped()
         .environment(\.colorScheme, .light)
+        .task(id: design.datesKey(sheet)) { await design.wantDates(sheet) }
     }
     @ViewBuilder private func field(_ spot: BookDesign.Spot, _ slot: CGRect, _ scale: Double, _ format: BookFormat) -> some View {
         let photo = spot.slot < sheet.photos.count ? sheet.photos[spot.slot] : nil
@@ -1202,31 +1205,6 @@ struct HiddenPart: View {
     }
 }
 
-/// Eigene Bildunterschrift: Text und Schalter. Zuerst ist sie aus.
-struct NoteField: View {
-    @ObservedObject var design: BookDesign
-    let file: String
-    @State private var focused = false
-    var body: some View {
-        let note = design.book.notes?[file] ?? BookNote(), blank = note.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        VStack(alignment: .leading, spacing: 6) {
-            Toggle("Bildunterschrift zeigen", isOn: Binding(get: { note.on }, set: { on in design.setNote(file) { $0.on = on } })).help("Dein eigener Text unter diesem Foto. Steht dort auch der Ort, kommt der Text nach links, sonst nach rechts.")
-            WritingField(text: Binding(get: { note.text }, set: { write($0) }), focused: { focused = $0; if !$0 { design.left(.note) } }, escape: design.leaveField, name: "Bildunterschrift", tabs: true, eager: design.field == .note).frame(height: 44).padding(2)
-                .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Color.accentColor : .gray.opacity(0.4), lineWidth: focused ? 2 : 1).allowsHitTesting(false) }
-                .overlay(alignment: .topLeading) { if note.text.isEmpty { Text("Eigener Text").foregroundStyle(.secondary).padding(.leading, 11).padding(.top, 6).allowsHitTesting(false) } }
-            if !note.on, !blank { hint("Der Text steht erst im Buch, wenn du „Bildunterschrift zeigen“ einschaltest.", .secondary) }
-            else if design.cutsNote(file) { hint("Der Text ist zu lang für eine Zeile unter dem Foto und wird am Ende gekürzt.", .orange) }
-        }
-    }
-    /// Die Bildunterschrift hat nur eine Zeile. Die Eingabetaste beendet deshalb das Schreiben.
-    private func write(_ new: String) {
-        let done = new.hasSuffix("\n"), text = (done ? String(new.dropLast()) : new).replacingOccurrences(of: "\n", with: " ")
-        design.setNote(file, "words") { $0.text = text }
-        if done { design.leaveField() }
-    }
-    private func hint(_ text: String, _ color: Color) -> some View { Text(text).font(.caption).foregroundStyle(color).fixedSize(horizontal: false, vertical: true) }
-}
-
 /// Das angeklickte Foto groß, darunter Name, Aufnahme und Ort. Den Ausschnitt wählt man am Foto selbst, siehe `HiddenPart` und `PhotoGestures`. Steht in „Layout“ und „Fotos“ ganz oben und sieht dort gleich aus.
 struct PhotoDetails: View {
     @ObservedObject var design: BookDesign
@@ -1268,7 +1246,12 @@ struct PhotoDetails: View {
             }
             if design.oneCaption(file) { Text("Alle Fotos dieser Seite sind am selben Ort. Der Name steht deshalb nur einmal da, " + (shown ? "bei diesem Foto." : "bei einem anderen Foto. Schaltest du ihn hier ein, wandert er zu diesem.")).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }
-        if photo != nil, design.page != BookCover.id { NoteField(design: design, file: file) }
+        if photo != nil, design.page != BookCover.id {
+            SideField(design: design, file: file)
+            if design.canRepeat(file) {
+                Toggle("Bei jedem Foto wiederholen", isOn: Binding(get: { design.repeats(file) }, set: { design.setRepeats(file, $0) })).help("Gleicher Ort und gleiches Datum stehen auf dieser Seite dann unter jedem Foto, nicht nur unter einem. Für das ganze Buch stellst du es unter „Text“ ein.")
+            }
+        }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     /// Tauschen und Herausnehmen, solange das Foto im Buch steht.

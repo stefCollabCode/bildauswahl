@@ -60,7 +60,7 @@ extension BookDesign {
         let pages = book.pages.enumerated().compactMap { i, p -> Int? in
             guard p.map == nil, abs(MapLettering.luma(ink) - MapLettering.luma(book.paper(p))) < 60 else { return nil }
             if p.list?.ink == ink { return i + 1 }
-            if book.lettering?.ink == ink, p.layout.style != .bleed, p.photos.contains(where: { $0.map { book.labels($0.file) || book.note($0.file) != nil } ?? false }) { return i + 1 }
+            if book.lettering?.ink == ink, p.layout.style != .bleed, p.photos.contains(where: { $0.map { book.labels($0.file) || book.note($0.file) != nil || book.dates($0.file) } ?? false }) { return i + 1 }
             let open = p.words.filter { !$0.isEmpty && $0.back == .none && $0.ink == ink }
             guard !open.isEmpty else { return nil }
             let photos = zip(p.photos, frames(p)).filter { $0.0 != nil }.map(\.1)
@@ -81,7 +81,7 @@ struct AllTextsPanel: View {
         ColorRows(title: "Textfarbe", chosen: now.ink, plain: 0x262626, blank: "Noch nicht gewählt") { v, live in attempt { try design.setAllInks(v, live: live) } }
         if let warning { PanelNote(warning, warn: true) }
         if let message { PanelNote(message, warn: true) }
-        PanelNote("Ändert Cover, freie Texte, Ortsbeschriftung, Bildunterschriften, Karten, Etappenlisten und deine Textstile. Alle Schriftgrößen bleiben. Danach kannst du jeden Text einzeln anpassen. Wählst du hier noch einmal, gilt es wieder für alle.")
+        PanelNote("Ändert Cover, freie Texte, Texte unter den Fotos, Karten, Etappenlisten und deine Textstile. Alle Schriftgrößen bleiben. Danach kannst du jeden Text einzeln anpassen. Wählst du hier noch einmal, gilt es wieder für alle.")
     }
     private func attempt(_ work: () throws -> Void) {
         do { try work(); message = nil } catch { message = "Das Buch ist geändert, die Textstile nicht.\n" + error.localizedDescription }

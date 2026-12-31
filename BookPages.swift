@@ -250,6 +250,8 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     var paper: Int?
     /// Breite durch Höhe jedes Felds, wenn die Felder nach einem Tausch stehen geblieben sind. nil heißt: Sie richten sich nach den Fotos.
     var forms: [Double]?
+    /// Ob gleiche Orte und Tage hier bei jedem Foto stehen; nil heißt wie im übrigen Buch.
+    var repeats: Bool?
     static func blank() -> BookSheet { BookSheet(template: BookTemplate.whole(1).id, photos: [nil]) }
     /// Mit Absicht leer. Solche Seiten räumt die App nicht weg und füllt sie nicht mit Fotos.
     var open: Bool { map == nil && template == BookTemplate.empty }
@@ -287,8 +289,8 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
     mutating func settle(_ aspects: [Double?]) { if held.map({ zip($0, natural(aspects)).allSatisfy { abs($0/$1 - 1) < 0.001 } }) ?? true { forms = nil } }
     /// Die Fotofelder und die Ortsnamen, die dabei stehen. `place` liefert den Ort eines Fotos.
     /// Das Land steht nur bei Fotos aus `countries`, denn in einem Reisebuch ist es fast immer dasselbe.
-    /// Sind alle Fotos einer Seite am selben Ort, steht er nur einmal da, beim Foto unten rechts. Sind dort einzelne ausgeschaltet, steht er bei jedem übrigen.
-    func placed(_ format: BookFormat, aspects: [Double?], height: Double? = nil, captions: Bool, own: [String: Bool]? = nil, countries: [String]?, place: (String) -> Place?) -> (frames: [CGRect], named: [Int: String]) {
+    /// Sind alle Fotos einer Seite am selben Ort, steht er nur einmal da, beim Foto unten rechts, außer mit `repeats`. Sind dort einzelne ausgeschaltet, steht er bei jedem übrigen.
+    func placed(_ format: BookFormat, aspects: [Double?], height: Double? = nil, captions: Bool, own: [String: Bool]? = nil, countries: [String]?, repeats: Bool = false, place: (String) -> Place?) -> (frames: [CGRect], named: [Int: String]) {
         let used = photos.indices.filter { photos[$0] != nil }
         var texts = [Int: String]()
         if captions || own != nil { for i in used { if let file = photos[i]?.file, own?[file] ?? captions, let text = place(file)?.text(country: countries?.contains(file) ?? false), !text.isEmpty { texts[i] = text } } }
@@ -296,13 +298,15 @@ struct BookSheet: Codable, Equatable, Identifiable, Sendable {
         guard !texts.isEmpty else { return (frames, [:]) }
         // Verglichen wird ohne Land. Ist es bei einem der Fotos eingeschaltet, steht es auch beim gemeinsamen Namen.
         let same = Set(used.map { photos[$0].flatMap { place($0.file) } })
-        guard used.count > 1, texts.count == used.count, same.count == 1, let text = texts.values.max(by: { $0.count < $1.count }) else { return (frames, texts) }
-        // Auf halbe Millimeter gerundet, damit Felder auf gleicher Höhe auch als gleich hoch gelten.
-        let last = used.filter { $0 < frames.count }.max { a, b in
+        guard !repeats, used.count > 1, texts.count == used.count, same.count == 1, let text = texts.values.max(by: { $0.count < $1.count }) else { return (frames, texts) }
+        return (frames, Self.last(used, frames).map { [$0: text] } ?? [:])
+    }
+    /// Das Feld unten rechts. Auf halbe Millimeter gerundet, damit Felder auf gleicher Höhe auch als gleich hoch gelten.
+    static func last(_ used: [Int], _ frames: [CGRect]) -> Int? {
+        used.filter { $0 < frames.count }.max { a, b in
             let x = (frames[a].maxY*2).rounded(), y = (frames[b].maxY*2).rounded()
             return x == y ? frames[a].maxX < frames[b].maxX : x < y
         }
-        return (frames, last.map { [$0: text] } ?? [:])
     }
 }
 struct BookLayout: Codable, Equatable, Sendable {
@@ -325,6 +329,10 @@ struct BookLayout: Codable, Equatable, Sendable {
         guard let n = notes?[file], n.on else { return nil }
         let text = n.text.trimmingCharacters(in: .whitespacesAndNewlines); return text.isEmpty ? nil : text
     }
+    /// Aufnahmedatum statt einer eigenen Bildunterschrift, bei allen Fotos und einzeln anders. Siehe `BookDates.swift`.
+    var dated: Bool?, days: [String: Bool]?
+    /// Gleiche Orte und Tage auf jeder Seite bei jedem Foto wiederholen.
+    var repeats: Bool?
     /// Alle Bilder des Buchs in ihrer Reihenfolge, auch solche ohne Platz auf einer Seite.
     var album = [String]()
     var pages = [BookSheet]()
@@ -452,6 +460,7 @@ extension BookLayout {
         countries = try c.decodeIfPresent([String].self, forKey: .countries); own = try c.decodeIfPresent([String: Bool].self, forKey: .own); notes = try c.decodeIfPresent([String: BookNote].self, forKey: .notes)
         lettering = try c.decodeIfPresent(BookLettering.self, forKey: .lettering); signs = try c.decodeIfPresent(MapLettering.self, forKey: .signs); paper = try c.decodeIfPresent(Int.self, forKey: .paper)
         basis = try c.decodeIfPresent(BookBasis.self, forKey: .basis)
+        dated = try c.decodeIfPresent(Bool.self, forKey: .dated); days = try c.decodeIfPresent([String: Bool].self, forKey: .days); repeats = try c.decodeIfPresent(Bool.self, forKey: .repeats)
     }
 }
 
@@ -526,7 +535,7 @@ enum BookPrint {
         guard CGImageDestinationFinalize(output) else { throw ReviewError("Eine Buchseite konnte nicht gespeichert werden. Ist genug Speicherplatz frei?") }
     }
 
-    static func render(_ page: BookSheet, format: BookFormat, height: Double? = nil, captions: Bool, own: [String: Bool]? = nil, countries: [String]? = nil, lettering: BookLettering = BookLettering(), edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil, table: StageTable? = nil, paper: Int = BookPaper.white, notes: [String: BookNote]? = nil) throws -> CGImage {
+    static func render(_ page: BookSheet, format: BookFormat, height: Double? = nil, captions: Bool, own: [String: Bool]? = nil, countries: [String]? = nil, lettering: BookLettering = BookLettering(), edits: [URL: PhotoEdit], labels: [URL: Place], map: PreparedMap? = nil, table: StageTable? = nil, paper: Int = BookPaper.white, notes: [String: BookNote]? = nil, repeats: Bool = false, lefts: (([CGRect]) -> [Int: String])? = nil) throws -> CGImage {
         if page.map != nil {
             guard let image = map?.map.image(map!.data, width: Int((format.width*dpi/25.4).rounded())) else { throw ReviewError("Eine Karte konnte nicht gezeichnet werden.") }
             guard page.hasText else { return image }
@@ -542,13 +551,14 @@ enum BookPrint {
             return size
         }
         let k = dpi/25.4, c = try canvas(format.width, format.height, BookText.color(paper)), h = c.height
-        let (slots, named) = page.placed(format, aspects: sizes.map { $0.map { $0.width/$0.height } }, height: height, captions: captions, own: own, countries: countries) { labels[BookPhoto.url($0)] }
+        let (slots, named) = page.placed(format, aspects: sizes.map { $0.map { $0.width/$0.height } }, height: height, captions: captions, own: own, countries: countries, repeats: repeats) { labels[BookPhoto.url($0)] }
+        let left = lefts?(slots)
         for (i, (slot, (entry, size))) in zip(slots, zip(photos, sizes)).enumerated() {
             guard let (photo, url) = entry, let size else { continue }
             try autoreleasepool {
                 try Task.checkCancellation()
                 _ = try draw(photo, url, size, in: slot, on: c, height: h, edit: edits[url] ?? PhotoEdit())
-                let text = named[i], note = BookLayout.note(photo.file, notes)
+                let text = named[i], note = left.map { $0[i] } ?? BookLayout.note(photo.file, notes)
                 guard text != nil || note != nil else { return }
                 c.saveGState(); c.scaleBy(x: k, y: k)
                 lettering.draw(c, text, slot, inside: page.inside(i, slots, format), format, height: Double(h)/k, dark: BookPaper.dark(paper), note: note)
@@ -580,10 +590,15 @@ enum BookPrint {
             let url = BookPhoto.url(file), new = autoreleasepool { photoSize(url, edits[url] ?? PhotoEdit()).map { Double($0.width/$0.height) } }
             known[file] = .some(new); return new
         }
+        var taken = [String: Date?]()
+        func date(_ file: String) -> Date? {
+            if let old = taken[file] { return old }
+            let new = autoreleasepool { captureDate(BookPhoto.url(file)) }; taken[file] = .some(new); return new
+        }
         for (i, page) in book.pages.enumerated() where wanted.pages.contains(i) {
             try Task.checkCancellation()
             try autoreleasepool {
-                let image = try render(page, format: format, height: book.level(page, format, aspect: aspect), captions: book.captions, own: book.own, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id], table: tables[page.id], paper: book.paper(page), notes: book.notes)
+                let image = try render(page, format: format, height: book.level(page, format, aspect: aspect), captions: book.captions, own: book.own, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id], table: tables[page.id], paper: book.paper(page), notes: book.notes, repeats: book.repeats(page)) { book.lefts(page, $0, date: date) }
                 let file = stage.appendingPathComponent(String(format: "Seite %03d.jpg", i + 1))
                 try save(image, file, dates.string(from: start.addingTimeInterval(Double(i)*60)))
             }

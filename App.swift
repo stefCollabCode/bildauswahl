@@ -764,6 +764,8 @@ struct Workspace: View {
         ToolbarItemGroup(placement:.navigation) {
             Toggle(isOn:Binding(get:{ design.book.captions },set:{ design.setCaptions($0) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
                 .disabled(design.loading).help("Ortsnamen zu allen Fotos schreiben. Einzelne schaltest du nach einem Doppelklick auf das Foto rechts um. Für die Namen gehen die Koordinaten der Fotos an Apple.")
+            Toggle(isOn:Binding(get:{ design.book.dated == true },set:{ design.setDates($0) })) { Label("Datum",systemImage:"calendar").labelStyle(.titleAndIcon) }
+                .disabled(design.loading).help("Aufnahmedatum zu allen Fotos schreiben. Deine eigenen Bildunterschriften bleiben stehen. Einzelne Fotos schaltest du nach einem Doppelklick rechts um.")
             mapMenu
         }
         ToolbarItem(placement:.navigation) {
