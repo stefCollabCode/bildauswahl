@@ -458,6 +458,7 @@ func writeEdited(_ url: URL, _ edit: PhotoEdit, label: String? = nil, to target:
     /// Übernimmt die Bearbeitungen für einen umbenannten Ordner. Die alten bleiben bis `forget` liegen.
     func copy(_ old: URL, to new: URL) throws {
         let from = file(old), to = file(new)
+        folders[new.standardizedFileURL.path] = nil
         guard FileManager.default.fileExists(atPath: from.path) else { try? FileManager.default.removeItem(at: to); return }
         try Data(contentsOf: from).write(to: to, options: .atomic)
     }

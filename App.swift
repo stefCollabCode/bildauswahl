@@ -391,7 +391,7 @@ struct Workspace: View {
     }
     /// Sortiert mehrere Fotos aus. Das Fenster bleibt offen, damit danach die übrigen in die Auswahl können.
     func discardAll(_ photos:[URL]) {
-        for u in photos { library.reject(u) }
+        library.reject(photos)
         sortFiles()
         if let cursor, !items.contains(cursor) { pinCursor(items.first) }
         notice=(photos.count == 1 ? "1 Foto" : "\(photos.count) Fotos")+" aussortiert. Unter „Aussortiert“ holst du sie zurück."
@@ -447,7 +447,7 @@ struct Workspace: View {
         case .pickNone: return !library.picks.isEmpty
         case .pickUndo: return library.canRestorePicks
         case .compare: return editable && library.best != nil && target != library.best
-        case .restore: return section == .rejected ? target != nil : !library.rejected.isEmpty
+        case .restore: return section == .rejected ? target != nil : library.rejectedCount > 0
         case .export: return !library.picks.isEmpty && !exporter.running
         case .finder: return library.exportFolder != nil
         case .manual,.vision,.openAI,.lm,.claude: return library.folder != nil && !reviews.running
@@ -1013,7 +1013,7 @@ struct Workspace: View {
 
     // MARK: Seitenleiste
     func count(_ s:PhotoSection) -> Int {
-        switch s { case .all: return library.visibleCount; case .picks: return library.picks.count; case .rejected: return library.rejected.count }
+        switch s { case .all: return library.visibleCount; case .picks: return library.picks.count; case .rejected: return library.rejectedCount }
     }
     func sidebarButton(_ title:String,_ icon:String,current:Bool=false,action:@escaping()->Void) -> some View {
         Button(action:action) {
@@ -1226,7 +1226,7 @@ struct Workspace: View {
     var steps: PhotoSteps {
         let working=reviews.running || (library.busy && library.useVision)
         let count=reviews.running ? (reviews.processed,reviews.total) : (library.visionProcessed,library.visionTotal)
-        return PhotoSteps(tidied:library.tidied,rejected:library.rejected.count,rated:library.rated || (library.useVision && !library.busy && !library.scores.isEmpty),
+        return PhotoSteps(tidied:library.tidied,rejected:library.rejectedCount,rated:library.rated || (library.useVision && !library.busy && !library.scores.isEmpty),
                           ranked:order == .local || order == .ai,progress:working ? "\(min(count.0,count.1)) von \(count.1)" : nil,picks:library.picks.count)
     }
     @ViewBuilder var stepBar: some View {
@@ -1874,7 +1874,6 @@ struct Workspace: View {
         }
     }
 }
-/// Kleine Glasfläche am unteren Rand der Fotos.
 /// Kopierte Änderungen, die gleich in alle ausgewählten Fotos kommen.
 struct PasteRequest {
     let photos:[URL], changed:Int, replaced:Int
@@ -1897,10 +1896,10 @@ struct PasteAll: ViewModifier {
             } message:{ Text($0.text) }
     }
 }
+/// Kleine Glasfläche am unteren Rand der Fotos.
 struct StatusPill: ViewModifier {
     func body(content: Content) -> some View { content.padding(.horizontal,14).frame(minHeight:30).onGlass(Capsule()) }
 }
-/// Verschiebt Bilder schon beim Überfahren, so wie in der Fotos-App.
 /// Wo die Karten gerade liegen. Bewusst nicht beobachtet, damit das Merken nichts neu zeichnet.
 final class CardFrames { var rects=[URL:CGRect]() }
 @main struct FotobuchApp: App {

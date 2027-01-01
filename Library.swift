@@ -62,19 +62,30 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
     @Published var rejected = [String]() { didSet { refreshVisibleCount() } }
     @Published var exportFolder: URL?
     private(set) var visibleCount=0
-    private func refreshVisibleCount() { visibleCount=visibleFiles.count }
+    /// Aussortierte Fotos, die noch im Ordner liegen. Im Finder gelöschte zählen nicht mit.
+    private(set) var rejectedCount=0
+    private var visibleNames=Set<String>()
+    private func refreshVisibleCount() { visibleNames=Set(visibleFiles.map(\.lastPathComponent)); visibleCount=visibleNames.count; rejectedCount=files.count-visibleCount }
     var visibleFiles: [URL] {
         let hidden=Set(rejected)
         return files.filter { !hidden.contains($0.lastPathComponent) }
     }
-    func reject(_ url: URL) {
-        guard files.contains(url), !rejected.contains(url.lastPathComponent) else { return }
-        let undoKey=selectionKey+".undo."+url.lastPathComponent
-        UserDefaults.standard.set(picks.firstIndex(of:url),forKey:undoKey)
-        UserDefaults.standard.set(best==url,forKey:undoKey+".best")
-        rejected.append(url.lastPathComponent)
+    func reject(_ url: URL) { reject([url]) }
+    /// Sortiert mehrere Fotos in einem Schritt aus. Einzeln würde bei jedem Foto der ganze Ordner neu gezählt und gespeichert.
+    func reject(_ urls: [URL]) {
+        let known=Set(files)
+        var hidden=Set(rejected), out=rejected, chosen=picks, favorite=best
+        for url in urls where known.contains(url) && hidden.insert(url.lastPathComponent).inserted {
+            let undoKey=selectionKey+".undo."+url.lastPathComponent, position=pickPositions[url] == nil ? nil : chosen.firstIndex(of:url)
+            UserDefaults.standard.set(position,forKey:undoKey)
+            UserDefaults.standard.set(favorite==url,forKey:undoKey+".best")
+            out.append(url.lastPathComponent)
+            if let position { chosen.remove(at:position); if favorite==url { favorite=nil } }
+        }
+        guard out.count != rejected.count else { return }
+        rejected=out
         UserDefaults.standard.set(rejected,forKey:selectionKey+".rejected")
-        if picks.contains(url) { toggle(url) }
+        if chosen != picks { best=favorite; picks=chosen; save() }
     }
     func restore(_ url: URL) {
         guard let i=rejected.firstIndex(of:url.lastPathComponent) else { return }
@@ -82,9 +93,11 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
         _ = restoreLast()
     }
     func restoreLast() -> URL? {
-        guard let name=rejected.popLast() else { return nil }
+        // Ist der Ordner nicht erreichbar oder das Foto gelöscht, bleibt der Eintrag stehen.
+        let present=Dictionary(files.map { ($0.lastPathComponent,$0) },uniquingKeysWith:{ a,_ in a })
+        guard let i=rejected.lastIndex(where:{ present[$0] != nil }), let u=present[rejected[i]] else { return nil }
+        let name=rejected.remove(at:i)
         UserDefaults.standard.set(rejected,forKey:selectionKey+".rejected")
-        guard let u=files.first(where:{ $0.lastPathComponent==name }) else { return nil }
         let undoKey=selectionKey+".undo."+name
         if let position=UserDefaults.standard.object(forKey:undoKey) as? Int, !picks.contains(u) {
             picks.insert(u,at:min(position,picks.count))
@@ -163,8 +176,8 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
     }
     @Published private(set) var pastPicks = [PastPicks]()
     private var pastKey: String { selectionKey + ".past" }
-    /// Ohne den Stand, der gerade gilt.
-    var earlierPicks: [PastPicks] { let now = picks.map(\.lastPathComponent); return pastPicks.filter { $0.names != now } }
+    /// Ohne den Stand, der gerade gilt, und nur mit Auswahlen, von denen noch Fotos da sind. Fehlt der Ordner, gibt es keine.
+    var earlierPicks: [PastPicks] { let now = picks.map(\.lastPathComponent); return pastPicks.filter { $0.names != now && $0.names.contains(where: visibleNames.contains) } }
     var canRestorePicks: Bool { !earlierPicks.isEmpty }
     private func rememberPicks() {
         // Eine leere Auswahl verdrängt nichts.
@@ -187,7 +200,10 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
     func restorePicks(_ entry: PastPicks? = nil) {
         guard let old = entry ?? earlierPicks.first else { return }
         let available = Dictionary(visibleFiles.map { ($0.lastPathComponent, $0) }, uniquingKeysWith: { a, _ in a })
-        replacePicks(old.names.compactMap { available[$0] }, best: old.best.flatMap { available[$0] })
+        let found = old.names.compactMap { available[$0] }
+        // Ohne erreichbare Fotos würde eine leere Auswahl die gespeicherte ersetzen.
+        guard !found.isEmpty else { return }
+        replacePicks(found, best: old.best.flatMap { available[$0] })
     }
     func save() { UserDefaults.standard.set(best?.lastPathComponent,forKey:selectionKey+".best"); UserDefaults.standard.set(picks.map(\.lastPathComponent), forKey: selectionKey) }
     func toggle(_ url: URL) {
@@ -228,7 +244,7 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
         worker = Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 let urls = try catalog(url)
-                let names = Dictionary(uniqueKeysWithValues: urls.map { ($0.lastPathComponent, $0) })
+                let names = Dictionary(urls.map { ($0.lastPathComponent, $0) }, uniquingKeysWith: { a, _ in a })
                 await MainActor.run { if self?.folder == url && !Task.isCancelled {
                     self?.visionTotal=urls.count; self?.files = urls
                     self?.picks = saved.compactMap { names[$0] }
