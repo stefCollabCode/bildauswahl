@@ -983,7 +983,7 @@ struct Workspace: View {
     }
     func sidebarButton(_ title:String,_ icon:String,current:Bool=false,action:@escaping()->Void) -> some View {
         Button(action:action) {
-            Label { Text(title).fontWeight(current ? .semibold : .regular).lineLimit(1).truncationMode(.middle) } icon:{ Image(systemName:icon) }
+            Label { Text(title).lineLimit(1).truncationMode(.middle) } icon:{ Image(systemName:icon) }
                 .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
         }.buttonStyle(.plain).selectionDisabled().accessibilityAddTraits(current ? .isSelected : [])
     }
@@ -1076,25 +1076,18 @@ struct Workspace: View {
         let open=openGroup == g.key, inside=content(g), id=g.project
         // Hat ein Projekt nur einen Ordner, stehen dessen Fotos direkt darunter.
         let single=id != nil && inside.folders.count == 1 && inside.folders[0] == currentPath
-        HStack(spacing:4) {
-            sidebarButton(id.flatMap { projects[$0]?.name } ?? "Ohne Projekt",open ? "chevron.down" : "chevron.right",current:open) { if open { openGroup="" } else { enter(g) } }
-                .accessibilityValue(open ? "aufgeklappt" : "zugeklappt")
-            if open, let id {
-                Menu { projectMenu(id,folder:single ? inside.folders[0] : nil) } label:{ Image(systemName:"ellipsis.circle") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Projekt und Fotoordner verwalten").accessibilityLabel("Projekt verwalten")
-            }
-        }.contextMenu { if let id { projectMenu(id,folder:single ? inside.folders[0] : nil) } }
-        if open {
+        // Den kleinen Pfeil davor, seine Farbe und die Einrückung zeichnet das System. Geklickt werden kann die ganze Zeile.
+        DisclosureGroup(isExpanded:Binding(get:{ open },set:{ on in later { if on { enter(g) } else if openGroup == g.key { openGroup="" } } })) {
             ForEach(inside.folders,id:\.self) { path in
                 let current=path == currentPath
                 if !single {
-                    sidebarButton(sources.name(path),current ? "folder.fill" : "folder",current:current) { if current { show(.all) } else { openFolder(URL(fileURLWithPath:path,isDirectory:true)) } }
-                        .help(path).contextMenu { folderMenu(path) }.padding(.leading,14)
+                    sidebarButton(sources.name(path),"folder",current:current) { if current { show(.all) } else { openFolder(URL(fileURLWithPath:path,isDirectory:true)) } }
+                        .help(path).contextMenu { folderMenu(path) }
                 }
-                if current { photoRows.padding(.leading,single ? 14 : 28) }
+                if current { photoRows.padding(.leading,single ? 0 : 14) }
             }
             ForEach(inside.tours) { t in
-                Label(t.name,systemImage:"map").badge(t.stages.count).padding(.leading,14).tag(SidebarItem.tour(t.id))
+                Label(t.name,systemImage:"map").badge(t.stages.count).tag(SidebarItem.tour(t.id))
                     .contextMenu {
                         Button("Umbenennen …") { renaming = .tour(t.id) }
                         Divider()
@@ -1102,7 +1095,7 @@ struct Workspace: View {
                     }
             }
             ForEach(inside.books) { book in
-                Label(book.name,systemImage:"book.closed").badge(book.count).padding(.leading,14).tag(SidebarItem.book(book.id))
+                Label(book.name,systemImage:"book.closed").badge(book.count).tag(SidebarItem.book(book.id))
                     .contextMenu { bookRowMenu(book) }
             }
             Menu {
@@ -1111,7 +1104,16 @@ struct Workspace: View {
                 Button("Neue Tour mit Karten …") { newTour=true }
                 Button("Neues Fotobuch …") { newBook=freshBook() }
             } label:{ Label("Hinzufügen …",systemImage:"plus") }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).selectionDisabled().padding(.leading,14).help("Fotos, Karten oder ein Fotobuch hinzufügen")
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).selectionDisabled().help("Fotos, Karten oder ein Fotobuch hinzufügen")
+        } label:{
+            HStack(spacing:4) {
+                sidebarButton(id.flatMap { projects[$0]?.name } ?? "Ohne Projekt",id == nil ? "tray" : "suitcase",current:open) { if open { openGroup="" } else { enter(g) } }
+                    .accessibilityValue(open ? "aufgeklappt" : "zugeklappt")
+                if open, let id {
+                    Menu { projectMenu(id,folder:single ? inside.folders[0] : nil) } label:{ Image(systemName:"ellipsis") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Projekt und Fotoordner verwalten").accessibilityLabel("Projekt verwalten")
+                }
+            }.contextMenu { if let id { projectMenu(id,folder:single ? inside.folders[0] : nil) } }
         }
     }
     /// Befehle für ein Fotobuch, in der Seitenleiste und im Regal gleich.
