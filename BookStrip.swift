@@ -101,8 +101,10 @@ struct BookStrip: View {
                     .fixedSize().shadow(radius: 5).position(point).allowsHitTesting(false)
             } }
             .onAppear { if let n = number(now) { DispatchQueue.main.async { reader.scrollTo(n, anchor: .center) } } }
-            .onChange(of: now) { _, page in
-                guard held == nil, let n = number(page) else { return }
+            // Erst wenn das Buch kurz ruht. Rollte die Leiste bei jeder Seite mit, würde das Scrollen ruckeln.
+            .task(id: now) {
+                try? await Task.sleep(for: .seconds(0.15))
+                guard !Task.isCancelled, held == nil, let n = number(now) else { return }
                 withAnimation(reducedMotion ? nil : .easeOut(duration: 0.2)) { reader.scrollTo(n) }
             }
             // Nah am Rand rollt die Leiste weiter, solange gezogen wird.

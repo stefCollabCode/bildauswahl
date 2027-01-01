@@ -927,8 +927,8 @@ struct BookDesignView: View {
     var fill: ([String]) -> Void = { _ in }
     @State private var slots = SlotFrames()
     @State private var zoom = BookZoom()
-    /// Zählt hoch, sobald beim Scrollen andere Seiten ins Bild kommen.
-    @State private var turned = 0
+    /// Meldet, sobald beim Scrollen andere Seiten ins Bild kommen.
+    @State private var turn = BookTurn()
     @State private var dragged: String?
     @State private var point = CGPoint.zero
     @State private var target: BookDesign.Spot?
@@ -938,6 +938,8 @@ struct BookDesignView: View {
     private var moving: BookMove? { mover.moving }
     /// Das Foto am Anfang, solange sein Ausschnitt gezogen wird.
     @State private var pulled: BookPhoto?
+    /// Platz für die Knöpfe rechts in der Leiste unter dem Buch.
+    @State private var side = 400.0
     /// Höhe der ganzen Ansicht.
     @State private var tall = 800.0
     var body: some View {
@@ -999,10 +1001,10 @@ struct BookDesignView: View {
         GeometryReader { room in
             let trim = design.format.trim
             let grid = BookGrid(width: width, room: room.size, page: trim.height/trim.width, cover: design.shape.map { $0.trim.height/$0.trim.width }, spreads: design.spreads.count)
-            let spreads = design.spreads, extra = grid.cover == nil ? 0 : 1, _ = turned
+            let spreads = design.spreads, extra = grid.cover == nil ? 0 : 1
             // Immer beide Richtungen: Ein Wechsel mitten im Zoomen lässt das Buch springen.
             ScrollView([.vertical, .horizontal]) {
-                ZStack(alignment: .topLeading) {
+                BookTurning(turn: turn) { ZStack(alignment: .topLeading) {
                     BookZoomPad(zoom: zoom)
                     ForEach(drawn(grid, extra), id: \.self) { n in
                         let at = grid.origin(n)
@@ -1015,7 +1017,7 @@ struct BookDesignView: View {
                         }.offset(x: at.x, y: at.y)
                     }
                     if let at = framed(grid) { HiddenPart(url: design.url(at.photo.file), part: at.photo.crop(image: design.aspect(at.photo.file) ?? at.slot.width/at.slot.height, slot: at.slot.width/at.slot.height), slot: at.slot, seen: at.seen) }
-                }.frame(width: grid.size.width, height: grid.size.height, alignment: .topLeading)
+                }.frame(width: grid.size.width, height: grid.size.height, alignment: .topLeading) }
             }.scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             // Die Seiten laufen unter den Glasflächen weiter.
             .scrollClipDisabled()
@@ -1024,7 +1026,7 @@ struct BookDesignView: View {
                 Color.clear.onAppear { slots.visible = area; zoom.visible = area }.onChange(of: area) { _, now in slots.visible = now; zoom.visible = now }
             } }
             .onAppear {
-                zoom.resize = resize; zoom.refresh = { turned += 1 }; zoom.ids = { design.book.pages.map(\.id) }; zoom.shortcut = { design.shortcut($0) }; zoom.photo = { gesture($0, at: $1) }
+                zoom.resize = resize; zoom.refresh = { [turn] in turn.count += 1 }; zoom.chosen = { [weak design] in design?.page }; zoom.ids = { design.book.pages.map(\.id) }; zoom.shortcut = { design.shortcut($0) }; zoom.photo = { gesture($0, at: $1) }
                 design.magnify = { magnify($0, live: $1) }; design.zoom = zoom
                 if design.opened { design.opened = false; zoom.fresh = true; zoom.first = design.page == design.book.pages.first?.id ? nil : design.page; DispatchQueue.main.async { zoom.fill() } }
                 else if let id = design.page, id != design.book.pages.first?.id { DispatchQueue.main.async { zoom.reveal(id) } } else { zoom.middle() }
@@ -1121,7 +1123,7 @@ struct BookDesignView: View {
             if let cover = design.book.cover {
                 CoverView(design: design, cover: cover, shape: shape, width: wide, frames: slots)
                     .overlay { if design.page == BookCover.id { Rectangle().strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5).allowsHitTesting(false) } }
-                    .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                    .pageShadow()
                     .simultaneousGesture(move(BookCover.id))
             } else {
                 Button { design.addCover() } label: {
@@ -1138,7 +1140,7 @@ struct BookDesignView: View {
             VStack(spacing: 5) {
                 BookPageView(design: design, sheet: page, width: width, frames: slots)
                     .overlay { if design.page == page.id || design.page != nil && design.page == page.span?.other { Rectangle().strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 1.5).allowsHitTesting(false) } }
-                    .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                    .pageShadow()
                     .simultaneousGesture(move(page.id))
                 grip([page.id], number - 1).frame(height: BookGrid.label - 5)
             }.opacity(moving?.ids.contains(page.id) == true ? 0.35 : 1).id(page.id)
@@ -1160,17 +1162,40 @@ struct BookDesignView: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             BookPlaceButton(design: design, place: zoom.place)
-            // Wird es eng, fällt das Format weg.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 16) { Text(design.format.name).foregroundStyle(.secondary).lineLimit(1).fixedSize(); if !none { PageMoveButtons(design: design); PageDeleteButton(design: design, place: zoom.place) } }
-                if !none {
-                    HStack(spacing: 16) { PageMoveButtons(design: design); PageDeleteButton(design: design, place: zoom.place) }
-                    HStack(spacing: 16) { PageMoveButtons(design: design, named: false); PageDeleteButton(design: design, place: zoom.place) }
-                    HStack(spacing: 10) { PageMoveButtons(design: design, named: false); PageDeleteButton(design: design, place: zoom.place, named: false) }
-                }
+            // Wird es eng, fällt erst das Format weg, dann eine Beschriftung nach der anderen.
+            // Bewusst kein ViewThatFits: Das probiert beim Scrollen mit jeder Seite alle Fassungen neu durch, und das Buch ruckelt.
+            let form = none ? .format : BarForm.fitting(side, format: design.format.name)
+            HStack(spacing: form == .icons ? 10 : 16) {
+                if form == .format { Text(design.format.name).foregroundStyle(.secondary).lineLimit(1).fixedSize() }
+                if !none { PageMoveButtons(design: design, named: form <= .named); PageDeleteButton(design: design, place: zoom.place, named: form != .icons) }
             }
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                .onGeometryChange(for: Double.self) { $0.size.width } action: { side = $0 }
         }.font(.callout).padding(.horizontal, 14).padding(.vertical, 9)
+    }
+}
+
+/// Zeichnet beim Scrollen nur die Seiten neu, nicht auch die Einstellungen und Leisten daneben.
+@MainActor final class BookTurn: ObservableObject { @Published var count = 0 }
+private struct BookTurning<Content: View>: View {
+    @ObservedObject var turn: BookTurn
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
+}
+private extension View {
+    /// Schatten eines schlichten Rechtecks. Ein Schatten der Seite selbst müsste in jedem Bild aus allen Fotos neu berechnet werden.
+    func pageShadow() -> some View { background { Rectangle().fill(.white).shadow(color: .black.opacity(0.25), radius: 3, y: 1) } }
+}
+
+/// Wie ausführlich die Knöpfe rechts in der Leiste unter dem Buch beschriftet sind.
+enum BarForm: Int, Comparable {
+    case format, named, short, icons
+    /// Breite ohne den Namen des Formats, gemessen mit etwas Luft.
+    var need: Double { self == .icons ? 0 : self == .short ? 280 : 400 }
+    static func < (a: BarForm, b: BarForm) -> Bool { a.rawValue < b.rawValue }
+    static func fitting(_ room: Double, format: String) -> BarForm {
+        let name = (format as NSString).size(withAttributes: [.font: NSFont.preferredFont(forTextStyle: .callout)]).width + 20
+        return room >= named.need + name ? .format : room >= named.need ? .named : room >= short.need ? .short : .icons
     }
 }
 

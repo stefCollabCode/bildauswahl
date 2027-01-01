@@ -48,9 +48,16 @@ struct BookGrid: Equatable {
 /// Auf welcher Seite man gerade ist. Meldet sich nur, wenn sich das ändert, damit beim Scrollen nicht alles neu gezeichnet wird.
 @MainActor final class BookPlace: ObservableObject {
     /// Die Seite in der Mitte des Fensters.
-    @Published fileprivate(set) var middle: UUID?
+    fileprivate(set) var middle: UUID?
     /// Seiten, die zum guten Teil zu sehen sind.
-    @Published fileprivate(set) var seen = Set<UUID>()
+    fileprivate(set) var seen = Set<UUID>()
+    /// Merkt sich den neuen Stand. Gemeldet wird er nur, wenn sich an der angezeigten Seite etwas ändert.
+    fileprivate func update(_ seen: Set<UUID>, _ middle: UUID?, chosen: UUID?) {
+        func page(_ seen: Set<UUID>, _ middle: UUID?) -> UUID? { chosen.flatMap { seen.contains($0) ? $0 : nil } ?? middle }
+        let on = chosen.map { self.seen.contains($0) != seen.contains($0) } ?? false
+        if on || page(self.seen, self.middle) != page(seen, middle) { objectWillChange.send() }
+        self.seen = seen; self.middle = middle
+    }
     /// Die gewählte Seite, solange sie zu sehen ist, sonst die in der Mitte.
     func page(_ design: BookDesign) -> UUID? { design.page.flatMap { seen.contains($0) ? $0 : nil } ?? middle ?? design.page }
     func title(_ design: BookDesign) -> String {
@@ -79,6 +86,8 @@ struct BookGrid: Equatable {
     var shortcut: (String) -> Bool = { _ in false }
     /// Gesten über dem Foto, dessen Ausschnitt gerade gewählt wird. true heißt: Das Foto hat sich bewegt, nicht die Seiten.
     var photo: (PhotoGestures.Move, CGPoint) -> Bool = { _, _ in false }
+    /// Die gewählte Seite.
+    var chosen: () -> UUID? = { nil }
     /// Alle Seiten in ihrer Reihenfolge und das Cover.
     var ids: () -> [UUID] = { [] }
     /// Sichtbarer Bereich im Koordinatensystem „book“.
@@ -120,8 +129,7 @@ struct BookGrid: Equatable {
         // Etwas links der Mitte: Liegen beide Seiten gleich nah, zählt die linke.
         let p = CGPoint(x: area.midX - 6, y: area.midY)
         let near = order.compactMap { id in all[id].map { (id, distance($0, p), hypot($0.midX - p.x, $0.midY - p.y)) } }.min { ($0.1, $0.2) < ($1.1, $1.2) }?.0
-        if place.seen != seen { place.seen = seen }
-        if place.middle != near { place.middle = near }
+        place.update(seen, near, chosen: chosen())
     }
     private func distance(_ r: CGRect, _ p: CGPoint) -> Double { hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY)) }
     /// `at` liegt im Koordinatensystem „book“. Mit `live` wird während der Bewegung nur das fertige Bild vergrößert, das bleibt flüssig.
@@ -281,14 +289,18 @@ struct BookGrid: Equatable {
             let clip = area.contentView; var next = clip.bounds
             next.origin = CGPoint(x: p.x - area.contentInsets.left, y: p.y - area.contentInsets.top)
             clip.scroll(to: clip.constrainBoundsRect(next).origin); area.reflectScrolledClipView(clip)
+            // Ändert das System nur den Rand oben, meldet es keine Verschiebung. Dann wäre die gemerkte Lage falsch.
+            // Nur am Ziel: Beim Vergrößern ist die Fläche kurz noch zu klein, und dieser Zwischenstand zählt nicht.
+            if abs(clip.bounds.minX - next.minX) < 1, abs(clip.bounds.minY - next.minY) < 1 { note(area) }
         }
+        private func note(_ area: NSScrollView) { let o = area.contentView.bounds.origin; zoom?.scrolled(CGPoint(x: o.x + area.contentInsets.left, y: o.y + area.contentInsets.top)) }
         private func watch() {
             if let seen { NotificationCenter.default.removeObserver(seen) }; seen = nil
             guard window != nil, let area = enclosingScrollView else { return }
             area.contentView.postsBoundsChangedNotifications = true
             seen = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: area.contentView, queue: nil) { [weak self] _ in MainActor.assumeIsolated {
                 guard let self, let area = self.enclosingScrollView else { return }
-                let o = area.contentView.bounds.origin; self.zoom?.scrolled(CGPoint(x: o.x + area.contentInsets.left, y: o.y + area.contentInsets.top))
+                self.note(area)
             } }
         }
         private var seen: NSObjectProtocol?
