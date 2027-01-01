@@ -136,7 +136,10 @@ struct StageTable: Equatable, Sendable {
         }
         if p.title > 0 {
             let f = font(p.size*1.9, .bold), dots = Self.line("…", f, tint), line = Self.line(name, f, tint)
-            put(CTLineCreateTruncatedLine(line, area.width/Self.mm, .end, dots) ?? line, area.minX, y + Double(f.capHeight)*Self.mm); y += p.title
+            let shown = CTLineCreateTruncatedLine(line, area.width/Self.mm, .end, dots) ?? line
+            // Punkte auf Ä, Ö und Ü stehen über den Großbuchstaben. Auch sie bleiben aus dem weißen Rand.
+            let top = CTLineGetBoundsWithOptions(shown, .useGlyphPathBounds).maxY*Self.mm
+            put(shown, area.minX, max(y + Double(f.capHeight)*Self.mm, area.minY + top)); y += p.title
         }
         for i in p.columns.indices { cell(i, p.columns[i].title, small, soft, y + p.head - 2.2) }
         y += p.head; rule(y, 0.35, 0.3)
