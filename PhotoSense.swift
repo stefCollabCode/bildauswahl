@@ -200,7 +200,7 @@ struct SeriesPanel: View {
                 Text("Alles bleibt auf diesem Mac. Beim nächsten Mal geht es schneller.").font(.callout).foregroundStyle(.secondary)
             }
         } else if part == .series, series.isEmpty {
-            ContentUnavailableView(acted ? "Keine Serien mehr" : "Keine Serien gefunden", systemImage: "square.stack", description: Text("In diesem Ordner gibt es keine fast gleichen Fotos, die kurz nacheinander entstanden sind."))
+            ContentUnavailableView(acted ? "Keine Serien mehr" : "Keine Serien gefunden", systemImage: "square.stack", description: Text(acted ? "Doppelte Fotos sind aussortiert. Weiter geht es mit „Bewerten“." : "In diesem Ordner gibt es keine fast gleichen Fotos, die kurz nacheinander entstanden sind."))
         } else if part == .blurry, soft.isEmpty {
             ContentUnavailableView("Keine unscharfen Fotos gefunden", systemImage: "camera.aperture")
         } else {
@@ -257,8 +257,11 @@ struct SeriesPanel: View {
         HStack(spacing: 10) {
             Text(sense.remote > 0 ? "\(sense.remote == 1 ? "1 Foto liegt" : "\(sense.remote) Fotos liegen") nur in der Cloud und \(sense.remote == 1 ? "fehlt" : "fehlen") hier." : "Aussortierte Fotos bleiben im Ordner und lassen sich zurückholen.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer()
-            if large == nil { Button(acted ? "Fertig" : "Schließen", action: close).keyboardShortcut(.cancelAction) } else { Button(acted ? "Fertig" : "Schließen", action: close) }
-            if part == .series {
+            // Ist nichts mehr zu tun, bleibt nur „Fertig“ als vorgeschlagener Knopf.
+            let over = acted && !sense.running && (part == .series ? others.isEmpty && fresh.isEmpty : away.isEmpty)
+            if over { Button("Fertig", action: close).buttonStyle(.borderedProminent).keyboardShortcut(large == nil ? .defaultAction : nil) }
+            else if large == nil { Button(acted ? "Fertig" : "Schließen", action: close).keyboardShortcut(.cancelAction) } else { Button(acted ? "Fertig" : "Schließen", action: close) }
+            if over { EmptyView() } else if part == .series {
                 Button("Zur Auswahl hinzufügen (\(fresh.count))") { add(fresh) }.disabled(sense.running || fresh.isEmpty).help("Alle Fotos mit Haken auswählen")
                 Button("Übrige aussortieren (\(others.count))") { acted = true; drop(others) }.buttonStyle(.borderedProminent).disabled(sense.running || others.isEmpty).help("Alle Fotos dieser Serien ohne Haken aussortieren")
             } else {

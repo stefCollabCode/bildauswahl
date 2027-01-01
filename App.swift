@@ -1182,10 +1182,13 @@ struct Workspace: View {
         pastMenu
     }
     @ViewBuilder var bookItems: some View {
-        Section(library.picks.isEmpty ? "Noch keine Fotos ausgewählt" : library.picks.count == 1 ? "1 ausgewähltes Foto hinzufügen zu" : "\(library.picks.count) ausgewählte Fotos hinzufügen zu") {
-            ForEach(nearBooks) { book in Button(book.name) { addToBook(pickSequence,book.id) }.disabled(library.picks.isEmpty) }
+        // Ohne Bücher gibt es nichts, wozu man hinzufügen könnte.
+        if !nearBooks.isEmpty {
+            Section(library.picks.isEmpty ? "Noch keine Fotos ausgewählt" : library.picks.count == 1 ? "1 ausgewähltes Foto hinzufügen zu" : "\(library.picks.count) ausgewählte Fotos hinzufügen zu") {
+                ForEach(nearBooks) { book in Button(book.name) { addToBook(pickSequence,book.id) }.disabled(library.picks.isEmpty) }
+            }
+            Divider()
         }
-        Divider()
         Button("Neues Fotobuch …") { run(.book) }
     }
     // MARK: Schritte zum Fotobuch
