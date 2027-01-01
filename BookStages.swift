@@ -129,6 +129,15 @@ extension BookLayout {
         return result
     }
 
+    /// Inhalt und Übersichtskarte vorn im Buch, ab Seite 2 oder 3 und vor der ersten Etappe. Sie behalten beim Verteilen ihre Seitenzahl.
+    static func opening(_ pages: [BookSheet], _ ids: Set<UUID>) -> Range<Int>? {
+        let end = pages.firstIndex { $0.map.map { ids.contains($0.stage) } ?? false } ?? 0
+        func fixed(_ i: Int) -> Bool { i < end && (pages[i].map != nil || pages[i].solo) }
+        guard let from = [1, 2].first(where: fixed) else { return nil }
+        let to = (from..<end).first { !fixed($0) } ?? end
+        return pages[from..<to].contains { $0.map != nil || $0.list != nil } ? from..<to : nil
+    }
+
     /// Verteilt alle Fotos neu, für jede Etappe getrennt, mit ihrer Karte links davor. `count` ist die gewünschte Seitenzahl.
     /// nil, wenn die Zuordnung fehlt oder die Seiten dafür nicht reichen.
     static func chapters(_ files: [(String, Double)], old: [BookSheet], _ legs: [Leg], dates: [String: Date], format: BookFormat, count: Int?, fronts: [UUID: UUID] = [:]) -> [BookSheet]? {
@@ -138,26 +147,30 @@ extension BookLayout {
         var solos = [(leg: UUID?, first: Bool, page: BookSheet)](), leg: UUID?, seen = false
         // Seiten direkt hinter einer Übersichtskarte, etwa die Etappenliste, bleiben hinter ihr.
         var beside = [UUID: [BookSheet]](), card: UUID?
-        for page in old {
+        let place = opening(old, ids), pinned = place.map { Array(old[$0]) } ?? [], from = place?.lowerBound ?? 0
+        for (i, page) in old.enumerated() where place?.contains(i) != true {
             if let stage = page.map?.stage, ids.contains(stage) { leg = stage; seen = false; card = nil }
             else if let stage = page.map?.stage { card = fronts.contains { $0.value == stage && ids.contains($0.key) } ? stage : nil }
             else if page.solo, let card { beside[card, default: []].append(page) }
-            else if page.solo { solos.append((leg, !seen, page)) }
+            else if page.solo { solos.append((leg, place == nil || leg != nil ? !seen : i < from, page)) }
             else if !page.isBlank { seen = true; card = nil }
         }
-        for page in old { if let stage = page.map?.stage { if ids.contains(stage) || fronts.values.contains(stage), maps[stage] == nil { maps[stage] = page } else { others.append(page) } } }
-        let legs = legs.filter { maps[$0.id] != nil }, front = legs.map { leg in fronts[leg.id].flatMap { id in maps[id].map { [$0] + (beside[id] ?? []) } } ?? [] }, cards = legs.count + others.count + solos.count + front.reduce(0) { $0 + $1.count }
+        for (i, page) in old.enumerated() where place?.contains(i) != true { if let stage = page.map?.stage { if ids.contains(stage) || fronts.values.contains(stage), maps[stage] == nil { maps[stage] = page } else { others.append(page) } } }
+        let legs = legs.filter { maps[$0.id] != nil }, front = legs.map { leg in fronts[leg.id].flatMap { id in maps[id].map { [$0] + (beside[id] ?? []) } } ?? [] }, cards = legs.count + others.count + solos.count + pinned.count + front.reduce(0) { $0 + $1.count }
         guard let cuts = cuts(files.map { dates[$0.0] }, legs) else { return nil }
         let edges = [0] + cuts + [files.count], own = (0...legs.count).map { i in solos.filter { s in (s.leg.flatMap { l in legs.firstIndex { $0.id == l } } ?? -1) + 1 == i } }
         var parts = (0...legs.count).map { Array(files[edges[$0]..<edges[$0 + 1]]) }
+        // Seiten ohne Fotos je Abschnitt und wie viele Fotoseiten vor Inhalt und Übersichtskarte gehören.
+        let still = parts.indices.map { own[$0].count + ($0 < front.count ? front[$0].count : 0) + ($0 == 0 ? pinned.count : 0) }, before = place == nil ? 0 : max(0, from - own[0].filter(\.first).count)
+        var least = still[0] % 2 == 0 ? 1 : 2; while least < before { least += 2 }
         // Gibt es keine Fotos von vorher, kommen die ersten der Etappe vor ihre Karte. So beginnt das Buch mit einem Foto und nicht mit einer Karte.
-        if !legs.isEmpty, parts[0].isEmpty, !own[0].contains(where: \.first) {
-            let need = (own[0].count + front[0].count) % 2 == 0 ? 1 : 2
+        if !legs.isEmpty, parts[0].isEmpty, place == nil ? !own[0].contains(where: \.first) : before > 0 {
+            let need = least
             if let k = parts.indices.first(where: { !parts[$0].isEmpty }), parts[k].count > need { parts[0] = Array(parts[k].prefix(need)); parts[k].removeFirst(need) }
         }
         let room = (count ?? format.allowed(suggest(files, format: format).count + cards)) - cards
         // Mit einer ungeraden Zahl von Fotoseiten je Abschnitt liegt die nächste Karte wieder links.
-        var sizes = parts.indices.map { (own[$0].count + ($0 < front.count ? front[$0].count : 0)) % 2 == 0 ? 1 : parts[$0].isEmpty ? 0 : 2 }
+        var sizes = parts.indices.map { $0 == 0 && before > 0 ? least : still[$0] % 2 == 0 ? 1 : parts[$0].isEmpty ? 0 : 2 }
         if (room - sizes.reduce(0, +)) % 2 != 0 { let n = sizes.count - 1; sizes[n] = parts[n].isEmpty ? 1 - sizes[n] : 3 - sizes[n] }
         guard room >= sizes.reduce(0, +) else { return nil }
         while room - sizes.reduce(0, +) >= 2 {
@@ -169,6 +182,7 @@ extension BookLayout {
         for (i, files) in parts.enumerated() {
             if i > 0 { result += front[i - 1]; result.append(maps[legs[i - 1].id]!) }
             result += own[i].filter(\.first).map(\.page) + suggest(files, format: format, count: sizes[i]) + own[i].filter { !$0.first }.map(\.page)
+            if i == 0 { result.insert(contentsOf: pinned, at: min(from, result.count)) }
         }
         return result + others
     }
