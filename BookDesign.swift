@@ -631,7 +631,7 @@ import SwiftUI
         var rest = readable(unplaced)
         change { b in
             for i in b.pages.indices where !b.pages[i].solo { for s in b.pages[i].photos.indices where b.pages[i].photos[s] == nil && !rest.isEmpty { b.pages[i].photos[s] = BookPhoto(file: rest.removeFirst().0) } }
-            b.pages += BookLayout.suggest(rest, format: format)
+            b.pages += BookLayout.extra(rest, after: b.pages.count, format: format)
         }
     }
     func adjust(_ body: (inout BookPhoto) -> Void) {
@@ -1451,6 +1451,9 @@ struct PageCountPanel: View {
         let now = design.book.pages.count, next = design.format.allowed(count), cards = design.book.kept
         VStack(alignment: .leading, spacing: 12) {
             HStack { Text("Anzahl der Seiten").font(.headline); Spacer(); PageCountField(count: $count, format: design.format) }
+            if now > 0, now <= design.format.pages.upperBound, now % design.format.step != 0 {
+                Label("Dein Buch hat jetzt \(now) Seiten. Drucken lässt sich nur eine gerade Zahl, deshalb steht hier schon \(design.format.allowed(now)).", systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
             if now > design.format.pages.upperBound { Label("Dein Buch hat \(now) Seiten. So lässt es sich nicht drucken, möglich sind höchstens \(design.format.pages.upperBound).", systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             Text("Möglich sind \(design.format.pages.lowerBound) bis \(design.format.pages.upperBound) Seiten. " + (cards == 0 ? "" : "Davon \(cards == 1 ? "ist 1 eine Karte oder Textseite" : "sind \(cards) Karten oder Textseiten"). ") + (next > cards ? PageCountField.hint(design.picks.count, next - cards) : "Für Fotos bleibt so keine Seite.")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()

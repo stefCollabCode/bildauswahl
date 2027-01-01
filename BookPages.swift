@@ -419,6 +419,18 @@ struct BookLayout: Codable, Equatable, Sendable {
     var kept: Int { pages.filter(\.fixed).count }
     var empty: Int { pages.filter { !$0.solo }.reduce(0) { $0 + $1.gaps } }
 
+    /// Neue Seiten für übrige Fotos hinter `have` vorhandenen. Danach hat das Buch eine Seitenzahl, die sich drucken lässt.
+    static func extra(_ files: [(String, Double)], after have: Int, format: BookFormat) -> [BookSheet] {
+        let plain = suggest(files, format: format)
+        guard !plain.isEmpty else { return [] }
+        let over = (have + plain.count) % format.step, left = format.pages.upperBound - have
+        var count = plain.count + (over == 0 ? 0 : format.step - over)
+        // Reichen die Fotos dafür nicht, rücken sie zusammen, statt eine leere Seite zu lassen.
+        if count > files.count, plain.count > over { count = plain.count - over }
+        // Lieber mehr Fotos auf eine Seite als mehr Seiten, als das Format erlaubt.
+        if count > left, left*most >= files.count { count = left }
+        return count == plain.count ? plain : suggest(files, format: format, count: count)
+    }
     /// Verteilt Bilder der Reihe nach auf Seiten. Die Felder richten sich nach den Fotos, damit nichts abgeschnitten wird.
     /// `count` legt die Seitenzahl fest. Dann bleiben bei zu vielen Fotos welche übrig, bei zu wenigen sind die letzten Seiten leer.
     static func suggest(_ files: [(String, Double)], format: BookFormat, count: Int? = nil) -> [BookSheet] {
