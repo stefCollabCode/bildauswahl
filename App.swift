@@ -136,7 +136,7 @@ struct Workspace: View {
     @State private var requested = [URL]()
     private var confirming: Bool { sheetOpen || editor.active || design.active || tour != nil || wall }
     /// Ein Fenster liegt gerade über der Ansicht.
-    var sheetOpen: Bool { pending != nil || newBook != nil || sourcePanel || renaming != nil || cleanup != nil || deleting != nil || variantPanel || photosPanel || datePanel || seriesPanel || newTour || komoot != nil || newProject || sortingProjects || bookTips || finished != nil || noting != nil || help }
+    var sheetOpen: Bool { digital != nil || pending != nil || newBook != nil || sourcePanel || renaming != nil || cleanup != nil || deleting != nil || variantPanel || photosPanel || datePanel || seriesPanel || newTour || komoot != nil || newProject || sortingProjects || bookTips || finished != nil || noting != nil || help }
     @State private var variants=[URL]()
     @State private var variantPanel=false
     @State private var photosPanel=false
@@ -158,6 +158,7 @@ struct Workspace: View {
     @State private var fromWall = false
     @State private var tipsNext = false
     @State private var finished: FinishedBook?
+    @State private var digital: DigitalFile?
     @State private var deleting: BookShelf.Info?
     // MARK: Karten
     @ObservedObject private var tours = TourShelf.shared
@@ -825,6 +826,27 @@ struct Workspace: View {
             } catch { library.error=error.localizedDescription }
         }
     }
+    /// Speichert das ganze Buch als PDF, das sich ohne die App ansehen lässt.
+    func exportDigital() {
+        guard !exporter.running, design.active, !design.book.pages.isEmpty else { return }
+        design.flush()
+        let book=design.book, panel=NSSavePanel()
+        panel.title="Digitales Fotobuch sichern"; panel.message="Das ganze Buch wird als eine PDF-Datei gespeichert."
+        panel.nameFieldLabel="Name:"; panel.prompt="Sichern"; panel.allowedContentTypes=[.pdf]; panel.canCreateDirectories=true
+        panel.directoryURL=UserDefaults.standard.string(forKey:"exportParent").flatMap { FileManager.default.fileExists(atPath:$0) ? URL(fileURLWithPath:$0,isDirectory:true) : nil }
+        panel.nameFieldStringValue=DigitalBook.name(book)
+        guard panel.runModal() == .OK, let target=panel.url else { refocus(); return }
+        UserDefaults.standard.set(target.deletingLastPathComponent().path,forKey:"exportParent")
+        let maps=tours.maps(book), tables=tours.tables(book)
+        let changes=Dictionary(uniqueKeysWithValues:book.printed.map(BookPhoto.url).filter(edits.isEdited).map { ($0,edits[$0]) })
+        Task {
+            defer { refocus() }
+            do {
+                guard try await exporter.run(digital:book,to:target,edits:changes,places:.shared,maps:maps,tables:tables) else { return }
+                if sheetOpen { NSWorkspace.shared.activateFileViewerSelecting([target]) } else { digital=DigitalFile(name:book.name,url:target) }
+            } catch { library.error=error.localizedDescription }
+        }
+    }
     private var bookCount:String { design.picks.count == 1 ? "1 Foto" : "\(design.picks.count) Fotos" }
     private var bookName: some View {
         VStack(alignment:.leading,spacing:0) {
@@ -879,10 +901,10 @@ struct Workspace: View {
         }
         gap
         ToolbarItem(placement:.primaryAction) {
-            Button { asksExport=true } label: { Label("Seiten exportieren",systemImage:"square.and.arrow.up").labelStyle(.iconOnly) }
-                .disabled(design.loading || design.book.pages.isEmpty || exporter.running).help("Seiten exportieren: alle oder einzelne als JPG-Dateien in Druckgröße speichern")
+            Button { asksExport=true } label: { Label("Fotobuch exportieren",systemImage:"square.and.arrow.up").labelStyle(.iconOnly) }
+                .disabled(design.loading || design.book.pages.isEmpty || exporter.running).help("Fotobuch exportieren: als JPG-Dateien zum Drucken oder als PDF zum Ansehen ohne die App")
                 .popover(isPresented:$asksExport,arrowEdge:.bottom) {
-                    PageExportPanel(design:design) { pages in
+                    PageExportPanel(design:design,view:{ asksExport=false; RunLoop.main.perform { MainActor.assumeIsolated { exportDigital() } } }) { pages in
                         asksExport=false
                         // Erst dieses Fenster schließen, dann das Speichern-Fenster öffnen.
                         if let pages { RunLoop.main.perform { MainActor.assumeIsolated { exportBook(pages) } } } else { refocus() }
@@ -1638,6 +1660,9 @@ struct Workspace: View {
         }
         .sheet(isPresented:$bookTips,onDismiss:{focused=true}) {
             BookTips { bookTips=false }
+        }
+        .sheet(item:$digital,onDismiss:{focused=true}) { file in
+            DigitalPanel(file:file,open:{ digital=nil; NSWorkspace.shared.open(file.url) },show:{ digital=nil; NSWorkspace.shared.activateFileViewerSelecting([file.url]) },close:{ digital=nil })
         }
         .sheet(item:$finished,onDismiss:{focused=true}) { book in
             FinishedPanel(book:book,show:{ finished=nil; NSWorkspace.shared.open(book.folder) },close:{ finished=nil })

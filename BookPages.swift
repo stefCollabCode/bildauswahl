@@ -580,17 +580,9 @@ enum BookPrint {
         return result
     }
 
-    static func write(_ book: BookLayout, to target: URL, edits: [URL: PhotoEdit], labels: [URL: Place], maps: [UUID: PreparedMap] = [:], tables: [UUID: StageTable] = [:], only: ExportPages? = nil, start: Date = Date(), progress: (Int) -> Void = { _ in }) throws {
-        guard let format = BookFormat.find(book.format) else { throw ReviewError("Dieses Buchformat kennt die App nicht.") }
-        let fm = FileManager.default
-        let stage = target.deletingLastPathComponent().appendingPathComponent(".bildauswahl-" + UUID().uuidString)
-        try fm.createDirectory(at: stage, withIntermediateDirectories: false)
-        defer { try? fm.removeItem(at: stage) }
-        let dates = DateFormatter()
-        dates.locale = Locale(identifier: "en_US_POSIX"); dates.dateFormat = "yyyy:MM:dd HH:mm:ss"
-        // Auch einzelne Seiten behalten ihre Nummer im Buch.
-        let wanted = only ?? ExportPages(book)
-        var count = 0, known = [String: Double?]()
+    /// Zeichnet die Seiten eines Buchs mit allem, was dazugehört. Größe und Datum jedes Fotos werden nur einmal gelesen.
+    static func renderer(_ book: BookLayout, _ format: BookFormat, edits: [URL: PhotoEdit], labels: [URL: Place], maps: [UUID: PreparedMap], tables: [UUID: StageTable]) -> (BookSheet) throws -> CGImage {
+        var known = [String: Double?]()
         func aspect(_ file: String) -> Double? {
             if let old = known[file] { return old }
             let url = BookPhoto.url(file), new = autoreleasepool { photoSize(url, edits[url] ?? PhotoEdit()).map { Double($0.width/$0.height) } }
@@ -601,10 +593,27 @@ enum BookPrint {
             if let old = taken[file] { return old }
             let new = autoreleasepool { captureDate(BookPhoto.url(file)) }; taken[file] = .some(new); return new
         }
+        return { page in
+            return try render(page, format: format, height: book.level(page, format, aspect: aspect), captions: book.captions, own: book.own, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id], table: tables[page.id], paper: book.paper(page), notes: book.notes, repeats: book.repeats(page)) { book.lefts(page, $0, date: date) }
+        }
+    }
+
+    static func write(_ book: BookLayout, to target: URL, edits: [URL: PhotoEdit], labels: [URL: Place], maps: [UUID: PreparedMap] = [:], tables: [UUID: StageTable] = [:], only: ExportPages? = nil, start: Date = Date(), progress: (Int) -> Void = { _ in }) throws {
+        guard let format = BookFormat.find(book.format) else { throw ReviewError("Dieses Buchformat kennt die App nicht.") }
+        let fm = FileManager.default
+        let stage = target.deletingLastPathComponent().appendingPathComponent(".bildauswahl-" + UUID().uuidString)
+        try fm.createDirectory(at: stage, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: stage) }
+        let dates = DateFormatter()
+        dates.locale = Locale(identifier: "en_US_POSIX"); dates.dateFormat = "yyyy:MM:dd HH:mm:ss"
+        // Auch einzelne Seiten behalten ihre Nummer im Buch.
+        let wanted = only ?? ExportPages(book)
+        var count = 0
+        let draw = renderer(book, format, edits: edits, labels: labels, maps: maps, tables: tables)
         for (i, page) in book.pages.enumerated() where wanted.pages.contains(i) {
             try Task.checkCancellation()
             try autoreleasepool {
-                let image = try render(page, format: format, height: book.level(page, format, aspect: aspect), captions: book.captions, own: book.own, countries: book.countries, lettering: book.lettering ?? BookLettering(), edits: edits, labels: labels, map: maps[page.id], table: tables[page.id], paper: book.paper(page), notes: book.notes, repeats: book.repeats(page)) { book.lefts(page, $0, date: date) }
+                let image = try draw(page)
                 let file = stage.appendingPathComponent(String(format: "Seite %03d.jpg", i + 1))
                 try save(image, file, dates.string(from: start.addingTimeInterval(Double(i)*60)))
             }

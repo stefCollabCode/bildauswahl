@@ -29,6 +29,14 @@ import SwiftUI
             try BookPrint.write(book, to: target, edits: edits, labels: labels, maps: ready, tables: tables, only: wanted, progress: report)
         }
     }
+    /// Das ganze Buch als eine PDF-Datei zum Ansehen.
+    func run(digital book: BookLayout, to file: URL, edits: [URL: PhotoEdit], places: PlaceBook? = nil, maps: [UUID: StageMap] = [:], tables: [UUID: StageTable] = [:]) async throws -> Bool {
+        paging = true; defer { paging = false }
+        return try await start(Set(book.pages.flatMap { $0.photos.compactMap { $0?.file } }).map(BookPhoto.url), steps: ExportPages(book).count, places: book.labelled ? places : nil) { labels, report in
+            let ready = try await PreparedMap.all(book, maps)
+            try DigitalBook.write(book, to: file, edits: edits, labels: labels, maps: ready, tables: tables, progress: report)
+        }
+    }
     private func start(_ photos: [URL], steps: Int, places: PlaceBook?, _ job: @escaping @Sendable ([URL: Place], (Int) -> Void) async throws -> Void) async throws -> Bool {
         guard !running else { return false }
         running = true; stopping = false; done = 0; total = steps; searching = places != nil; named = 0
@@ -111,21 +119,33 @@ struct ExportPages: Equatable, Sendable {
     }
 }
 
-/// Fragt vor dem Speichern-Fenster, welche Seiten exportiert werden. `done` bekommt nil bei „Abbrechen“.
+/// Fragt vor dem Speichern-Fenster, wofür der Export ist und welche Seiten gedruckt werden. `done` bekommt nil bei „Abbrechen“.
 struct PageExportPanel: View {
     @StateObject private var choice: PageChoice
+    @State private var digital: Bool
+    /// Das ganze Buch als PDF zum Ansehen.
+    let view: () -> Void
     let done: (ExportPages?) -> Void
-    init(design: BookDesign, done: @escaping (ExportPages?) -> Void) { _choice = StateObject(wrappedValue: PageChoice(design)); self.done = done }
+    init(design: BookDesign, digital: Bool = false, view: @escaping () -> Void = {}, done: @escaping (ExportPages?) -> Void) { _choice = StateObject(wrappedValue: PageChoice(design)); _digital = State(initialValue: digital); self.view = view; self.done = done }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Seiten exportieren").font(.headline)
-            PageChoiceView(choice: choice)
+            Text("Fotobuch exportieren").font(.headline)
+            Picker("Wofür", selection: $digital) { Text("Zum Drucken (JPG)").tag(false); Text("Zum Ansehen (PDF)").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            if digital { about } else { PageChoiceView(choice: choice) }
             HStack {
                 Spacer()
                 Button("Abbrechen") { done(nil) }.keyboardShortcut(.cancelAction)
-                Button("Ordner wählen …") { if let pages = try? choice.wanted() { done(pages) } }.keyboardShortcut(.defaultAction).disabled(choice.problem != nil)
+                if digital { Button("Speichern …", action: view).keyboardShortcut(.defaultAction) }
+                else { Button("Ordner wählen …") { if let pages = try? choice.wanted() { done(pages) } }.keyboardShortcut(.defaultAction).disabled(choice.problem != nil) }
             }
         }.padding(16)
+    }
+    private var about: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Dein ganzes Buch in einer PDF-Datei, je zwei Seiten nebeneinander wie im aufgeschlagenen Buch\(choice.book.cover == nil ? "." : ", vorne und hinten das Cover.")")
+            Text("Sie öffnet sich ohne diese App auf jedem Mac, PC, Handy und Tablet.")
+            Text("Zum Bestellen nimm „Zum Drucken“, dort sind die Fotos in voller Druckgröße.").font(.callout).foregroundStyle(.secondary)
+        }.fixedSize(horizontal: false, vertical: true).padding(.top, 4).frame(width: 400, alignment: .leading).frame(minHeight: 120, alignment: .top)
     }
 }
 
