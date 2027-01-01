@@ -217,7 +217,7 @@ struct OwnLayouts: View {
                     ForEach(layouts.list) { own in
                         let on = used == own
                         Button { apply(own) } label: {
-                            icon(own).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
+                            icon(own).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }.contentShape(Rectangle())
                         }.buttonStyle(.plain).help(own.name + (own.cells.count == 1 ? ", 1 Foto" : ", \(own.cells.count) Fotos")).accessibilityLabel(own.name).accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }

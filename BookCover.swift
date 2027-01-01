@@ -433,7 +433,7 @@ struct CoverPanel: View {
             ForEach(BookCover.Style.allCases, id: \.self) { style in
                 let on = cover.own == nil && cover.style == style
                 Button { design.setCover { $0.use(style) }; if design.slot != nil { design.slot = nil } } label: {
-                    preview(style).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }
+                    preview(style).overlay { Rectangle().strokeBorder(on ? Color.accentColor : .gray.opacity(0.5), lineWidth: on ? 3 : 1) }.contentShape(Rectangle())
                 }.buttonStyle(.plain).help(style.title).accessibilityLabel(style.title).accessibilityAddTraits(on ? .isSelected : [])
             }
         }
