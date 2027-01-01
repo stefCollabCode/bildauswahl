@@ -278,21 +278,14 @@ struct TourView: View {
 
     var body: some View {
         if let tour = shelf[id] {
-            ZStack {
-                if tour.stages.isEmpty { empty } else if !single { overview(tour) } else {
-                    HStack(spacing: 0) {
-                        list(tour).frame(width: 250); Divider()
-                        if chosen == tour.id, tour.stages.count > 1, let whole = shelf.overview(tour, format) {
-                            preview(tour.map(whole, format))
-                            wholeDetails(tour).frame(width: 260).glassPanel().padding([.vertical, .trailing], Glass.gap)
-                        } else if let stage = tour.stages.first(where: { $0.id == chosen }) ?? tour.stages.first {
-                            let map = tour.map(stage, format)
-                            preview(map)
-                            details(tour, stage, map).frame(width: 260).glassPanel().padding([.vertical, .trailing], Glass.gap).id(stage.id)
-                        }
-                    }.background(Color(nsColor: .underPageBackgroundColor))
+            Group {
+                if tour.stages.isEmpty || !single {
+                    ZStack { if tour.stages.isEmpty { empty } else { overview(tour) } }.floatingBar(.top) { bar(tour) }.clearTopEdge()
+                } else {
+                    // Hier rollt nur die schmale Liste. Liefe sie unter der Leiste weiter, schiene ihre Kante hinter den Knöpfen durch.
+                    VStack(spacing: 0) { bar(tour); Divider(); details(tour) }.background(Color(nsColor: .underPageBackgroundColor))
                 }
-            }.floatingBar(.top) { bar(tour) }.clearTopEdge()
+            }
             .dropDestination(for: URL.self) { urls, _ in
                 let files = urls.filter { $0.pathExtension.lowercased() == "gpx" }
                 guard !files.isEmpty else { return false }; add(files); return true
@@ -301,6 +294,20 @@ struct TourView: View {
                 Button("Löschen", role: .destructive) { shelf.change(id) { $0.stages.removeAll { $0.id == stage.id } } }
                 Button("Abbrechen", role: .cancel) {}
             } message: { Text("„\($0.menuTitle)“ verschwindet aus dieser Tour. Eine Kartenseite dazu im Fotobuch bleibt dann leer. Die GPX-Datei bleibt erhalten.") }
+        }
+    }
+    /// Eine Etappe oder die Übersichtskarte: links die Liste, in der Mitte die Karte, rechts die Angaben.
+    private func details(_ tour: Tour) -> some View {
+        HStack(spacing: 0) {
+            list(tour).frame(width: 250); Divider()
+            if chosen == tour.id, tour.stages.count > 1, let whole = shelf.overview(tour, format) {
+                preview(tour.map(whole, format))
+                wholeDetails(tour).frame(width: 260).glassPanel().padding([.vertical, .trailing], Glass.gap)
+            } else if let stage = tour.stages.first(where: { $0.id == chosen }) ?? tour.stages.first {
+                let map = tour.map(stage, format)
+                preview(map)
+                details(tour, stage, map).frame(width: 260).glassPanel().padding([.vertical, .trailing], Glass.gap).id(stage.id)
+            }
         }
     }
     private func choose() {
