@@ -1416,6 +1416,8 @@ struct PhotoDetails: View {
 struct PageCountField: View {
     @Binding var count: Int
     let format: BookFormat
+    /// Eingabetaste im Feld.
+    var submit: () -> Void = {}
     @State private var text = ""
     var body: some View {
         HStack(spacing: 6) {
@@ -1423,7 +1425,7 @@ struct PageCountField: View {
             TextField("Seiten", text: $text).textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 56)
                 .onChange(of: text) { _, now in if let n = Int(now), n != count { count = n } }
                 .onChange(of: count) { _, now in if Int(text) != now { text = String(now) } }
-                .onAppear { text = String(count) }.onSubmit { count = format.allowed(count) }
+                .onAppear { text = String(count) }.onSubmit { count = format.allowed(count); submit() }
             Stepper("Seiten", value: Binding(get: { format.allowed(count) }, set: { count = format.allowed($0) }), in: format.pages, step: format.step).labelsHidden()
         }
     }
@@ -1447,26 +1449,36 @@ struct PageCountPanel: View {
         _count = State(initialValue: design.format.allowed(design.book.bare ? design.book.wanted ?? design.book.pages.count : design.book.pages.count))
     }
     private func run(_ action: (Int) -> Void) { action(design.format.allowed(count)); close() }
+    /// Ob sich die Zahl erreichen lässt, ohne Seiten mit Fotos anzufassen.
+    private var fits: Bool { let n = design.format.allowed(count), now = design.book.pages.count; return now > 0 && n >= now - design.spare }
+    /// Hängt fehlende Seiten an oder nimmt leere am Ende weg. Verteilt nie von selbst neu.
+    private func take() { if early { run { design.want($0) } } else if fits { run(design.resize) } }
+    /// Noch keine Fotos im Buch: Die Zahl wird nur vorgemerkt.
+    private var early: Bool { design.picks.isEmpty && design.book.bare }
+    /// Was „Übernehmen“ bewirkt.
+    static func effect(_ now: Int, _ next: Int, spare: Int) -> String {
+        func pages(_ n: Int) -> String { n == 1 ? "1 leere Seite" : "\(n) leere Seiten" }
+        if next == now { return "So viele Seiten hat dein Buch schon." }
+        if next > now { return "Am Ende \(next - now == 1 ? "kommt" : "kommen") \(pages(next - now)) dazu. Deine Anordnung bleibt, wie sie ist." }
+        if next >= now - spare { return "Am Ende \(now - next == 1 ? "fällt" : "fallen") \(pages(now - next)) weg. Deine Anordnung bleibt, wie sie ist." }
+        return "Für weniger Seiten müssen die Fotos neu verteilt werden."
+    }
     var body: some View {
         let now = design.book.pages.count, next = design.format.allowed(count), cards = design.book.kept
         VStack(alignment: .leading, spacing: 12) {
-            HStack { Text("Anzahl der Seiten").font(.headline); Spacer(); PageCountField(count: $count, format: design.format) }
+            HStack { Text("Anzahl der Seiten").font(.headline); Spacer(); PageCountField(count: $count, format: design.format, submit: take) }
             if now > 0, now <= design.format.pages.upperBound, now % design.format.step != 0 {
-                Label("Dein Buch hat jetzt \(now) Seiten. Drucken lässt sich nur eine gerade Zahl, deshalb steht hier schon \(design.format.allowed(now)).", systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Label("Dein Buch hat jetzt \(now) Seiten. Drucken lässt sich nur eine gerade Zahl.", systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             if now > design.format.pages.upperBound { Label("Dein Buch hat \(now) Seiten. So lässt es sich nicht drucken, möglich sind höchstens \(design.format.pages.upperBound).", systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             Text("Möglich sind \(design.format.pages.lowerBound) bis \(design.format.pages.upperBound) Seiten. " + (cards == 0 ? "" : "Davon \(cards == 1 ? "ist 1 eine Karte oder Textseite" : "sind \(cards) Karten oder Textseiten"). ") + (next > cards ? PageCountField.hint(design.picks.count, next - cards) : "Für Fotos bleibt so keine Seite.")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
-            if design.picks.isEmpty && design.book.bare {
-                Button("Übernehmen") { run { design.want($0) } }.keyboardShortcut(.defaultAction)
+            if early {
+                Button("Übernehmen", action: take).keyboardShortcut(.defaultAction)
             } else {
-                if next > now, now > 0 {
-                    Button(next - now == 1 ? "1 leere Seite anhängen" : "\(next - now) leere Seiten anhängen") { run(design.resize) }
-                    note("Deine Anordnung bleibt, wie sie ist.")
-                } else if next < now, next >= now - design.spare {
-                    Button(now - next == 1 ? "1 leere Seite am Ende entfernen" : "\(now - next) leere Seiten am Ende entfernen") { run(design.resize) }
-                    note("Deine Anordnung bleibt, wie sie ist.")
-                }
+                Button("Übernehmen", action: take).keyboardShortcut(.defaultAction).disabled(!fits)
+                note(Self.effect(now, next, spare: design.spare))
+                Divider()
                 Button("Alle Fotos auf \(next) Seiten verteilen") { run { design.distribute($0) } }.disabled(design.picks.isEmpty || next <= cards)
                 Button("Seitenzahl automatisch wählen") { design.distribute(nil); close() }.disabled(design.picks.isEmpty)
                 if now > 0 { note("Beides ordnet alle Seiten neu an. Mit „Rückgängig“ kommst du zurück, solange das Buch offen ist.") }
