@@ -69,15 +69,10 @@ struct BookWall<Items: View>: View {
     @ViewBuilder let menu: (BookShelf.Info) -> Items
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 32) {
+            // Alle Bücher in einem Raster, Projekt für Projekt. Eine neue Zeile beginnt erst, wenn die alte voll ist.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 240), spacing: 24, alignment: .top)], alignment: .leading, spacing: 28) {
                 ForEach(parts) { part in
-                    VStack(alignment: .leading, spacing: 16) {
-                        // Ohne Projekte genügt der Titel des Fensters.
-                        if !part.title.isEmpty { Text(part.title).font(.title2.bold()).accessibilityAddTraits(.isHeader) }
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 240), spacing: 24, alignment: .top)], alignment: .leading, spacing: 28) {
-                            ForEach(part.books) { book in BookCell(shelf: shelf, book: book) { open(book.id) }.contextMenu { menu(book) } }
-                        }
-                    }
+                    ForEach(part.books) { book in BookCell(shelf: shelf, book: book, project: part.title) { open(book.id) }.contextMenu { menu(book) } }
                 }
             }.padding(28).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -86,10 +81,14 @@ struct BookWall<Items: View>: View {
 
 struct BookCell: View {
     let shelf: BookShelf, book: BookShelf.Info
+    /// Name des Projekts, leer ohne Projekte.
+    var project = ""
     let open: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @State private var face: BookFace?
     @State private var over = false
+    /// Heißt das Buch wie sein Projekt, genügt der Name einmal.
+    private var place: String { project == book.name ? "" : project }
     private var facts: String {
         let photos = book.count == 1 ? "1 Foto" : "\(book.count) Fotos"
         guard let face, face.pages > 0 else { return photos }
@@ -104,10 +103,11 @@ struct BookCell: View {
                     .offset(y: over && !reducedMotion ? -3 : 0)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(book.name).font(.headline).lineLimit(1).truncationMode(.tail)
+                    if !place.isEmpty { Text(place).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) }
                     Text(facts).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
             }.contentShape(Rectangle())
-        }.buttonStyle(.plain).help("„\(book.name)“ öffnen").accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton).accessibilityLabel("Fotobuch \(book.name), \(facts)").accessibilityAction(.default, open)
+        }.buttonStyle(.plain).help("„\(book.name)“ öffnen").accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton).accessibilityLabel("Fotobuch \(book.name), " + (place.isEmpty ? "" : place + ", ") + facts).accessibilityAction(.default, open)
         .onHover { inside in withAnimation(reducedMotion ? nil : .easeOut(duration: 0.15)) { over = inside } }
         .task(id: book) { if let saved = try? shelf.read(book.id) { let next = await BookFace.load(saved); if !Task.isCancelled { face = next } } }
     }
