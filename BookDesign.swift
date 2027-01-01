@@ -14,6 +14,8 @@ import SwiftUI
     @Published var slot: Int? { didSet { if titling { titling = false }; if slot != nil, text != nil { text = nil }; if slot != oldValue, framing { framing = false } } }
     /// Ziehen verschiebt gerade den Ausschnitt des markierten Fotos, statt es mit einem anderen zu tauschen.
     @Published var framing = false
+    /// Solange das Infofeld einer Karte gezogen wird, bleibt ihre Seite liegen.
+    var infoMoves = false
     /// Rechts stehen Titel und Schrift des Covers statt seines Layouts.
     @Published var titling = false
     /// Der markierte Text auf der Seite.
@@ -978,9 +980,13 @@ struct BookDesignView: View {
             if let line = moving?.goal?.line.offsetBy(dx: slots.visible.minX - zoom.offset.x, dy: slots.visible.minY - zoom.offset.y).intersection(slots.visible), !line.isNull {
                 Capsule().fill(Color.accentColor).frame(width: line.width, height: line.height).offset(x: line.minX, y: line.minY).allowsHitTesting(false)
             }
+            // Mit dieser Seite tauscht die gezogene Karte.
+            if let onto = moving?.onto, design.halves(onto) == nil, let box = zoom.pages[onto]?.intersection(slots.visible), !box.isNull {
+                Rectangle().strokeBorder(Color.accentColor, lineWidth: 4).background(Color.accentColor.opacity(0.2)).frame(width: box.width, height: box.height).offset(x: box.minX, y: box.minY).allowsHitTesting(false)
+            }
         }
         .overlay { if let dragged { CroppedPhoto(url: design.url(dragged), crop: CGRect(x: 0, y: 0, width: 1, height: 1), size: thumb(dragged, 100)).shadow(radius: 6).position(point).allowsHitTesting(false) } }
-        .frame(maxWidth: .infinity, maxHeight: .infinity).onChange(of: dragging) { _, on in if !on { dragged = nil; target = nil; pulled = nil; mover.cancel() } }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).onChange(of: dragging) { _, on in if !on { dragged = nil; target = nil; pulled = nil; mover.cancel(); DispatchQueue.main.async { design.infoMoves = false } } }
         // Ein Klick auf einen Text zeigt seine Einstellungen. Danach geht es mit dem Layout der Seite weiter.
         .onChange(of: design.text) { _, now in if now != nil { tab = .text } else if tab == .text, design.placing == nil { tab = .layout } }
         .onChange(of: design.details) { _, _ in tab = .layout }
@@ -1074,6 +1080,12 @@ struct BookDesignView: View {
                     design.adjust { $0.pull(from: from, by: value.translation, size: rect.size, image: design.aspect(photo.file) ?? rect.width/rect.height) }
                     return
                 }
+                // Eine Karte oder Etappenliste füllt ihre Seite, also geht die ganze Seite mit. Das Infofeld hat seine eigene Bewegung.
+                if let i = design.book.pages.firstIndex(where: { $0.id == page }), design.book.pages[i].map != nil || design.book.pages[i].list != nil {
+                    if design.infoMoves { mover.cancel() }
+                    else if moving != nil || design.text == nil && design.placing == nil && !slots.onText(value.startLocation) { mover.drag([page], from: i, to: value.location, zoom, swaps: true) }
+                    return
+                }
                 // Wer gerade Texte bearbeitet, soll nicht aus Versehen ein Foto verschieben.
                 if photosRest || slots.onText(value.startLocation) { return }
                 if dragged == nil, let spot = spot(value.startLocation, page), let photo = design.book[page, spot.slot] { dragged = photo.file }
@@ -1081,6 +1093,7 @@ struct BookDesignView: View {
                 target = dragged == nil ? nil : slots.spot(at: point)
             }
             .onEnded { value in
+                if moving?.swaps == true { mover.drop(design, zoom) }
                 if dragged != nil, let from = spot(value.startLocation, page), let to = slots.spot(at: value.location) { design.swap(from, to) }
                 dragged = nil; pulled = nil
             }

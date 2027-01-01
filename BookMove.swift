@@ -21,12 +21,24 @@ extension BookDesign {
     }
 }
 
+extension BookDesign {
+    /// Tauscht zwei Seiten. Alle anderen bleiben, wo sie sind.
+    func exchange(_ a: UUID, _ b: UUID) {
+        guard a != b, halves(a) == nil, halves(b) == nil, let i = book.pages.firstIndex(where: { $0.id == a }), let k = book.pages.firstIndex(where: { $0.id == b }) else { return }
+        change { $0.pages.swapAt(i, k) }
+        page = a; slot = nil; text = nil; swapping = nil
+    }
+}
+
 /// Eine oder zwei Seiten, die gerade mit der Maus verschoben werden.
 struct BookMove: Equatable {
     let ids: [UUID], from: Int
     /// Zeiger im Koordinatensystem „book“.
     var point = CGPoint.zero
     var goal: Goal?
+    /// Eine Karte oder Etappenliste, direkt auf der Seite gegriffen, tauscht mit der Seite unter dem Zeiger.
+    var swaps = false
+    var onto: UUID?
     /// Wohin es geht, und der Strich, der das zeigt.
     struct Goal: Equatable { let index: Int, line: CGRect }
     static let line = 6.0
@@ -70,19 +82,24 @@ extension BookZoom {
     @Published private(set) var moving: BookMove?
     private var timer: Timer?
     private var pace = 0.0
-    func drag(_ ids: [UUID], from: Int, to p: CGPoint, _ zoom: BookZoom) {
-        if moving == nil { moving = BookMove(ids: ids, from: from) }
+    func drag(_ ids: [UUID], from: Int, to p: CGPoint, _ zoom: BookZoom, swaps: Bool = false) {
+        if moving == nil { moving = BookMove(ids: ids, from: from, swaps: swaps) }
         moving?.point = p; aim(zoom); roll(BookZoom.pace(p.y, zoom.visible), zoom)
     }
     func drop(_ design: BookDesign, _ zoom: BookZoom) {
         aim(zoom)
         if let moving, let goal = moving.goal { design.move(moving.ids, before: goal.index) }
+        if let moving, let onto = moving.onto { design.exchange(moving.ids[0], onto) }
         cancel()
     }
     func cancel() { stop(); if moving != nil { moving = nil } }
     /// Sucht die Stelle unter dem Zeiger. Neben dem Buch losgelassen ändert sich nichts.
     private func aim(_ zoom: BookZoom) {
         guard let now = moving else { return }
+        if now.swaps {
+            moving?.onto = zoom.visible.contains(now.point) ? zoom.pages.first { $0.key != BookCover.id && $0.key != now.ids[0] && $0.value.contains(now.point) }?.key : nil
+            return
+        }
         moving?.goal = zoom.visible.contains(now.point) ? BookMove.goal(zoom.inside(now.point), from: now.from, double: now.ids.count == 2, count: zoom.ids().count, grid: zoom.grid) : nil
     }
     private func roll(_ pace: Double, _ zoom: BookZoom) {

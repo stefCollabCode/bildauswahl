@@ -104,8 +104,8 @@ struct BookMapView: View {
                     .contentShape(Rectangle()).onHover { inside in (inside ? NSCursor.openHand : NSCursor.arrow).set() }
                     .onTapGesture { pick() }
                     .highPriorityGesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("book")).onChanged { v in
-                        pick(); drag = map.clamped(CGPoint(x: home.x + v.translation.width/scale, y: home.y + v.translation.height/scale))
-                    }.onEnded { _ in if let drag { design.moveInfo(sheet.id, drag) }; drag = nil })
+                        design.infoMoves = true; pick(); drag = map.clamped(CGPoint(x: home.x + v.translation.width/scale, y: home.y + v.translation.height/scale))
+                    }.onEnded { _ in if let drag { design.moveInfo(sheet.id, drag) }; drag = nil; DispatchQueue.main.async { design.infoMoves = false } })
                     .offset(x: (at.x - edge)*scale, y: (at.y - edge)*scale)
                     .help("Mit der Maus verschieben")
                     .accessibilityElement().accessibilityLabel("Infofeld, " + map.stage.menuTitle) }
@@ -142,6 +142,7 @@ struct MapPanel: View {
             }
             Divider()
             PanelHead("Karte")
+            PanelNote("Zieh die Karte mit der Maus auf eine andere Seite, dann tauschen beide Seiten den Platz.")
             if map.stage.whole == nil { StageScale(stage: map.stage, common: tours.scale(design.book, design.format) ?? map.scale, format: design.format) { s in tours.change(stage: map.stage.id) { $0.scale = s } } }
             PanelRow("Stil") { PanelMenu(options: MapStyle.allCases.map { ($0, $0.title) }, chosen: tour.style ?? .terrain, name: "Stil") { s in tours.change(tour.id) { $0.style = s } } }.help(StylePicker.hint)
             Text(map.stage.whole != nil ? "Die Übersichtskarte hat einen eigenen Maßstab, damit alle Etappen darauf passen. Der Stil gilt für alle Karten der Tour." : "Der Maßstab gilt nur für diese Etappe, der Stil für alle Karten der Tour.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

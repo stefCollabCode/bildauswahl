@@ -53,7 +53,7 @@ extension BookLayout {
     /// Beginnt eine Etappe mitten auf einer Seite, steht die Karte dort, wo der größere Teil der Fotos zu ihr passt.
     /// Neue Karten verschieben alles Folgende um ganze Doppelseiten, damit jede Seite links oder rechts bleibt, wo sie war.
     /// nil, wenn sich die Karten den Fotos nicht zuordnen lassen.
-    /// `fronts` nennt zu einer ersten Etappe die Übersichtskarte ihrer Tour. Sie kommt auf die rechte Seite davor, dann muss keine leer bleiben.
+    /// `fronts` nennt zu einer ersten Etappe die Übersichtskarte ihrer Tour. Sie kommt auf die rechte Seite davor, aber nie auf Seite 1.
     /// `fresh` nennt neu eingefügte Karten. Die übrigen bleiben dann an ihrer Stelle zwischen den Fotos; nil ordnet alle nach Datum ein.
     static func arrange(_ pages: [BookSheet], _ legs: [Leg], dates: [String: Date], fronts: [UUID: UUID] = [:], fresh: Set<UUID>? = nil) -> [BookSheet]? {
         var maps = [UUID: BookSheet](), rest = [BookSheet]()
@@ -106,8 +106,15 @@ extension BookLayout {
             let mend = odd && behind.filter { $0 % 2 == 0 }.count*2 > behind.count
             func pair() { if !all, (grown % 2 != 0) != mend { result.append(.blank()) }; if mend { odd = false } }
             if let front = fronts[leg.id].flatMap({ maps[$0] }) {
-                let own = with[front.map!.stage] ?? [], here = all || fresh!.contains(front.map!.stage)
+                var own = with[front.map!.stage] ?? []; let here = all || fresh!.contains(front.map!.stage)
                 if here, (result.count + own.count) % 2 == 1 { even() }
+                if here, i == 0, result.isEmpty {
+                    // Seite 1 gehört einem Foto, nie der Karte. Davor rücken die ersten Seiten der Etappe, die Fotos bleiben in ihrer Reihenfolge.
+                    own.removeAll(where: \.isBlank)
+                    let need = own.count % 2 == 1 ? 1 : 2, take = min(need, max(0, parts[1].count - 1))
+                    result = Array(parts[1].prefix(take)); parts[1].removeFirst(take)
+                    while result.count < need { result.append(.blank()); grown += 1 }
+                }
                 result.append(front); start = result.count; if here { grown += 1 }
                 if !new[i] { pair(); grown = 0 }
                 result += own
@@ -141,10 +148,15 @@ extension BookLayout {
         for page in old { if let stage = page.map?.stage { if ids.contains(stage) || fronts.values.contains(stage), maps[stage] == nil { maps[stage] = page } else { others.append(page) } } }
         let legs = legs.filter { maps[$0.id] != nil }, front = legs.map { leg in fronts[leg.id].flatMap { id in maps[id].map { [$0] + (beside[id] ?? []) } } ?? [] }, cards = legs.count + others.count + solos.count + front.reduce(0) { $0 + $1.count }
         guard let cuts = cuts(files.map { dates[$0.0] }, legs) else { return nil }
-        let edges = [0] + cuts + [files.count], parts = (0...legs.count).map { Array(files[edges[$0]..<edges[$0 + 1]]) }
+        let edges = [0] + cuts + [files.count], own = (0...legs.count).map { i in solos.filter { s in (s.leg.flatMap { l in legs.firstIndex { $0.id == l } } ?? -1) + 1 == i } }
+        var parts = (0...legs.count).map { Array(files[edges[$0]..<edges[$0 + 1]]) }
+        // Gibt es keine Fotos von vorher, kommen die ersten der Etappe vor ihre Karte. So beginnt das Buch mit einem Foto und nicht mit einer Karte.
+        if !legs.isEmpty, parts[0].isEmpty, !own[0].contains(where: \.first) {
+            let need = (own[0].count + front[0].count) % 2 == 0 ? 1 : 2
+            if let k = parts.indices.first(where: { !parts[$0].isEmpty }), parts[k].count > need { parts[0] = Array(parts[k].prefix(need)); parts[k].removeFirst(need) }
+        }
         let room = (count ?? format.allowed(suggest(files, format: format).count + cards)) - cards
         // Mit einer ungeraden Zahl von Fotoseiten je Abschnitt liegt die nächste Karte wieder links.
-        let own = parts.indices.map { i in solos.filter { s in (s.leg.flatMap { l in legs.firstIndex { $0.id == l } } ?? -1) + 1 == i } }
         var sizes = parts.indices.map { (own[$0].count + ($0 < front.count ? front[$0].count : 0)) % 2 == 0 ? 1 : parts[$0].isEmpty ? 0 : 2 }
         if (room - sizes.reduce(0, +)) % 2 != 0 { let n = sizes.count - 1; sizes[n] = parts[n].isEmpty ? 1 - sizes[n] : 3 - sizes[n] }
         guard room >= sizes.reduce(0, +) else { return nil }
