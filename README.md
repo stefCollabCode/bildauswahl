@@ -45,6 +45,7 @@ Beim ersten Fotobuch zeigt eine kurze Übersicht die wichtigsten Handgriffe. Du 
 | ⌥⌘A | Vorherige Auswahl wiederherstellen, auch nach einem Neustart |
 | Eingabetaste | Foto bearbeiten |
 | ⇧⌘C, ⇧⌘V | Änderungen kopieren, in ein anderes Foto einsetzen |
+| ⌥⌘V, ⌘Z | Änderungen in alle ausgewählten Fotos einsetzen, das Einsetzen rückgängig machen |
 | H, Z | Foto aussortieren, zurückholen |
 | ⌥←, ⌥→ | Foto in der Auswahl nach vorn oder hinten schieben |
 | O | Orte auf den Fotos ein- oder ausblenden |
@@ -142,6 +143,8 @@ Die Kartendaten stammen von [OpenStreetMap](https://www.openstreetmap.org/copyri
 ## Fotos bearbeiten
 
 Die Bearbeitung ist aufgebaut wie in Apples Fotos-App: oben „Anpassen“, „Filter“ und „Zuschneiden“, rechts die Regler. „Fertig“ oder die Eingabetaste sichert, Esc bricht ab, M zeigt das Original, solange du die Taste hältst, A, F und C wechseln den Bereich. Der Zauberstab stellt die Regler automatisch ein, noch ein Klick stellt sie zurück.
+
+Licht, Farben und Filter überträgst du auf viele Fotos auf einmal: Klicke ein bearbeitetes Foto mit der rechten Maustaste an und wähle „Änderungen kopieren“. Mit einem Rechtsklick auf irgendein Foto oder im Menü „Foto“ setzt du sie danach in alle ausgewählten Fotos ein. Vorher fragt die App nach und sagt, wie viele Fotos du schon selbst angepasst hast. Ausschnitt und Drehung bleiben bei jedem Foto. Mit ⌘Z nimmst du alles auf einmal zurück, solange die App offen ist. Was du danach einzeln geändert hast, bleibt dabei.
 
 Die Originaldateien bleiben unverändert. Auch der Ausschnitt lässt sich jederzeit ändern: Beim Zuschneiden, Begradigen und Kippen siehst du das ganze Foto und ziehst den Rahmen darauf, wohin du willst. Die App speichert nur die Einstellungen (unter `~/Library/Application Support`) und rechnet sie beim Exportieren in die Kopien ein. Bearbeitete JPEG-, HEIC-, PNG- und TIFF-Fotos behalten ihr Format, andere Formate wie RAW werden zu JPEG. Bewertungen mit KI beziehen sich auf das Original.
 

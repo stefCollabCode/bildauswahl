@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum SheetCommand:String, CaseIterable, Identifiable {
-    case preview="space", edit="↩", copyEdits="⇧⌘C", pasteEdits="⇧⌘V", pick="x", pickNext="p", best="b", discard="h", restore="z", compare="v"
+    case preview="space", edit="↩", copyEdits="⇧⌘C", pasteEdits="⇧⌘V", pasteAll="⌥⌘V", pasteUndo="⌘Z", pick="x", pickNext="p", best="b", discard="h", restore="z", compare="v"
     case pickAll="⌘A", pickNone="⇧⌘A", pickUndo="⌥⌘A", pickDates="t", dateOrder="a", series="w"
     case left="←", right="→", up="↑", down="↓"
     case rotate="r", invert="u", diagonal="d", golden="g", places="o", enlarge="+", reduce="-"
@@ -17,6 +17,8 @@ enum SheetCommand:String, CaseIterable, Identifiable {
         case .edit: return "Foto bearbeiten"
         case .copyEdits: return "Änderungen kopieren"
         case .pasteEdits: return "Änderungen einsetzen"
+        case .pasteAll: return "Änderungen in alle ausgewählten Fotos einsetzen …"
+        case .pasteUndo: return "Einsetzen der Änderungen rückgängig machen"
         case .pick: return "Foto auswählen / entfernen"
         case .pickNext: return "Auswählen und zum nächsten Foto"
         case .pickAll: return "Alle Fotos auswählen"

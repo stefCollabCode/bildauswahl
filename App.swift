@@ -138,7 +138,7 @@ struct Workspace: View {
     @State private var requested = [URL]()
     private var confirming: Bool { sheetOpen || editor.active || design.active || tour != nil || wall }
     /// Ein Fenster liegt gerade über der Ansicht.
-    var sheetOpen: Bool { digital != nil || pending != nil || newBook != nil || sourcePanel || renaming != nil || cleanup != nil || deleting != nil || variantPanel || photosPanel || datePanel || seriesPanel || newTour || komoot != nil || newProject || sortingProjects || bookTips || finished != nil || noting != nil || help }
+    var sheetOpen: Bool { pasting != nil || digital != nil || pending != nil || newBook != nil || sourcePanel || renaming != nil || cleanup != nil || deleting != nil || variantPanel || photosPanel || datePanel || seriesPanel || newTour || komoot != nil || newProject || sortingProjects || bookTips || finished != nil || noting != nil || help }
     @State private var variants=[URL]()
     @State private var variantPanel=false
     @State private var photosPanel=false
@@ -176,6 +176,8 @@ struct Workspace: View {
     @State private var asksExport = false
     @State private var checksBook = false
     @State private var notice: String?
+    /// Alle ausgewählten Fotos, in die gleich eingesetzt wird. Davor kommt eine Nachfrage.
+    @State private var pasting: PasteRequest?
     @State private var sourcePanel = false
     /// Nächster Schritt nach „Neue Fotos“, sobald das Fenster zu ist.
     @State private var photoSource: NewPhotosPanel.Source?
@@ -438,6 +440,8 @@ struct Workspace: View {
         case .pick,.pickNext,.best,.discard,.protect,.edit: return editable
         case .copyEdits: return target.map(edits.isEdited) ?? false
         case .pasteEdits: return editable && edits.clipboard != nil
+        case .pasteAll: return edits.clipboard != nil && library.picks.count > 1
+        case .pasteUndo: return edits.lastPaste(library.folder) != nil
         case .preview,.rotate,.left,.right,.up,.down: return target != nil
         case .pickAll: return section != .rejected && search.filter(ordered).contains { library.pickPositions[$0] == nil }
         case .pickNone: return !library.picks.isEmpty
@@ -494,8 +498,10 @@ struct Workspace: View {
         case .protect: if let u { toggleProtection(u) }
         case .best: if let u { library.bestShot(u) }
         case .edit: if let u { startEditing(u) }
-        case .copyEdits: if let u { edits.clipboard=edits[u] }
+        case .copyEdits: if let u { copyEdits(u) }
         case .pasteEdits: if let u { pasteEdits([u]) }
+        case .pasteAll: askPaste()
+        case .pasteUndo: undoPaste()
         case .pickAll: pickAll()
         case .pickDates: dates.load(library.files); datePanel=true
         case .series: seriesPanel=true
@@ -537,6 +543,9 @@ struct Workspace: View {
         }
         if key.modifiers.intersection([.command,.control,.option,.shift]) == .command, key.characters.lowercased()=="a", !confirming, !help {
             later { run(.pickAll) };return .handled
+        }
+        if key.modifiers.intersection([.command,.control,.option,.shift]) == .command, key.characters.lowercased()=="z", !confirming, !help, enabled(.pasteUndo) {
+            later { run(.pasteUndo) };return .handled
         }
         guard key.modifiers.intersection([.command,.control,.option]).isEmpty, !confirming, !help else { return .ignored }
         let cmd:SheetCommand?
@@ -933,9 +942,31 @@ struct Workspace: View {
         editor.close(); refocus()
     }
     func leaveEditor() { if editor.changed { editor.asking=true } else { editor.close(); refocus() } }
+    func copyEdits(_ u:URL) {
+        edits.clipboard=edits[u]
+        let n=library.picks.count
+        notice="Änderungen kopiert. Mit einem Rechtsklick setzt du sie in ein Foto ein"+(n > 1 ? " oder in alle \(n) ausgewählten." : ".")
+    }
     func pasteEdits(_ photos:[URL]) {
-        guard let copied=edits.clipboard else { return }
-        store(Dictionary(uniqueKeysWithValues:Set(photos).map { ($0,edits[$0].pasting(copied)) }))
+        guard let folder=library.folder else { return }
+        do {
+            let n=try edits.paste(into:photos,folder:folder)
+            notice=n == 0 ? "Diese Änderungen sind dort schon drin." : "Änderungen in \(n == 1 ? "1 Foto" : "\(n) Fotos") eingesetzt. Zurück geht es mit ⌘Z oder im Menü „Foto“."
+        } catch { library.error="Die Bearbeitung konnte nicht gespeichert werden.\n\n"+error.localizedDescription }
+        refocus()
+    }
+    /// Fragt nach, bevor sich viele Fotos auf einmal ändern.
+    func askPaste() {
+        let photos=library.picks, changes=edits.pasting(photos)
+        guard !changes.isEmpty else { notice="Diese Änderungen sind dort schon drin."; return }
+        pasting=PasteRequest(photos:photos,changed:changes.count,replaced:edits.replaced(changes))
+    }
+    func undoPaste() {
+        guard let folder=library.folder else { return }
+        do {
+            let n=try edits.undoPaste(folder)
+            notice=n == 0 ? "Diese Fotos hast du seitdem einzeln geändert. Sie bleiben, wie sie sind." : n == 1 ? "1 Foto sieht wieder aus wie vorher" : "\(n) Fotos sehen wieder aus wie vorher"
+        } catch { library.error="Die Bearbeitung konnte nicht gespeichert werden.\n\n"+error.localizedDescription }
         refocus()
     }
     /// Tasten kommen an, während die Oberfläche noch zeichnet. Änderungen folgen deshalb direkt danach, sonst können sie verloren gehen.
@@ -1376,9 +1407,10 @@ struct Workspace: View {
             Button("Ansicht drehen") { rotate(u) }
             Divider()
             Button("Bearbeiten") { startEditing(u) }
-            Button("Änderungen kopieren") { edits.clipboard=edits[u] }.disabled(!edits.isEdited(u))
-            Button("Änderungen einsetzen") { pasteEdits([u]) }.disabled(edits.clipboard==nil)
-            if selection { Button("Änderungen in die ganze Auswahl einsetzen") { pasteEdits(library.picks) }.disabled(edits.clipboard==nil) }
+            Button("Änderungen kopieren") { copyEdits(u) }.disabled(!edits.isEdited(u))
+            Button("Änderungen in dieses Foto einsetzen") { pasteEdits([u]) }.disabled(edits.clipboard==nil)
+            if library.picks.count > 1 { Button(AppMenus.pasteAll(library.picks.count)) { run(.pasteAll) }.disabled(!enabled(.pasteAll)) }
+            if let last=edits.lastPaste(library.folder) { Button(AppMenus.pasteUndo(last.photos.count)) { run(.pasteUndo) } }
             Button("Zurück zum Original") { store([u:PhotoEdit()]) }.disabled(!edits.isEdited(u))
             Divider()
             Button("Ort und Datum festlegen …") { noting=PhotoNoteRequest(u,in:sectionItems) }
@@ -1657,6 +1689,7 @@ struct Workspace: View {
         .onChange(of:focused) { _,now in if !now { editor.showOriginal=false } }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didResignActiveNotification)) { _ in editor.showOriginal=false }
         .onCommand(#selector(NSResponder.selectAll(_:))) { if !confirming, !help { run(.pickAll) } }
+        .modifier(PasteAll(request:$pasting,undo:!confirming && !help && enabled(.pasteUndo) ? { run(.pasteUndo) } : nil,paste:pasteEdits,leave:refocus))
         .navigationTitle(design.active ? design.book.name : tour != nil ? tours[tour!]?.name ?? "Karten" : wall ? "Alle Fotobücher" : library.folder == nil ? "Fotobuch" : detail?.deletingPathExtension().lastPathComponent ?? section.title)
         .navigationSubtitle(design.active ? bookCount : tour != nil ? "Karten" : wall ? (shelf.books.count == 1 ? "1 Fotobuch" : "\(shelf.books.count) Fotobücher") : library.folder.map { sources.name($0.standardizedFileURL.path)+" · "+(items.count==1 ? "1 Foto" : "\(items.count) Fotos") } ?? "")
         .toolbar { toolbarItems }
@@ -1669,7 +1702,7 @@ struct Workspace: View {
         let t=target
         let available=wall && !sheetOpen ? [.folder,.photosApp,.book] : confirming || help ? [] : Set(SheetCommand.allCases.filter { enabled($0,t) })
         return NavigationSplitView(columnVisibility:$sidebarShown) { sidebar.disabled(editor.active) } detail:{ content }
-        .focusedSceneValue(\.windowActions,WindowActions(enabled:available,run:{ run($0) },search:openCommands,find:find,tips:{ if !sheetOpen, !editor.active { bookTips=true } }))
+        .focusedSceneValue(\.windowActions,WindowActions(enabled:available,picks:library.picks.count,pasted:edits.lastPaste(library.folder)?.photos.count ?? 0,run:{ run($0) },search:openCommands,find:find,tips:{ if !sheetOpen, !editor.active { bookTips=true } }))
         .onChange(of:placeNames.names) { _,names in search.see(names) }
         .onChange(of:library.files) { _,files in search.use(files); sense.use(files,locked:library.protectedNames); if search.active { sense.start() }; if order == .date { dates.load(files) }; if online { reviews.load(library.allowed(files)) }; sortFiles() }
         .onChange(of:library.scores) { _,_ in sortFiles() }
@@ -1842,6 +1875,28 @@ struct Workspace: View {
     }
 }
 /// Kleine Glasfläche am unteren Rand der Fotos.
+/// Kopierte Änderungen, die gleich in alle ausgewählten Fotos kommen.
+struct PasteRequest {
+    let photos:[URL], changed:Int, replaced:Int
+    var text:String {
+        var s="Licht, Farben und Filter ändern sich in "+(changed == 1 ? "1 Foto." : "\(changed) Fotos.")
+        if replaced == 1 { s+=" 1 Foto davon hast du schon selbst angepasst, das wird ersetzt." }
+        if replaced > 1 { s+=" \(replaced) davon hast du schon selbst angepasst, das wird ersetzt." }
+        return s+" Ausschnitt und Drehung bleiben bei jedem Foto. Mit ⌘Z nimmst du alles auf einmal zurück, solange die App offen ist."
+    }
+}
+/// Nachfrage vor dem Einsetzen in alle ausgewählten Fotos und ⌘Z danach.
+struct PasteAll: ViewModifier {
+    @Binding var request: PasteRequest?
+    let undo: (()->Void)?, paste: ([URL])->Void, leave: ()->Void
+    func body(content: Content) -> some View {
+        content.onCommand(Selector(("undo:")),perform:undo)
+            .confirmationDialog("Änderungen in alle \(request?.photos.count ?? 0) ausgewählten Fotos einsetzen?",isPresented:Binding(get:{ request != nil },set:{ if !$0 { request=nil } }),presenting:request) { r in
+                Button("Einsetzen") { request=nil; paste(r.photos) }
+                Button("Abbrechen",role:.cancel) { request=nil; leave() }
+            } message:{ Text($0.text) }
+    }
+}
 struct StatusPill: ViewModifier {
     func body(content: Content) -> some View { content.padding(.horizontal,14).frame(minHeight:30).onGlass(Capsule()) }
 }

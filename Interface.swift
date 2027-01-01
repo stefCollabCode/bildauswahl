@@ -104,13 +104,15 @@ struct PhotoFactsView: View {
 /// Verbindet die Menüleiste mit dem Fenster. Verglichen wird nur, was die Menüs anzeigen.
 struct WindowActions: Equatable {
     let enabled: Set<SheetCommand>
+    /// Anzahl der ausgewählten Fotos und der Fotos, die „Rückgängig“ zurücksetzt, für die Titel im Menü.
+    var picks = 0, pasted = 0
     let run: (SheetCommand) -> Void
     let search: () -> Void
     /// Cursor in das Suchfeld für Fotos setzen.
     let find: () -> Void
     /// Kurze Anleitung zum Fotobuch.
     var tips: () -> Void = {}
-    static func == (a: Self, b: Self) -> Bool { a.enabled == b.enabled }
+    static func == (a: Self, b: Self) -> Bool { a.enabled == b.enabled && a.picks == b.picks && a.pasted == b.pasted }
 }
 private struct WindowActionsKey: FocusedValueKey { typealias Value = WindowActions }
 extension FocusedValues {
@@ -122,6 +124,8 @@ extension FocusedValues {
 
 struct AppMenus: Commands {
     @FocusedValue(\.windowActions) private var actions
+    static func pasteAll(_ n: Int) -> String { n > 1 ? "Änderungen in alle \(n) ausgewählten Fotos einsetzen …" : SheetCommand.pasteAll.title }
+    static func pasteUndo(_ n: Int) -> String { n > 0 ? "Einsetzen in \(n == 1 ? "1 Foto" : "\(n) Fotos") rückgängig machen  (⌘Z)" : SheetCommand.pasteUndo.title }
 
     /// Einzelne Buchstaben stehen nur im Titel. Als echte Menükürzel würden sie das Tippen in Textfeldern stören.
     private func item(_ cmd: SheetCommand, plain: Bool = false) -> some View {
@@ -165,6 +169,9 @@ struct AppMenus: Commands {
             item(.edit)
             item(.copyEdits, plain: true).keyboardShortcut("c", modifiers: [.command, .shift])
             item(.pasteEdits, plain: true).keyboardShortcut("v", modifiers: [.command, .shift])
+            Button(Self.pasteAll(actions?.picks ?? 0)) { actions?.run(.pasteAll) }.keyboardShortcut("v", modifiers: [.command, .option]).disabled(actions?.enabled.contains(.pasteAll) != true)
+            // ⌘Z selbst gehört dem Menü „Bearbeiten“ und kommt als Taste in der Fotoansicht an.
+            Button(Self.pasteUndo(actions?.pasted ?? 0)) { actions?.run(.pasteUndo) }.disabled(actions?.enabled.contains(.pasteUndo) != true)
             Divider()
             item(.rotate); item(.compare); item(.protect)
         }

@@ -439,6 +439,9 @@ func writeEdited(_ url: URL, _ edit: PhotoEdit, label: String? = nil, to target:
     @Published private var folders = [String: [String: PhotoEdit]]()
     /// Zuletzt kopierte Änderungen, zum Einsetzen in andere Bilder.
     @Published var clipboard: PhotoEdit?
+    /// Was das Einsetzen ersetzt hat, je Schritt. Gilt bis zum Beenden der App.
+    @Published private(set) var pastes = [Paste]()
+    struct Paste { let folder: String, photos: [URL: (before: PhotoEdit, after: PhotoEdit)] }
     private let root: URL
 
     init(root: URL? = nil) {
@@ -466,6 +469,32 @@ func writeEdited(_ url: URL, _ edit: PhotoEdit, label: String? = nil, to target:
     func prepare(_ folder: URL) throws { if folders[folder.standardizedFileURL.path] == nil { try load(folder) } }
     subscript(_ url: URL) -> PhotoEdit { folders[url.deletingLastPathComponent().standardizedFileURL.path]?[url.lastPathComponent] ?? PhotoEdit() }
     func isEdited(_ url: URL) -> Bool { !self[url].isNeutral }
+
+    /// Was das Einsetzen der kopierten Änderungen an diesen Fotos ändern würde.
+    func pasting(_ photos: [URL]) -> [URL: PhotoEdit] {
+        guard let clipboard else { return [:] }
+        return Dictionary(uniqueKeysWithValues: Set(photos).map { ($0, self[$0].pasting(clipboard)) }).filter { self[$0.key] != $0.value }
+    }
+    /// Wie viele davon schon eigenes Licht oder eigene Farben haben, die dabei verloren gingen.
+    func replaced(_ changes: [URL: PhotoEdit]) -> Int { changes.keys.filter { self[$0].pasting(PhotoEdit()) != self[$0] }.count }
+    /// Setzt ein und merkt sich den alten Stand aller Fotos als einen Schritt. Liefert, wie viele Fotos sich geändert haben.
+    @discardableResult func paste(into photos: [URL], folder: URL) throws -> Int {
+        let changes = pasting(photos)
+        guard !changes.isEmpty else { return 0 }
+        let step = Paste(folder: folder.standardizedFileURL.path, photos: Dictionary(uniqueKeysWithValues: changes.map { ($0.key, (self[$0.key], $0.value)) }))
+        try set(changes)
+        pastes.append(step); if pastes.count > 20 { pastes.removeFirst() }
+        return changes.count
+    }
+    /// Der letzte Schritt in diesem Ordner.
+    func lastPaste(_ folder: URL?) -> Paste? { folder.flatMap { f in pastes.last { $0.folder == f.standardizedFileURL.path } } }
+    /// Nimmt den letzten Schritt zurück. Was seitdem einzeln geändert wurde, bleibt.
+    @discardableResult func undoPaste(_ folder: URL) throws -> Int {
+        guard let i = pastes.lastIndex(where: { $0.folder == folder.standardizedFileURL.path }) else { return 0 }
+        let back = pastes[i].photos.filter { self[$0.key] == $0.value.after }.mapValues(\.before)
+        try set(back); pastes.remove(at: i)
+        return back.count
+    }
 
     func set(_ changes: [URL: PhotoEdit]) throws {
         for (folder, group) in Dictionary(grouping: changes, by: { $0.key.deletingLastPathComponent() }) {
