@@ -136,6 +136,11 @@ import SwiftUI
         if n > format.pages.upperBound { return "Das Format hat höchstens \(format.pages.upperBound) Seiten." }
         return n % format.step == 0 ? nil : "Das Format braucht eine gerade Seitenzahl."
     }
+    /// Dasselbe in Kurzform für die Leiste unter dem Buch.
+    var pageLimit: String? {
+        let n = book.pages.count
+        return n < format.pages.lowerBound ? "Mindestens \(format.pages.lowerBound) nötig" : n > format.pages.upperBound ? "Höchstens \(format.pages.upperBound) möglich" : n % format.step == 0 ? nil : "Gerade Zahl nötig"
+    }
     /// Seite 1 liegt im Buch rechts, danach liegen immer zwei nebeneinander.
     var spreads: [[BookSheet?]] {
         guard let first = book.pages.first else { return [] }
@@ -392,8 +397,10 @@ import SwiftUI
         }
         // Was auf dem Cover steht, kommt innen nur vor, wenn es dort schon war.
         let front = book.front.subtracting(book.used), files = readable(picks.filter { !front.contains($0) })
+        // Auch von selbst werden es nie mehr Seiten, als sich drucken lassen. Dann kommen mehr Fotos auf eine Seite.
+        let top = format.pages.upperBound, full = count ?? (BookLayout.suggest(files, format: format).count + book.kept > top ? top : nil)
         let pages = BookLayout.chapters(files, old: book.pages, legs, dates: taken, format: format, count: count, fronts: fronts)
-            ?? BookLayout.keepMaps(book.pages, in: BookLayout.suggest(files, format: format, count: count.map { max(1, $0 - book.kept) }))
+            ?? BookLayout.keepMaps(book.pages, in: BookLayout.suggest(files, format: format, count: full.map { max(1, $0 - book.kept) }))
         change(step) { $0.pages = BookLayout.keepTexts($0.pages, in: pages); $0.wanted = count }
         page = book.pages.first?.id; slot = nil
     }
@@ -1207,7 +1214,12 @@ struct BookPlaceButton: View {
     var body: some View {
         let hint = design.book.pages.isEmpty ? nil : design.pageHint
         Button { asks = true } label: {
-            Label { Text(place.title(design)).monospacedDigit() } icon: {
+            Label {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(place.title(design)).monospacedDigit()
+                    if hint != nil, let limit = design.pageLimit { Text(limit).font(.caption).foregroundStyle(.secondary) }
+                }
+            } icon: {
                 if hint == nil { Image(systemName: "book.pages") } else { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             }.font(.body.weight(.medium))
         }
@@ -1426,6 +1438,7 @@ struct PageCountPanel: View {
         let now = design.book.pages.count, next = design.format.allowed(count), cards = design.book.kept
         VStack(alignment: .leading, spacing: 12) {
             HStack { Text("Anzahl der Seiten").font(.headline); Spacer(); PageCountField(count: $count, format: design.format) }
+            if now > design.format.pages.upperBound { Label("Dein Buch hat \(now) Seiten. So lässt es sich nicht drucken, möglich sind höchstens \(design.format.pages.upperBound).", systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             Text("Möglich sind \(design.format.pages.lowerBound) bis \(design.format.pages.upperBound) Seiten. " + (cards == 0 ? "" : "Davon \(cards == 1 ? "ist 1 eine Karte oder Textseite" : "sind \(cards) Karten oder Textseiten"). ") + (next > cards ? PageCountField.hint(design.picks.count, next - cards) : "Für Fotos bleibt so keine Seite.")).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             if design.picks.isEmpty && design.book.bare {

@@ -169,6 +169,14 @@ struct NewBookPanel: View {
         guard !fixed, fill, n > 0, BookLayout.suggest(Array(repeating: ("", 1.5), count: min(n, 500)), format: chosen).count < chosen.pages.lowerBound else { return nil }
         return "Drucken lässt sich das Buch ab \(chosen.pages.lowerBound) Seiten. Was fehlt, füllst du später mit weiteren Fotos, Texten oder Karten, oder du wählst oben „Feste Anzahl“."
     }
+    /// Sagt vorher, wenn es für das Format zu viele Fotos sind.
+    private var long: String? {
+        let n = request.photos.count, top = chosen.pages.upperBound, room = top*BookLayout.most
+        guard !fixed, fill else { return nil }
+        if n > room { return "In dieses Buch passen höchstens \(room) Fotos, das sind \(n). Wähle am besten vorher weniger aus. Sonst \(n - room == 1 ? "bleibt 1 Foto" : "bleiben \(n - room) Fotos") übrig und \(n - room == 1 ? "steht" : "stehen") rechts unter „Fotos“." }
+        guard BookLayout.suggest(Array(repeating: ("", 1.5), count: n), format: chosen).count > top else { return nil }
+        return "Das Format hat höchstens \(top) Seiten. Die App legt deshalb mehr Fotos auf eine Seite."
+    }
     private var chosen: BookFormat { BookFormat.find(format) ?? BookFormat.all[0] }
     private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
@@ -186,11 +194,12 @@ struct NewBookPanel: View {
             }
             if fixed { Text(PageCountField.hint(fill ? request.photos.count : 0, chosen.allowed(count))).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             if let short { Text(short).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if let long { Label(long, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
             if request.photos.isEmpty {
                 Text("Das Buch ist zuerst leer. Sobald du Fotos geöffnet hast, fügst du sie mit einem Klick ein.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Toggle(source, isOn: $fill)
-                if request.all { Text("Möchtest du nur bestimmte Fotos? Brich ab und klicke zuerst bei deinen Lieblingen auf den Kreis.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                if request.all { Text("Möchtest du nur bestimmte Fotos? Brich ab und wähle zuerst deine Lieblinge aus.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }
             HStack {
                 Spacer()

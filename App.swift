@@ -1461,7 +1461,7 @@ struct Workspace: View {
         case .picks:
             ContentUnavailableView {
                 Label("Noch nichts ausgewählt",systemImage:"checkmark.circle")
-            } description:{ Text("Klicke unter „Alle Fotos“ bei deinen Lieblingen auf den Kreis, oder drücke P. Hier bringst du sie dann in deine Reihenfolge.") } actions:{
+            } description:{ Text("Wähle unter „Alle Fotos“ deine Lieblinge aus. Hier bringst du sie dann in deine Reihenfolge.") } actions:{
                 if let old=library.earlierPicks.first {
                     Button("Vorherige Auswahl wiederherstellen (\(old.names.count == 1 ? "1 Foto" : "\(old.names.count) Fotos"))") { run(.pickUndo) }.buttonStyle(.borderedProminent)
                 }
@@ -1555,26 +1555,51 @@ struct Workspace: View {
         guard section == .all, !library.busy, !library.files.isEmpty else { return "" }
         return steps.hint
     }
-    var progress: some View {
+    /// Die Bewertung läuft und gehört zu dem, was gerade zu sehen ist.
+    private var showsRating: Bool { (reviews.running || (library.busy && library.useVision && library.visionTotal > 0)) && hasStatus }
+    private var hasStatus: Bool { library.folder != nil && !editor.active && !design.active && tour == nil && !wall }
+    /// Karte unten in der Mitte, genau wie beim Export.
+    var ratingCard: some View {
         let batch=reviews.running
         let done=batch ? reviews.processed : library.visionProcessed
         let total=batch ? reviews.total : library.visionTotal
-        return HStack(spacing:10) {
-            Text((batch ? provider.rawValue : "Apple Vision")+" bewertet …")
-            ProgressView(value:Double(min(done,total)),total:Double(max(total,1))).frame(maxWidth:220)
+        return VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Text((batch ? provider.rawValue : "Apple Vision")+" bewertet …").font(.headline)
+                Spacer()
+                Text("\(min(done,total)) von \(total)").monospacedDigit().foregroundStyle(.secondary)
+            }
+            ProgressView(value:Double(min(done,total)),total:Double(max(total,1))).progressViewStyle(.linear)
                 .accessibilityLabel("KI-Fortschritt").accessibilityValue("\(done) von \(total)")
-            Text("\(done) von \(total)").monospacedDigit().foregroundStyle(.secondary)
-            if batch { Button("Stopp") { reviews.stop() } }
-        }
+            HStack {
+                Text("Danach stehen die besten Fotos vorn.").font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                if batch { Button("Stopp") { reviews.stop() } }
+            }
+        }.padding(16).frame(width:340).glassPanel()
     }
-    /// Links ein Hinweis oder der Fortschritt, rechts die Größe der Fotos. Beides schwebt über den Fotos.
+    /// In der Mitte ein Hinweis, rechts die Größe der Fotos. Beides schwebt über den Fotos. Im schmalen Fenster steht der Hinweis darüber.
     var statusBar: some View {
-        GlassGroup { HStack(spacing:12) {
-            if reviews.running || (library.busy && library.useVision) { progress.modifier(StatusPill()) }
-            else if !statusText.isEmpty { Text(statusText).lineLimit(1).modifier(StatusPill()) }
-            Spacer(minLength:0)
-            statusTools.modifier(StatusPill()).layoutPriority(1)
-        } }.font(.callout).controlSize(.small).padding(.horizontal,12).padding(.top,6).padding(.bottom,10)
+        let text=showsRating ? "" : statusText
+        return GlassGroup {
+            if text.isEmpty { HStack { Spacer(minLength:0); statusTools.modifier(StatusPill()) } }
+            else {
+                ViewThatFits(in:.horizontal) {
+                    HStack(spacing:12) {
+                        Color.clear.frame(height:1).frame(maxWidth:.infinity)
+                        hintPill(text).fixedSize()
+                        statusTools.modifier(StatusPill()).fixedSize().frame(maxWidth:.infinity,alignment:.trailing)
+                    }
+                    VStack(spacing:8) {
+                        hintPill(text)
+                        HStack { Spacer(minLength:0); statusTools.modifier(StatusPill()) }
+                    }
+                }
+            }
+        }.controlSize(.small).padding(.horizontal,12).padding(.top,6).padding(.bottom,10)
+    }
+    private func hintPill(_ text:String) -> some View {
+        Text(text).font(.body.weight(.medium)).multilineTextAlignment(.center).padding(.vertical,8).modifier(StatusPill())
     }
     private var statusTools: some View {
         HStack(spacing:12) {
@@ -1610,12 +1635,15 @@ struct Workspace: View {
                     TourView(shelf:tours,id:tour,books:nearBooks,insert:addMaps,komoot:{ komoot=KomootRun(into:tour) }).id(tour).background(Color(nsColor:.windowBackgroundColor))
                 }
             }.overlay(alignment:.bottom) {
+                VStack(spacing:0) {
                 if exporter.running { ExportCard(job:exporter).padding(20) }
                 else if let notice {
                     Text(notice).font(.callout.weight(.medium)).multilineTextAlignment(.center).frame(maxWidth:notice.count > 60 ? 560 : nil).fixedSize(horizontal:false,vertical:true).padding(.horizontal,16).padding(.vertical,9).onGlass(Capsule()).padding(20)
                         .task(id:notice) { try? await Task.sleep(for:.seconds(notice.count > 60 ? 9 : 3)); if !Task.isCancelled { self.notice=nil } }
                 }
-            }.floatingBar(.bottom) { if library.folder != nil, !editor.active, !design.active, tour == nil, !wall { statusBar } }
+                if showsRating, !exporter.running { ratingCard.padding(20) }
+                }
+            }.floatingBar(.bottom) { if hasStatus { statusBar } }
         }.frame(minWidth:380,minHeight:320).focusable().focusEffectDisabled().focused($focused)
         .onKeyPress(phases:.down,action:handle)
         // M zeigt das Original nur, solange die Taste unten ist.

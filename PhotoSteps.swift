@@ -21,16 +21,16 @@ struct PhotoSteps: Equatable {
         switch step {
         case 1: return !tidied ? "Doppelte aussortieren" : rejected > 0 ? "\(rejected) aussortiert" : "Erledigt"
         case 2: return progress ?? (!rated ? "Die besten nach vorn" : ranked ? "Die besten zuerst" : "Erledigt")
-        case 3: return picks == 0 ? "Kreis anklicken" : picks == 1 ? "1 Foto" : "\(picks) Fotos"
+        case 3: return picks == 0 ? "Deine Lieblinge" : picks == 1 ? "1 Foto" : "\(picks) Fotos"
         default: return "Buch anlegen"
         }
     }
-    /// Hinweis unten links.
+    /// Hinweis unten in der Mitte.
     var hint: String {
         if picks > 0 { return (picks == 1 ? "1 Foto" : "\(picks) Fotos") + " ausgewählt. Weiter geht es oben mit „Fotobuch“." }
         return next == 1 ? "Beginne mit „Aufräumen“: Die App findet fast gleiche und unscharfe Fotos."
             : next == 2 ? "Lass die Fotos bewerten, dann stehen die besten vorn."
-            : "Klicke bei deinen Lieblingen auf den Kreis, um sie auszuwählen."
+            : "Wähle jetzt deine Lieblinge aus."
     }
 }
 

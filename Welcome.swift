@@ -54,7 +54,7 @@ struct WelcomeView: View {
     let choose: () -> Void
     let photos: () -> Void
     static let steps = [("photo.on.rectangle", "Fotos öffnen", "Aus einem Ordner oder der Fotos-App. Deine Originale bleiben unverändert."),
-                        ("checkmark.circle", "Lieblinge auswählen", "Klicke bei jedem Foto, das ins Buch soll, auf den Kreis."),
+                        ("checkmark.circle", "Lieblinge auswählen", "Wähle die Fotos aus, die ins Buch sollen."),
                         ("book.closed", "Buch gestalten", "Die App verteilt die Fotos auf Seiten. Danach änderst du, was du möchtest.")]
     var body: some View {
         ViewThatFits(in: [.horizontal, .vertical]) {

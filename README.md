@@ -19,7 +19,7 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 ## In drei Schritten zum Fotobuch
 
 1. **Fotos öffnen:** aus einem Ordner oder der Fotos-App. Deine Originale bleiben unverändert.
-2. **Lieblinge auswählen:** Die Leiste über den Fotos führt dich: **1 Aufräumen → 2 Bewerten → 3 Auswählen → 4 Fotobuch**. Klicke bei jedem Foto, das ins Buch soll, auf den Kreis, oder drücke P.
+2. **Lieblinge auswählen:** Die Leiste über den Fotos führt dich: **1 Aufräumen → 2 Bewerten → 3 Auswählen → 4 Fotobuch**. Wähle die Fotos aus, die ins Buch sollen (Kreis am Foto oder Taste P).
 3. **Buch gestalten:** Klicke in der Leiste auf „Fotobuch“ und dann auf „Neues Fotobuch …“. Die App schlägt den Namen vor, verteilt die Fotos auf Seiten und legt ein Cover mit Titel an. Danach änderst du, was du möchtest. Ohne Auswahl nimmt sie auf Wunsch alle Fotos des Ordners.
 
 Unter **„Alle Fotobücher“** ganz oben links siehst du deine Bücher als quadratische Kacheln, nach Projekten geordnet. Jede Kachel zeigt randlos das Foto vom Cover, den Namen findest du darunter. Den quadratischen Ausschnitt wählt die App so, dass Gesichter, Menschen, Tiere und das Auffälligste im Foto gut zu sehen sind; das rechnet sie auf deinem Mac. Hast du den Ausschnitt auf dem Cover selbst gewählt, bleibt sie darin. Hast du schon Bücher, beginnt die App dort. Ein Klick öffnet ein Buch, mit der rechten Maustaste benennst du es um, duplizierst oder löschst es. Ein Buch ohne Coverfoto zeigt sein erstes Foto.
@@ -66,7 +66,7 @@ Mit „Ort ins Foto schreiben“ im Export-Fenster steht der Aufnahmeort unten r
 
 1. **Aufräumen** zeigt fast gleiche und unscharfe Fotos, damit du Doppeltes aussortierst.
 2. **Bewerten** holt die besten Fotos nach vorn. Die App erklärt dort jede KI und empfiehlt Apple Vision: kostenlos und nur auf deinem Mac. LM Studio läuft ebenfalls auf dem Mac. Claude und OpenAI schreiben eine Begründung dazu, kosten aber Geld und bekommen verkleinerte Fotos geschickt; vorher zeigt die App, wie viele. „Ohne KI“ blendet die Punkte wieder aus. Ausgewählt wird beim Bewerten nichts.
-3. **Auswählen** machst du selbst: Klicke bei deinen Lieblingen auf den Kreis. Im Menü dieses Schritts wählst du alle Fotos oder ganze Tage aus und holst eine frühere Auswahl zurück.
+3. **Auswählen** machst du selbst: Setze bei deinen Lieblingen den Haken. Im Menü dieses Schritts wählst du alle Fotos oder ganze Tage aus und holst eine frühere Auswahl zurück.
 4. **Fotobuch** legt aus deiner Auswahl ein neues Buch an oder fügt sie einem vorhandenen hinzu.
 
 ### Aufräumen: Serien und unscharfe Fotos
