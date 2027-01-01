@@ -123,6 +123,11 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
     @Published var best: URL?
     @Published var protectedNames = Set<String>()
     @Published var useVision = false
+    /// Serien und unscharfe Fotos sind durchgesehen, oder ein Anbieter hat alle Fotos bewertet.
+    @Published private(set) var tidied = false
+    @Published private(set) var rated = false
+    func markTidied() { guard folder != nil, !tidied else { return }; tidied=true; UserDefaults.standard.set(true,forKey:selectionKey+".tidied") }
+    func markRated(_ on: Bool) { guard folder != nil, rated != on else { return }; rated=on; UserDefaults.standard.set(on,forKey:selectionKey+".rated") }
     func bestShot(_ url: URL) {
         guard files.contains(url) else { return }
         best = best == url ? nil : url
@@ -193,7 +198,7 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
     func close() {
         worker?.cancel(); worker=nil
         folder=nil; files=[]; picks=[]; best=nil; rejected=[]; scores=[:]; pastPicks=[]; protectedNames=[]; exportFolder=nil
-        busy=false; visionProcessed=0; visionTotal=0; useVision=false; status="Öffne einen Fotoordner."
+        busy=false; visionProcessed=0; visionTotal=0; useVision=false; tidied=false; rated=false; status="Öffne einen Fotoordner."
     }
     func open(_ url: URL, vision: Bool? = nil) {
         worker?.cancel()
@@ -214,6 +219,7 @@ func copySelection(_ items: [URL], to target: URL, best: URL? = nil, edits: [URL
         best=nil
         if let vision { UserDefaults.standard.set(vision,forKey:selectionKey+".vision") }
         useVision=UserDefaults.standard.bool(forKey:selectionKey+".vision")
+        tidied=UserDefaults.standard.bool(forKey:selectionKey+".tidied"); rated=UserDefaults.standard.bool(forKey:selectionKey+".rated")
         protectedNames=Set(UserDefaults.standard.stringArray(forKey:base+".private") ?? [])
         let exclusions=protectedNames.union(rejected)
         let analyze=useVision

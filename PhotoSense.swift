@@ -160,6 +160,8 @@ struct SeriesPanel: View {
     @State private var keep = Set<URL>()
     @State private var away = Set<URL>()
     @State private var large: URL?
+    /// Es wurde schon etwas aussortiert, dann heißt „Schließen“ „Fertig“.
+    @State private var acted = false
 
     /// Was am Anfang bleibt: Hast du aus einer Serie schon gewählt, gilt deine Wahl, sonst der Vorschlag.
     static func first(_ series: [PhotoSeries], picked: (URL) -> Bool) -> Set<URL> {
@@ -168,7 +170,7 @@ struct SeriesPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Serien und unscharfe Fotos").font(.title2.bold())
+                Text("Fotos aufräumen").font(.title2.bold())
                 Text(part == .series ? "Fast gleiche Aufnahmen stehen hier nebeneinander. Die App schlägt je Serie ein Foto vor: offene Augen, dann Schärfe. Ein Klick ändert, was bleibt."
                      : "Diese Fotos sind vielleicht unscharf. Manches davon ist gewollt, etwa Nebel oder Bewegung. Ein Klick nimmt den Haken weg, wenn ein Foto weg soll.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -198,7 +200,7 @@ struct SeriesPanel: View {
                 Text("Alles bleibt auf diesem Mac. Beim nächsten Mal geht es schneller.").font(.callout).foregroundStyle(.secondary)
             }
         } else if part == .series, series.isEmpty {
-            ContentUnavailableView("Keine Serien gefunden", systemImage: "square.stack", description: Text("In diesem Ordner gibt es keine fast gleichen Fotos, die kurz nacheinander entstanden sind."))
+            ContentUnavailableView(acted ? "Keine Serien mehr" : "Keine Serien gefunden", systemImage: "square.stack", description: Text("In diesem Ordner gibt es keine fast gleichen Fotos, die kurz nacheinander entstanden sind."))
         } else if part == .blurry, soft.isEmpty {
             ContentUnavailableView("Keine unscharfen Fotos gefunden", systemImage: "camera.aperture")
         } else {
@@ -255,12 +257,12 @@ struct SeriesPanel: View {
         HStack(spacing: 10) {
             Text(sense.remote > 0 ? "\(sense.remote == 1 ? "1 Foto liegt" : "\(sense.remote) Fotos liegen") nur in der Cloud und \(sense.remote == 1 ? "fehlt" : "fehlen") hier." : "Aussortierte Fotos bleiben im Ordner und lassen sich zurückholen.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer()
-            if large == nil { Button("Schließen", action: close).keyboardShortcut(.cancelAction) } else { Button("Schließen", action: close) }
+            if large == nil { Button(acted ? "Fertig" : "Schließen", action: close).keyboardShortcut(.cancelAction) } else { Button(acted ? "Fertig" : "Schließen", action: close) }
             if part == .series {
-                Button("Übrige aussortieren (\(others.count))") { drop(others) }.disabled(sense.running || others.isEmpty).help("Alle Fotos dieser Serien ohne Haken aussortieren")
-                Button("Zur Auswahl hinzufügen (\(fresh.count))") { add(fresh) }.buttonStyle(.borderedProminent).disabled(sense.running || fresh.isEmpty).help("Alle Fotos mit Haken auswählen")
+                Button("Zur Auswahl hinzufügen (\(fresh.count))") { add(fresh) }.disabled(sense.running || fresh.isEmpty).help("Alle Fotos mit Haken auswählen")
+                Button("Übrige aussortieren (\(others.count))") { acted = true; drop(others) }.buttonStyle(.borderedProminent).disabled(sense.running || others.isEmpty).help("Alle Fotos dieser Serien ohne Haken aussortieren")
             } else {
-                Button("Übrige aussortieren (\(away.count))") { drop(soft.filter(away.contains)) }.buttonStyle(.borderedProminent).disabled(sense.running || away.isEmpty).help("Alle Fotos ohne Haken aussortieren")
+                Button("Übrige aussortieren (\(away.count))") { acted = true; drop(soft.filter(away.contains)) }.buttonStyle(.borderedProminent).disabled(sense.running || away.isEmpty).help("Alle Fotos ohne Haken aussortieren")
             }
         }
     }

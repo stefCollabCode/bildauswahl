@@ -24,7 +24,7 @@ enum SheetCommand:String, CaseIterable, Identifiable {
         case .pickUndo: return "Vorherige Auswahl wiederherstellen"
         case .pickDates: return "Nach Aufnahmedatum auswählen …"
         case .dateOrder: return "Nach Aufnahmedatum sortieren"
-        case .series: return "Serien und unscharfe Fotos durchsehen …"
+        case .series: return "Fotos aufräumen: Serien und unscharfe …"
         case .best: return "Best Shot markieren / lösen"
         case .discard: return "Foto aussortieren"
         case .restore: return "Aussortiertes Foto zurückholen"

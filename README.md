@@ -19,8 +19,8 @@ Für die dauerhafte Installation ziehst du die fertige App in den Ordner „Prog
 ## In drei Schritten zum Fotobuch
 
 1. **Fotos öffnen:** aus einem Ordner oder der Fotos-App. Deine Originale bleiben unverändert.
-2. **Lieblinge auswählen:** Klicke bei jedem Foto, das ins Buch soll, auf den Kreis, oder drücke P.
-3. **Buch gestalten:** Klicke oben auf „Fotobuch“ und dann auf „Neues Fotobuch …“. Die App schlägt den Namen vor, verteilt die Fotos auf Seiten und legt ein Cover mit Titel an. Danach änderst du, was du möchtest. Ohne Auswahl nimmt sie auf Wunsch alle Fotos des Ordners.
+2. **Lieblinge auswählen:** Die Leiste über den Fotos führt dich: **1 Aufräumen → 2 Bewerten → 3 Auswählen → 4 Fotobuch**. Klicke bei jedem Foto, das ins Buch soll, auf den Kreis, oder drücke P.
+3. **Buch gestalten:** Klicke in der Leiste auf „Fotobuch“ und dann auf „Neues Fotobuch …“. Die App schlägt den Namen vor, verteilt die Fotos auf Seiten und legt ein Cover mit Titel an. Danach änderst du, was du möchtest. Ohne Auswahl nimmt sie auf Wunsch alle Fotos des Ordners.
 
 Unter **„Alle Fotobücher“** ganz oben links siehst du deine Bücher als quadratische Kacheln, nach Projekten geordnet. Jede Kachel zeigt randlos das Foto vom Cover, den Namen findest du darunter. Den quadratischen Ausschnitt wählt die App so, dass Gesichter, Menschen, Tiere und das Auffälligste im Foto gut zu sehen sind; das rechnet sie auf deinem Mac. Hast du den Ausschnitt auf dem Cover selbst gewählt, bleibt sie darin. Hast du schon Bücher, beginnt die App dort. Ein Klick öffnet ein Buch, mit der rechten Maustaste benennst du es um, duplizierst oder löschst es. Ein Buch ohne Coverfoto zeigt sein erstes Foto.
 
@@ -41,7 +41,7 @@ Beim ersten Fotobuch zeigt eine kurze Übersicht die wichtigsten Handgriffe. Du 
 | ⌘A, ⇧⌘A | Alle Fotos auswählen, Auswahl aufheben |
 | T | Fotos nach Aufnahmetagen auswählen |
 | A | Nach Aufnahmedatum sortieren |
-| W | Serien und unscharfe Fotos durchsehen |
+| W | Fotos aufräumen: Serien und unscharfe Fotos |
 | ⌥⌘A | Vorherige Auswahl wiederherstellen, auch nach einem Neustart |
 | Eingabetaste | Foto bearbeiten |
 | ⇧⌘C, ⇧⌘V | Änderungen kopieren, in ein anderes Foto einsetzen |
@@ -60,9 +60,18 @@ Unter „Ausgewählt“ ziehst du die Fotos mit der Maus an die gewünschte Stel
 
 Mit „Ort ins Foto schreiben“ im Export-Fenster steht der Aufnahmeort unten rechts in den Kopien, bei Fotos aus dem Ausland mit Land. Die Schrift entspricht Größe 10, wenn die lange Seite des Fotos 20 cm misst. Mit dem Knopf „Orte“ in der oberen Leiste oder der Taste O siehst du die Orte schon vorher auf den Fotos. Anzeige und Häkchen gehören zusammen: Was du siehst, steht auch in den Kopien. In kleinen Vorschauen ist die Schrift zur besseren Lesbarkeit größer, die Großansicht zeigt das richtige Verhältnis. Fotos ohne gespeicherten Ort bleiben ohne Text. Hast du Orte erst in der Fotos-App ergänzt, importiere die Fotos noch einmal, damit die App sie kennt.
 
-## Serien und unscharfe Fotos
+## In vier Schritten zum Fotobuch
 
-„Serien“ in der oberen Leiste (Taste W) stellt fast gleiche Fotos nebeneinander, die kurz nacheinander entstanden sind. Je Serie schlägt die App eines vor: Zuerst zählen offene Augen, dann die Schärfe. Hast du aus einer Serie schon ein Foto ausgewählt, gilt deine Wahl. Ein Klick auf ein Foto ändert, ob es bleibt. „Zur Auswahl hinzufügen“ nimmt die Fotos mit Haken in deine Auswahl, „Übrige aussortieren“ räumt den Rest weg. Von selbst passiert nichts, und aussortierte Fotos bleiben im Ordner. Unter „Vielleicht unscharf“ stehen verwackelte und unscharfe Fotos; in der Übersicht tragen sie danach ein kleines Zeichen. Leicht unscharfe Fotos und manche verwackelten übersieht die App, und bei geschlossenen Augen kann sie sich irren. Sieh dir knappe Fälle deshalb mit dem Pfeil-Symbol groß an. Alles wird auf deinem Mac berechnet.
+Über den Fotos steht eine Leiste mit vier Schritten. Der nächste ist blau hinterlegt, „Aufräumen“ und „Bewerten“ bekommen einen Haken, wenn sie erledigt sind. Die App merkt sich das für jeden Ordner. Du kannst jeden Schritt auslassen oder in anderer Reihenfolge machen.
+
+1. **Aufräumen** zeigt fast gleiche und unscharfe Fotos, damit du Doppeltes aussortierst.
+2. **Bewerten** holt die besten Fotos nach vorn. Die App erklärt dort jede KI und empfiehlt Apple Vision: kostenlos und nur auf deinem Mac. LM Studio läuft ebenfalls auf dem Mac. Claude und OpenAI schreiben eine Begründung dazu, kosten aber Geld und bekommen verkleinerte Fotos geschickt; vorher zeigt die App, wie viele. „Ohne KI“ blendet die Punkte wieder aus. Ausgewählt wird beim Bewerten nichts.
+3. **Auswählen** machst du selbst: Klicke bei deinen Lieblingen auf den Kreis. Im Menü dieses Schritts wählst du alle Fotos oder ganze Tage aus und holst eine frühere Auswahl zurück.
+4. **Fotobuch** legt aus deiner Auswahl ein neues Buch an oder fügt sie einem vorhandenen hinzu.
+
+### Aufräumen: Serien und unscharfe Fotos
+
+„Aufräumen“ (Taste W) stellt fast gleiche Fotos nebeneinander, die kurz nacheinander entstanden sind. Je Serie schlägt die App eines vor: Zuerst zählen offene Augen, dann die Schärfe. Hast du aus einer Serie schon ein Foto ausgewählt, gilt deine Wahl. Ein Klick auf ein Foto ändert, ob es bleibt. „Übrige aussortieren“ räumt die Fotos ohne Haken weg, „Zur Auswahl hinzufügen“ nimmt die mit Haken gleich in deine Auswahl. Von selbst passiert nichts, und aussortierte Fotos bleiben im Ordner. Unter „Vielleicht unscharf“ stehen verwackelte und unscharfe Fotos; in der Übersicht tragen sie danach ein kleines Zeichen. Leicht unscharfe Fotos und manche verwackelten übersieht die App, und bei geschlossenen Augen kann sie sich irren. Sieh dir knappe Fälle deshalb mit dem Pfeil-Symbol groß an. Alles wird auf deinem Mac berechnet.
 
 ## Suchen
 

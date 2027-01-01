@@ -102,6 +102,8 @@ struct Workspace: View {
     @State private var datePanel = false
     @StateObject private var sense = PhotoSense()
     @State private var seriesPanel = false
+    /// Das kleine Fenster am Schritt „Bewerten“ ist offen.
+    @State private var rating = false
     @StateObject private var sources = Sources()
     @ObservedObject private var projects = Projects.shared
     /// Das aufgeklappte Projekt, siehe `ProjectGroup.key`.
@@ -956,6 +958,7 @@ struct Workspace: View {
     func setLocal(_ vision: Bool) {
         guard let folder=library.folder else { return }
         reviews.stop(); reviews.load([]); online=false; bookOrder=false; order=vision ? .local : .name
+        if !vision { library.markRated(false) }
         library.open(folder,vision:vision)
     }
     func toggleProtection(_ u: URL) {
@@ -1170,15 +1173,46 @@ struct Workspace: View {
             }
         }.disabled(!library.canRestorePicks)
     }
-    var pickMenu: some View {
-        Menu {
-            Button("Alle Fotos auswählen  ⌘A") { run(.pickAll) }.disabled(!enabled(.pickAll))
-            Button("Nach Aufnahmedatum …") { run(.pickDates) }.disabled(!enabled(.pickDates))
-            Button("Auswahl aufheben  ⇧⌘A") { run(.pickNone) }.disabled(!enabled(.pickNone))
-            Divider()
-            Button("Vorherige Auswahl wiederherstellen  ⌥⌘A") { run(.pickUndo) }.disabled(!enabled(.pickUndo))
-            pastMenu
-        } label:{ Label("Auswählen",systemImage:"checkmark.circle") }.help("Alle Fotos auswählen oder Auswahl aufheben").disabled(library.folder==nil)
+    @ViewBuilder var pickItems: some View {
+        Button("Alle Fotos auswählen  ⌘A") { run(.pickAll) }.disabled(!enabled(.pickAll))
+        Button("Nach Aufnahmedatum …") { run(.pickDates) }.disabled(!enabled(.pickDates))
+        Button("Auswahl aufheben  ⇧⌘A") { run(.pickNone) }.disabled(!enabled(.pickNone))
+        Divider()
+        Button("Vorherige Auswahl wiederherstellen  ⌥⌘A") { run(.pickUndo) }.disabled(!enabled(.pickUndo))
+        pastMenu
+    }
+    @ViewBuilder var bookItems: some View {
+        Section(library.picks.isEmpty ? "Noch keine Fotos ausgewählt" : library.picks.count == 1 ? "1 ausgewähltes Foto hinzufügen zu" : "\(library.picks.count) ausgewählte Fotos hinzufügen zu") {
+            ForEach(nearBooks) { book in Button(book.name) { addToBook(pickSequence,book.id) }.disabled(library.picks.isEmpty) }
+        }
+        Divider()
+        Button("Neues Fotobuch …") { run(.book) }
+    }
+    // MARK: Schritte zum Fotobuch
+    var steps: PhotoSteps {
+        let working=reviews.running || (library.busy && library.useVision)
+        let count=reviews.running ? (reviews.processed,reviews.total) : (library.visionProcessed,library.visionTotal)
+        return PhotoSteps(tidied:library.tidied,rejected:library.rejected.count,rated:library.rated || (library.useVision && !library.busy && !library.scores.isEmpty),
+                          ranked:order == .local || order == .ai,progress:working ? "\(min(count.0,count.1)) von \(count.1)" : nil,picks:library.picks.count)
+    }
+    @ViewBuilder var stepBar: some View {
+        if library.folder != nil, !library.files.isEmpty {
+            StepBar(steps:steps,width:gridWidth,canTidy:enabled(.series),canRate:enabled(.vision),rating:$rating,tidy:{ run(.series) },
+                    choice:RateChoice(now:online ? .ai(provider) : library.useVision ? .vision : .none,start:rate),pick:{ pickItems },book:{ bookItems })
+        }
+    }
+    func rate(_ way: RateChoice.Way) {
+        rating=false
+        let cmd: SheetCommand
+        switch way {
+        case .none: cmd = .manual
+        case .vision: cmd = .vision
+        case .ai(.local): cmd = .lm
+        case .ai(.claude): cmd = .claude
+        case .ai(.openAI): cmd = .openAI
+        }
+        // Erst ist das kleine Fenster zu, dann geht das nächste auf.
+        Task { @MainActor in await Task.yield(); run(cmd) }
     }
     var sortMenu: some View {
         Menu {
@@ -1210,21 +1244,6 @@ struct Workspace: View {
                 Button("Foto drehen") { run(.rotate) }.disabled(!enabled(.rotate))
             }
         } label:{ Label("Hilfslinien",systemImage:"squareshape.split.3x3") }.help("Hilfslinien und Ansicht").disabled(library.folder==nil)
-    }
-    var rateMenu: some View {
-        Menu {
-            Section("Auf diesem Mac") {
-                check("Ohne KI",!online && !library.useVision,.manual)
-                check("Apple Vision",!online && library.useVision,.vision)
-                check("LM Studio …",online && provider == .local,.lm)
-            }
-            Section("Cloud") {
-                check("Claude …",online && provider == .claude,.claude)
-                check("OpenAI …",online && provider == .openAI,.openAI)
-            }
-            Divider()
-            SettingsLink { Text("Schlüssel und Modelle …") }
-        } label:{ Label("Bewerten",systemImage:"sparkles") }.help("Fotos mit KI bewerten").disabled(library.folder==nil || reviews.running)
     }
     @ToolbarContentBuilder var editorItems: some ToolbarContent {
         ToolbarItem(placement:.navigation) {
@@ -1265,26 +1284,12 @@ struct Workspace: View {
             }
             gap
         }
-        ToolbarItemGroup(placement:.primaryAction) { pickMenu; sortMenu; viewMenu; rateMenu }
+        ToolbarItemGroup(placement:.primaryAction) { sortMenu; viewMenu }
         gap
-        ToolbarItem(placement:.primaryAction) {
-            Button { run(.series) } label:{ Label("Serien",systemImage:"square.stack.3d.up").labelStyle(.titleAndIcon) }
-                .disabled(!enabled(.series)).help("Fast gleiche und unscharfe Fotos durchsehen. Alles bleibt auf diesem Mac. · W")
-        }
         ToolbarItem(placement:.primaryAction) {
             // Mit Beschriftung, weil das Symbol allein leicht übersehen wird.
             Toggle(isOn:Binding(get:{ showPlaces },set:{ _ in run(.places) })) { Label("Orte",systemImage:"mappin.and.ellipse").labelStyle(.titleAndIcon) }
                 .disabled(!enabled(.places)).help(showPlaces ? "Ortsnamen auf den Fotos ausblenden · O" : "Ortsnamen auf den Fotos anzeigen und mit exportieren · O")
-        }
-        ToolbarItem(placement:.primaryAction) {
-            Menu {
-                Section(library.picks.isEmpty ? "Noch keine Fotos ausgewählt" : library.picks.count == 1 ? "1 ausgewähltes Foto hinzufügen zu" : "\(library.picks.count) ausgewählte Fotos hinzufügen zu") {
-                    ForEach(nearBooks) { book in Button(book.name) { addToBook(pickSequence,book.id) }.disabled(library.picks.isEmpty) }
-                }
-                Divider()
-                Button("Neues Fotobuch …") { run(.book) }
-            } label:{ Label("Fotobuch",systemImage:"book.closed").labelStyle(.titleAndIcon) }
-                .help("Deine Auswahl in ein Fotobuch übernehmen")
         }
         gap
         ToolbarItem(placement:.primaryAction) {
@@ -1417,7 +1422,7 @@ struct Workspace: View {
             .onChange(of:dragging) { _,active in if !active, dragged != nil { dragged=nil; library.save(); refocus() } }
             .onChange(of:cursor) { _,u in if let u { reader.scrollTo(u) } }
             .onChange(of:detail) { _,u in if u==nil,let cursor { reader.scrollTo(cursor) } }
-        }.floatingBar(.top) { searchPlaces }.clearTopEdge()
+        }.floatingBar(.top) { VStack(spacing:0) { stepBar; searchPlaces } }.clearTopEdge()
         .overlay { if library.folder == nil { WelcomeView(choose:choose,photos:{ photosPanel=true }) } else if items.isEmpty { emptyState } }
     }
     @ViewBuilder var searchPlaces: some View {
@@ -1540,12 +1545,12 @@ struct Workspace: View {
         if search.active && sense.running { return "Inhalte werden erkannt · \(sense.done) von \(sense.total) Fotos. Alles bleibt auf diesem Mac." }
         if section == .rejected { return "Die Dateien bleiben im Ordner. Z holt ein Foto zurück." }
         if manualSequence && !library.picks.isEmpty { return "Fotos ziehen, um die Reihenfolge zu ändern. Oder mit ⌥← und ⌥→ verschieben." }
-        if order == .ai { return "\(provider.rawValue) · \(reviews.values.count) bewertet" }
-        if library.useVision { return "Apple Vision · "+library.status }
+        // Abgebrochen: So viele sind schon fertig.
+        if order == .ai, section != .all || reviews.values.count < requested.count { return "\(provider.rawValue) · \(reviews.values.count) bewertet" }
+        if library.useVision, section != .all { return "Apple Vision · "+library.status }
         // Der nächste Schritt auf dem Weg zum Buch.
         guard section == .all, !library.busy, !library.files.isEmpty else { return "" }
-        let n=library.picks.count
-        return n == 0 ? "Klicke bei deinen Lieblingen auf den Kreis, um sie auszuwählen." : (n == 1 ? "1 Foto" : "\(n) Fotos")+" ausgewählt. Weiter geht es oben mit „Fotobuch“."
+        return steps.hint
     }
     var progress: some View {
         let batch=reviews.running
@@ -1643,6 +1648,8 @@ struct Workspace: View {
         .onChange(of:order) { _,_ in sortFiles() }
         .onChange(of:dates.values) { _,_ in if order == .date { sortFiles() } }
         .onChange(of:dates.loading) { _,on in if !on, order == .date { sortFiles(); applyOrder() } }
+        // Erst der ganze Ordner macht den Schritt fertig, nicht einzelne Fotos.
+        .onChange(of:reviews.running) { _,on in if !on, online, scope == "Ordner", reviews.total > 0, reviews.processed == reviews.total, reviews.message == nil { library.markRated(true) } }
         .onChange(of:reviews.values.count) { _,n in if order == .ai { sortFiles() } }
         .onChange(of:design.leaf != nil) { _,on in withAnimation { sidebarShown=on ? .detailOnly : .automatic } }
         .onChange(of:library.bookID) { _,_ in design.close();variants=[];detail=nil;pinCursor(nil);reviews.load([]);online=false;section = .all;order=library.useVision ? .local : .name }
@@ -1756,7 +1763,7 @@ struct Workspace: View {
         .sheet(isPresented:$datePanel,onDismiss:{focused=true}) {
             DatePanel(dates:dates,photos:library.visibleFiles,picked:{ library.pickPositions[$0] != nil },accept:{ add($0); datePanel=false },close:{ datePanel=false })
         }
-        .sheet(isPresented:$seriesPanel,onDismiss:{focused=true}) {
+        .sheet(isPresented:$seriesPanel,onDismiss:{ if sense.ready { library.markTidied() }; focused=true }) {
             SeriesPanel(sense:sense,photos:library.visibleFiles,picked:{ library.pickPositions[$0] != nil },
                         add:{ u in add(u); seriesPanel=false; notice=(u.count == 1 ? "1 Foto" : "\(u.count) Fotos")+" zur Auswahl hinzugefügt" },drop:discardAll,close:{ seriesPanel=false })
         }
